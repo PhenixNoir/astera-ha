@@ -10326,7 +10326,22 @@ document.addEventListener('click', (e) => {
 // ================================================================== polling
 async function loadBambu() {
   try { S.bambu = await api('GET', '/api/bambu'); } catch { S.bambu = null; }
-  renderBambuEvents(); renderPBar(); fillHeat();
+  renderBambuEvents(); renderPBar(); fillHeat(); npBambuSync();
+}
+// Pencere açıkken yazıcıdaki dosya okunursa: nesneler tanınıp baskı kendiliğinden başladıysa pencere kapanır; tanınmadıysa
+// tabladaki nesne adları pencereye eklenir (dosya okuması baskının ilk dakikasında biter, pencere ondan önce açılmış olabilir)
+function npBambuSync() {
+  if (!NP?.bambuEvent || !S.bambu) return;
+  const ev = (S.bambu.events || []).find((e) => e.id === NP.bambuEvent);
+  if (!ev) {
+    const au = (S.bambu.autos || []).find((a) => a.id === NP.bambuEvent);
+    if (au && !NP.closingAuto) { NP.closingAuto = true; closeModal(); toast(`${au.printer}: nesnelerden tanındı ve başlatıldı · ${au.summary}`); ldStale('jobs'); loadJobs().then(() => render({ quiet: true })); }
+    return;
+  }
+  if ((ev.names || []).length && !$('.np-ev-o')) {
+    const h = $('.np-ev .np-ev-h')?.parentElement;
+    h?.insertAdjacentHTML('beforeend', `<small class="np-ev-o fresh">Tabladaki nesneler: ${ev.names.map((x) => `<b>${esc(x.name)}</b> ×${x.n}`).join(', ')}</small>`);
+  }
 }
 // ================================================================== makine ısı göstergesi (Bambu / Moonraker)
 // Isı rengi: soğukken mavi, 60°'den sonra sarı → turuncu → kırmızı (nozul 260°, tabla 110° üst sınır)

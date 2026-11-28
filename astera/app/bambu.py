@@ -60,6 +60,22 @@ def norm(name):
     return s
 
 
+# MakerWorld projelerinde görev adı modelin değil baskı profilinin adı olur ("0.4mm NOZZLE, 4COLORS, AMS - FASTER PRINT").
+# Bu ad yüzlerce farklı modelde aynı olduğundan ne öğretilir ne de ürün tanımada kullanılır; tanıma nesne adlarından yapılır.
+_GEN_WORDS = {"nozzle", "nozul", "ams", "faster", "fast", "print", "printing", "profile", "plate", "tabla", "standard", "fine",
+              "extra", "draft", "speed", "quality", "high", "strength", "color", "colors", "colour", "colours", "renk", "renkli",
+              "multi", "single", "mono", "multicolor", "with", "without", "and", "for", "no", "support", "supports", "bambu", "lab",
+              "pla", "petg", "abs", "asa", "tpu", "silk", "matte", "basic", "a1", "mini", "p1s", "p1p", "p2s", "x1c", "x1", "h2d", "version", "v"}
+
+
+def generic_name(name):
+    n = norm(name)
+    if not n:
+        return True
+    rest = [w for w in n.split() if w not in _GEN_WORDS and not re.fullmatch(r"\d+(mm|h|m|min|colou?rs?|c|g|pcs|x)?|\d+h\d+m|[a-z]", w)]
+    return not rest
+
+
 def _mapping():
     try:
         return json.loads(_get("bambu_map", "{}") or "{}")
@@ -71,7 +87,7 @@ def remember(file_name, product_id=None, component_id=None):
     """Kullanıcı bir dosyayı ürüne / ortak parçaya bağladığında öğren; sonraki baskılarda kendiliğinden tanınır.
     Eşleme değeri ürün için sayı, ortak parça için "c:<id>"."""
     n = norm(file_name)
-    if not n or not (product_id or component_id):
+    if not n or not (product_id or component_id) or generic_name(file_name):
         return
     m = _mapping()
     m[n] = f"c:{int(component_id)}" if component_id else int(product_id)
@@ -80,7 +96,7 @@ def remember(file_name, product_id=None, component_id=None):
 
 def match_component(file_name):
     n = norm(file_name)
-    if not n:
+    if not n or generic_name(file_name):
         return None
     v = _mapping().get(n)
     if isinstance(v, str) and v.startswith("c:"):
@@ -96,7 +112,7 @@ def match_component(file_name):
 
 def match_product(file_name):
     n = norm(file_name)
-    if not n:
+    if not n or generic_name(file_name):
         return None
     m = _mapping()
     if n in m:
@@ -282,8 +298,11 @@ class Worker(threading.Thread):
         """Yazıcının dosya sunucusundan (FTPS) baskı dosyasını indirip tabladaki nesne sayısını okur."""
         try:
             n, w, names = bambu_plate_objects(self.cfg, subtask, gcode_file)
+            # tanı raporunda görünsün: dosya okundu mu, tablada ne vardı
+            self._set_status(obj_read={"at": int(time.time()), "file": subtask or gcode_file, "objects": n, "names": names[:12], "error": None})
         except Exception as e:  # noqa
             print(f"Bambu dosyası okunamadı ({self.cfg['name']}):", e)
+            self._set_status(obj_read={"at": int(time.time()), "file": subtask or gcode_file, "error": str(e)[:300]})
             n, w, names = None, None, []
         auto = False
         if names:
@@ -1054,7 +1073,9 @@ def bambu_plate_objects(cfg, subtask, gcode_file):
             for n in names:
                 base = n.split("/")[-1]
                 if base.lower().endswith(".3mf") and want and norm(base).startswith(want):
-                    cand.append(n if n.startswith("/") else f"{d.rstrip('/')}/{base}")
+                    full = n if n.startswith("/") else f"{d.rstrip('/')}/{base}"
+                    # adı tam tutan dosya önce ("…PRINT.gcode.3mf"), "…PRINT (1).gcode.3mf" gibi eski kopyalar sonra
+                    cand.insert(len(cand) if norm(base) != want else (1 if cand and cand[0] == gcode_file else 0), full)
         notes = []
         for path in dict.fromkeys(cand):          # sırayı koruyarak tekrarları at
             try:

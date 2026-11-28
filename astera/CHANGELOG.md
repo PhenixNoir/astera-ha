@@ -1,5 +1,10 @@
 # Sürüm notları
 
+## 1.16.9
+- Bambu: MakerWorld projelerinde yazıcıya giden "0.4mm NOZZLE, 4COLORS, AMS - FASTER PRINT" gibi genel profil adları artık ürün tanımada kullanılmaz ve öğretilmez (eski hatalı eşleşmeler de yok sayılır); tanıma tabladaki nesne adlarından yapılır.
+- Ürün penceresi açıkken dosya okunursa: nesneler tanındıysa baskı başlar ve pencere kapanır; tanınmadıysa nesne adları pencereye eklenir.
+- Yazıcıda aynı adlı birden çok dosya varsa önce adı tam tutan okunur. Tanı raporunda yazıcı dosyasının okunup okunmadığı ve tabladaki nesneler görünür.
+
 ## 1.16.8
 - Bitmiş ama ürünü girilmemiş baskı: ürünü seçtiğin pencerenin altında sonuç şeridi (sağlam adet · Sağlam · Sorunlu); ikinci pencere açılmaz. Parçalı ürün ve kalemli özel siparişte eski sonuç penceresi kalır.
 - Yeni baskı → "Diğer amaçlı" sekmesine geçince "Diğer" kaydı kendiliğinden seçilir; listeden seçmeden doğrudan baskıya verilebilir.
