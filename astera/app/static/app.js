@@ -2587,7 +2587,7 @@ function npEnds0() {
 async function openFromBambu(ev) {
   await openNewPrint(ev.component_id ? { bambuObjects: ev.objects || 0, componentId: ev.component_id } : { bambuObjects: ev.objects || 0, pid: ev.product_id || null });
   if (!NP) return;
-  NP.bambuEvent = ev.id; NP.finished = !!ev.done;
+  NP.bambuEvent = ev.id; NP.finished = !!ev.done; NP.evPid = ev.product_id || null; NP.evPicked = NP.pid || null;
   npSetPrinter(ev.printer); npRememberUI();
   if (NP.finished) { $('#np-time-field')?.classList.add('hidden'); const st = $('#np-start'); if (st) st.innerHTML = `${icon('check')} Kaydet, sonucu gir`; npResBar(); npEnds(); }
   if (ev.remaining_min) { NP.timeTouched = true; $('#np-h').value = Math.floor(ev.remaining_min / 60); $('#np-m').value = ev.remaining_min % 60; npEnds(); }
@@ -2601,7 +2601,8 @@ async function openFromBambu(ev) {
     box?.insertAdjacentHTML('afterbegin', `<div class="notice confirm np-ev">${head}<small>Tahmin: <b>${esc(ev.guess || '')}${ev.guess_qty ? ` ×${ev.guess_qty}` : ''}</b> · doğruysa onaylayın, değilse doğru ürünü seçin</small></div></div>`);
     return;
   }
-  const objs = (ev.names || []).length ? `<small class="np-ev-o">Tabladaki nesneler: ${ev.names.map((x) => `<b>${esc(x.name)}</b> ×${x.n}`).join(', ')}</small>` : '';
+  const objs = ((ev.names || []).length ? `<small class="np-ev-o">Tabladaki nesneler: ${ev.names.map((x) => `<b>${esc(x.name)}</b> ×${x.n}`).join(', ')}</small>` : '')
+    + (ev.auto_why ? `<small class="np-ev-why">Kendiliğinden başlatılmadı: ${esc(ev.auto_why)}</small>` : '');
   box?.insertAdjacentHTML('afterbegin', `<div class="notice np-ev">${head}${objs}<small>${ev.reason === 'parts' ? 'Bu baskıdaki parçaları seçin' : `Ürünü seçin, dosya${(ev.names || []).length === 1 ? ' ve nesne adı' : ''} ona öğretilir · satılmayan baskıysa <b>Diğer amaçlı</b>`}</small></div></div>`);
 }
 // Bitmiş baskı: ürünü seçtiğin pencerenin altında sonuç şeridi (sağlam adet · Sağlam · Sorunlu); ikinci pencere açılmaz.
@@ -10342,6 +10343,13 @@ function npBambuSync() {
     const h = $('.np-ev .np-ev-h')?.parentElement;
     h?.insertAdjacentHTML('beforeend', `<small class="np-ev-o fresh">Tabladaki nesneler: ${ev.names.map((x) => `<b>${esc(x.name)}</b> ×${x.n}`).join(', ')}</small>`);
   }
+  // nesnelerden bulunan ürün (dosya adından tahmin edilenin yerine): kullanıcı kendisi başka bir şey seçmediyse seçili gelir
+  if (ev.product_id && ev.product_id !== NP.evPid && NP.mode === 'product' && (NP.pid || null) === (NP.evPicked || null) && productById(ev.product_id)) {
+    NP.evPid = ev.product_id; npPickProduct(ev.product_id); NP.evPicked = NP.pid;
+    if (ev.guess_qty && !NP.parts && $('#np-qty')) { $('#np-qty').value = ev.guess_qty; npAutoTime?.(); npEnds(); }
+  }
+  const box = $('.np-ev .np-ev-h')?.parentElement;
+  if (ev.auto_why && box && !box.querySelector('.np-ev-why')) box.insertAdjacentHTML('beforeend', `<small class="np-ev-why fresh">Kendiliğinden başlatılmadı: ${esc(ev.auto_why)}</small>`);
 }
 // ================================================================== makine ısı göstergesi (Bambu / Moonraker)
 // Isı rengi: soğukken mavi, 60°'den sonra sarı → turuncu → kırmızı (nozul 260°, tabla 110° üst sınır)

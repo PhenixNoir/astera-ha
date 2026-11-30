@@ -1,5 +1,13 @@
 # Sürüm notları
 
+## 1.16.10
+
+- Hepsiburada: Hazırlanıyor'a çekerken Hepsiburada hata döndürse de paket orada oluştuysa Panel bunu paket listesinden/sipariş detayından bulup siparişi Hazırlanıyor'a alıyor, stoktan düşüyor ve paket numarasını kaydediyor.
+- Hepsiburada: paket numarası kayıtlı olmayan siparişlerde barkod isterken paket otomatik bulunuyor; takılı kalan siparişlerin barkodu çıkıyor.
+- Tanı raporuna Hepsiburada bölümü (son paketleme denemesi, hata metni, satır durumları).
+- Bambu: nesne adında #P-kodu varsa otomatik başlamasa bile pencerede doğru ürün önceden seçili geliyor; neden kendiliğinden başlamadığı yazıyor.
+- Bambu: dilimleyici profil adları (katman, duvar, dolgu, destek…) ürün adı sanılmıyor.
+
 ## 1.16.9
 - Bambu: MakerWorld projelerinde yazıcıya giden "0.4mm NOZZLE, 4COLORS, AMS - FASTER PRINT" gibi genel profil adları artık ürün tanımada kullanılmaz ve öğretilmez (eski hatalı eşleşmeler de yok sayılır); tanıma tabladaki nesne adlarından yapılır.
 - Ürün penceresi açıkken dosya okunursa: nesneler tanındıysa baskı başlar ve pencere kapanır; tanınmadıysa nesne adları pencereye eklenir.

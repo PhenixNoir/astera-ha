@@ -65,7 +65,11 @@ def norm(name):
 _GEN_WORDS = {"nozzle", "nozul", "ams", "faster", "fast", "print", "printing", "profile", "plate", "tabla", "standard", "fine",
               "extra", "draft", "speed", "quality", "high", "strength", "color", "colors", "colour", "colours", "renk", "renkli",
               "multi", "single", "mono", "multicolor", "with", "without", "and", "for", "no", "support", "supports", "bambu", "lab",
-              "pla", "petg", "abs", "asa", "tpu", "silk", "matte", "basic", "a1", "mini", "p1s", "p1p", "p2s", "x1c", "x1", "h2d", "version", "v"}
+              "pla", "petg", "abs", "asa", "tpu", "silk", "matte", "basic", "a1", "mini", "p1s", "p1p", "p2s", "x1c", "x1", "h2d", "version", "v",
+              "layer", "layers", "wall", "walls", "loop", "loops", "infill", "perimeter", "perimeters", "top", "bottom", "shell",
+              "shells", "brim", "raft", "height", "lh", "tree", "normal", "optimized", "optimised", "best", "default", "recommended",
+              "settings", "setting", "parameters", "upright", "flat", "vertical", "horizontal", "small", "large", "big", "scale",
+              "scaled", "size", "nozzles", "hotend", "auto", "general", "ultra", "super", "hd", "lightning", "gyroid", "grid"}
 
 
 def generic_name(name):
@@ -1190,15 +1194,31 @@ def apply_names(printer, task_key, file_name, names):
             return False
         if not jobs and ev is None:
             return False   # yoksayılmış ya da başka yoldan kapanmış görev
-        if _get("bambu_auto_names", "1") != "1":
-            return False   # ayarlardan kapalı: nesne adları yalnız gösterilir / öğretilir, baskı sorulur
-        matched = []
+        matched, why = [], None
         for g in groups.values():
             pid = _match_object(g["name"])
-            p = _db().execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone() if pid else None
-            if not p or _db().execute("SELECT COUNT(*) FROM product_parts WHERE product_id=?", (pid,)).fetchone()[0]:
-                return False   # tanınmayan ya da parçalı ürün: bugünkü gibi sorulur
+            p = _db().execute("SELECT * FROM products WHERE id=? AND archived=0", (pid,)).fetchone() if pid else None
+            if not p:
+                why = why or f"tanınmayan nesne: {g['name']}"
+                continue
+            if _db().execute("SELECT COUNT(*) FROM product_parts WHERE product_id=?", (pid,)).fetchone()[0]:
+                why = why or "parçalı ürün: hangi parçaların basıldığını seçin"
             matched.append((p, g["n"]))
+        off = _get("bambu_auto_names", "1") != "1"
+        if off:
+            why = why or "otomatik başlatma Ayarlar'dan kapalı"
+        if why:
+            # kendiliğinden başlatılamadı ama nesnelerden bulunan ürün pencerede hazır seçili gelsin (dosya adından tahmin edilen değil)
+            pids = {p["id"] for p, _ in matched}
+            if ev is not None:
+                with _ev_lock:
+                    ev["auto_why"] = why
+                    if len(pids) == 1:
+                        p, n = matched[0][0], sum(x[1] for x in matched)
+                        has_parts = "parçalı" in why
+                        ev.update(product_id=p["id"], component_id=None, reason="parts" if has_parts else "confirm",
+                                  guess=p["name"], guess_qty=None if has_parts else max(1, n // max(1, int(p["set_size"] or 1))))
+            return False
         # aynı ürüne düşen gruplar birleşir
         agg = {}
         for (p, n), g in zip(matched, groups.values()):

@@ -538,6 +538,59 @@ def _find(d, *names, depth=0):
     return None
 
 
+LAST_PACK = {}   # tanı raporu için: son paketleme isteğinin sonucu (alan adları ve hata metni; kişisel değer yok)
+
+
+def _discover_pkg(order_no, line_ids=()):
+    """Sipariş Hepsiburada'da paketlenmiş mi? Paket listesinden, olmazsa sipariş ayrıntısından paket numarasını bulur.
+    (paket no, kargo barkodu) ya da (None, None)."""
+    want = {str(x) for x in line_ids if x}
+    try:
+        for pk in fetch_packages(5):
+            items = _g(pk, "items", "lineItems", "lines", "orderLines") or []
+            for it in items if isinstance(items, list) else []:
+                if not isinstance(it, dict):
+                    continue
+                ono = _g(it, "orderNumber", "orderNo") or _g(pk, "orderNumber", "orderNo")
+                lid = _g(it, "lineItemId", "orderLineId", "id", "lineId")
+                if str(ono) == str(order_no) or (lid is not None and str(lid) in want):
+                    return _g(pk, "packageNumber", "id"), _g(pk, "barcode", "cargoBarcode", "trackingNumber")
+    except HBError:
+        pass
+    try:
+        d = fetch_detail(order_no)
+    except HBError:
+        return None, None
+    sh = _g(d, "shipments", "packages") or []
+    if isinstance(sh, list):
+        for x in sh:
+            if isinstance(x, dict) and _g(x, "packageNumber"):
+                return _g(x, "packageNumber"), _g(x, "barcode", "trackingNumber")
+    pno = _find(d, "packageNumber", "PackageNumber", "packageNo")
+    return (pno, _find(d, "barcode", "cargoBarcode")) if pno else (None, None)
+
+
+def _mark_packed(rows, pno, bc, stats=None):
+    """Paketlenen satırlar: panelde Hazırlanıyor'a geçer, paket no / kargo barkodu saklanır, stok düşer."""
+    stats = stats if stats is not None else {"deducted": 0, "restocked": 0}
+    with _lock:
+        restock = _get("ty_restock_cancel", "1") == "1"
+        since = int(_get("hb_since", "0") or 0)
+        codes = trendyol._code_map()
+        t = _now()
+        for r in rows:
+            if (r["ty_status"] or "") not in ("Created", "Awaiting") and r["hb_pkg"]:
+                continue
+            _db().execute("""UPDATE ty_lines SET ty_status=CASE WHEN ty_status IN ('Created','Awaiting') OR ty_status IS NULL THEN 'Picking' ELSE ty_status END,
+                             packed_at=COALESCE(packed_at, ?), updated_at=?, hb_pkg=COALESCE(?, hb_pkg), cargo_no=COALESCE(?, cargo_no) WHERE line_key=?""",
+                          (t, t, str(pno) if pno else None, str(bc) if bc else None, r["line_key"]))
+            row = _db().execute("SELECT * FROM ty_lines WHERE line_key=?", (r["line_key"],)).fetchone()
+            eff = row["product_id"] or codes.get((row["barcode"] or "").strip().lower())
+            trendyol._advance(row, "Picking", eff, restock, stats, since, row["order_number"], row["product_name"])
+        _db().commit()
+    return stats
+
+
 def pack(package_ids, deci=None):
     """Seçilen Yeni HB siparişlerini Hepsiburada'da paketler; başarılı olanların stoğu hemen düşer.
     {done: [...], errors: [{package_id, order_number, error}], deducted}"""
@@ -569,31 +622,23 @@ def pack(package_ids, deci=None):
             time.sleep(0.3)
         try:
             res = _request("/packages/merchantid/{mid}", method="POST", body=body)
+            LAST_PACK.clear(); LAST_PACK.update(at=_now(), ok=True, fields=sorted(res.keys())[:40] if isinstance(res, dict) else type(res).__name__)
         except HBError as e:
-            errors.append({"package_id": pid_, "order_number": on, "error": str(e)})
-            continue
+            LAST_PACK.clear(); LAST_PACK.update(at=_now(), ok=False, error=str(e)[:400])
+            # Hepsiburada isteği işleyip yine de hata döndürebiliyor (ya da sipariş daha önce paketlenmiş olabilir):
+            # paket gerçekten oluştuysa başarılı say, panelde de Hazırlanıyor'a geçsin ve etiket alınabilsin
+            pno, bc = _discover_pkg(on, [x for x, _ in ids])
+            if not pno:
+                errors.append({"package_id": pid_, "order_number": on, "error": str(e)})
+                continue
+            LAST_PACK.update(recovered=True)
+            res = {"packageNumber": pno, "barcode": bc}
         _shape("pack_result", res if isinstance(res, dict) else {"list": res})
         pno = _find(res, "packageNumber", "PackageNumber", "packageNo")
         bc = _find(res, "barcode", "cargoBarcode", "trackingNumber")
-        with _lock:
-            t = _now()
-            for _, r in ids:
-                _db().execute("""UPDATE ty_lines SET ty_status='Picking', packed_at=COALESCE(packed_at, ?), updated_at=?,
-                                 hb_pkg=COALESCE(?, hb_pkg), cargo_no=COALESCE(?, cargo_no) WHERE line_key=?""",
-                              (t, t, str(pno) if pno else None, str(bc) if bc else None, r["line_key"]))
-                row = _db().execute("SELECT * FROM ty_lines WHERE line_key=?", (r["line_key"],)).fetchone()
-                eff = row["product_id"] or codes.get((row["barcode"] or "").strip().lower())
-                trendyol._advance(row, "Picking", eff, restock, stats, since, row["order_number"], row["product_name"])
-            _db().commit()
-        if not pno:   # yanıtta paket numarası yoksa paket listesinden bul (etiket için gerekli)
-            try:
-                for pk in fetch_packages(3):
-                    items = _g(pk, "items", "lineItems", "lines", "orderLines") or []
-                    if any(str(_g(it, "orderNumber", "orderNo") or _g(pk, "orderNumber")) == str(on) for it in items if isinstance(it, dict)):
-                        pno = _g(pk, "packageNumber", "id")
-                        break
-            except HBError:
-                pno = None
+        _mark_packed([r for _, r in ids], pno, bc, stats)
+        if not pno:   # yanıtta paket numarası yoksa paket listesinden / sipariş ayrıntısından bul (etiket için gerekli)
+            pno, _bc = _discover_pkg(on, [x for x, _ in ids])
             if pno:
                 with _lock:
                     _db().execute("UPDATE ty_lines SET hb_pkg=? WHERE package_id=?", (str(pno), pid_))
@@ -626,8 +671,19 @@ def _pkg_no(package_id):
     if not r or not r["o"]:
         raise HBError("Sipariş bulunamadı")
     if not r["p"]:
-        raise HBError("Sipariş henüz Hepsiburada'da paketlenmemiş (etiket paketlendikten sonra alınır)")
-    return r["p"], r["o"], r["c"]
+        # panelde paket numarası yok ama Hepsiburada'da paketlenmiş olabilir: bul, sakla, siparişi Hazırlanıyor'a al
+        lids = []
+        with _lock:
+            for x in _db().execute("SELECT * FROM ty_lines WHERE package_id=? AND channel='hb'", (str(package_id),)).fetchall():
+                lids.append(_lid(x))
+        pno, bc = _discover_pkg(r["o"], lids)
+        if not pno:
+            raise HBError("Sipariş henüz Hepsiburada'da paketlenmemiş (etiket paketlendikten sonra alınır)")
+        with _lock:
+            rows = [x for x in _db().execute("SELECT * FROM ty_lines WHERE package_id=? AND channel='hb'", (str(package_id),)).fetchall()
+                    if (x["ty_status"] or "") not in trendyol.CANCEL_STATES]
+        _mark_packed(rows, pno, bc)
+        return pno, r["o"], r["c"]
 
 
 def _b64_parts(x, want):

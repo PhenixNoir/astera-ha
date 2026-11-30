@@ -5337,7 +5337,8 @@ def diag_report(client_json=""):
         return s
 
     parts = {"surum": app_version, "ayarlar": settings, "tablo_sayilari": counts, "trendyol": ty,
-             "makineler": bambu.snapshot, "son_baskilar": jobs, "finans": fin, "finans_esitleme": finans.status}
+             "makineler": bambu.snapshot, "son_baskilar": jobs, "finans": fin, "finans_esitleme": finans.status,
+             "hepsiburada": _diag_hb}
     out = diag.report(parts)
     try:
         c = json.loads(client_json) if client_json else None
@@ -5346,6 +5347,16 @@ def diag_report(client_json=""):
     except ValueError:
         pass
     return out
+
+
+def _diag_hb():
+    """Hepsiburada: son eşitleme / paketleme sonucu ve yanıtlardaki alan adları (değer yok) — HB'nin veri biçimi bizden farklıysa görülsün."""
+    with DB_LOCK:
+        st = [dict(r) for r in db().execute("""SELECT ty_status, state, COUNT(*) n, SUM(hb_pkg IS NOT NULL) paketli, SUM(line_key LIKE 'hb:%') kimlikli
+                                               FROM ty_lines WHERE channel='hb' GROUP BY ty_status, state""")]
+        return {"acik": get_setting("hb_enabled"), "yazma": get_setting("hb_write"), "son_esitleme": get_setting("hb_last_sync"),
+                "son_hata": get_setting("hb_last_error"), "son_sonuc": get_setting("hb_last_result"), "satir_durumlari": st,
+                "alanlar": dict(hepsiburada.SHAPE), "son_paketleme": dict(hepsiburada.LAST_PACK)}
 
 
 def _quiet_console():

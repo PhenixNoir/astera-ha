@@ -5333,3 +5333,5 @@ button.cu-ev:hover { background: var(--sheet-2); }
 }
 @media (prefers-reduced-motion: reduce) { .np-resbar, .np-rb, .np-rb svg { animation: none !important; transition: none; } }
 .np-resbar .stepper { justify-self: start; }
+.np-ev-why { display: block; color: var(--ink-3); font-style: italic; }
+.np-ev-o.fresh, .np-ev-why.fresh { animation: tde-in .35s cubic-bezier(.2,1.2,.4,1); }
