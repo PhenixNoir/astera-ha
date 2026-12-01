@@ -618,8 +618,11 @@ function fitBoxes() {
   const Z = ZF();
   $$('.fitbox').forEach((el) => {
     if (!desk) { el.style.maxHeight = ''; return; }
-    const top = el.getBoundingClientRect().top + window.scrollY * Z;
-    el.style.maxHeight = `${Math.max(380, top < H * 0.6 ? H - top - 24 : H - 120) / Z}px`;
+    const r = el.getBoundingClientRect(), top = r.top + window.scrollY * Z;
+    // kutunun altında kalan kısa içerik (alt bilgi, düğmeler) de ekrana sığsın; sayfa bütün olarak kaymasın
+    const vw = el.closest('#view'), tail = vw ? Math.max(0, vw.getBoundingClientRect().bottom - r.bottom) : 0;
+    const t = tail < H * 0.3 ? tail : 0;
+    el.style.maxHeight = `${Math.max(380, top < H * 0.6 ? H - top - 24 - t : H - 120) / Z}px`;
   });
 }
 // Aynı sayfa yeniden çizilince (stok, not, eşleştirme…) uzun listelerin kaydırma yeri korunur: listede ekranın üstündeki
@@ -6949,7 +6952,7 @@ function pickListHTML() {
               ${mpBtn('pick', { code: i.barcode, name: i.name, thumb: i.thumbnail })}</div>`
           : `<span class="muted">Bu satırda barkod yok; Trendyol'da ürüne barkod tanımlayın.</span>`}</div>`}
       </div></details>`;
-  }).join('')}</div>${packedTodayHTML()}`;
+  }).join('')}${packedTodayHTML()}</div>`;
 }
 function packedTodayHTML() {
   const d = S.pick || {}, p = d.packed_today || [];

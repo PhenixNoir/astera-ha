@@ -684,6 +684,7 @@ def _pkg_no(package_id):
                     if (x["ty_status"] or "") not in trendyol.CANCEL_STATES]
         _mark_packed(rows, pno, bc)
         return pno, r["o"], r["c"]
+    return r["p"], r["o"], r["c"]
 
 
 def _b64_parts(x, want):

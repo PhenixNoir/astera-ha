@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.16.11
+
+- Hepsiburada: 1.16.10'da paket numarası kayıtlı siparişlerde barkod alırken çıkan "cannot unpack non-iterable NoneType object" hatası düzeltildi.
+- Hazırla: yalnız sipariş listesi kayıyor; başlık, sekmeler ve özet çubuğu yerinde kalıyor. "Bugün paketlenenler" listenin sonuna taşındı.
+- Sayfaların altındaki birkaç piksellik taşma giderildi.
+
 ## 1.16.10
 
 - Hepsiburada: Hazırlanıyor'a çekerken Hepsiburada hata döndürse de paket orada oluştuysa Panel bunu paket listesinden/sipariş detayından bulup siparişi Hazırlanıyor'a alıyor, stoktan düşüyor ve paket numarasını kaydediyor.
