@@ -1,5 +1,9 @@
 # Sürüm notları
 
+## 1.16.15
+
+- Özel sipariş kalemleri: seçim şeridinde "Seçilenleri sil" (ikinci tıklamada siler) ve "Geri al". Parçalı kalemlerde yalnız seçilen parçalar silinir; bütün parçaları seçiliyse kalem gider. Kaydedince kesinleşir.
+
 ## 1.16.14
 
 - Özel sipariş: kalem sınırı 60'tan 500'e çıktı (fazlası kaydedilirken siliniyordu); parçalı kalemde parça sınırı 200, bir baskıya yazılabilen kalem sınırı 1000.

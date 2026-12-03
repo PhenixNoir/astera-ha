@@ -3951,7 +3951,8 @@ function oeRender() {
 }
 // toplu seçim: hepsi / basılmamışlar / türe göre / temizle; Shift ile tıklayınca aradaki kalemler de seçilir
 function oeSelBar() {
-  if (OE.items.length < 2) return '';
+  if (OE.items.length < 2 && !OE.undo) return '';
+  if (!OE.items.length) return `<div class="oe-selbar"><button type="button" class="chip oe-sa-undo" data-oe="sa-undo">${icon('return')} Geri al <small>${OE.undo.n} silindi</small></button></div>`;
   const lv = oeLeaves(), left = lv.filter((x) => oeLeft(x.t, x.need) > 0), on = lv.filter((x) => OE.sel.has(x.id)).length;
   const types = [...new Set(left.map((x) => x.k.ptype || OE.print_type))];
   const all = on && on === lv.length;
@@ -3959,7 +3960,9 @@ function oeSelBar() {
     <label class="oe-sa"><input type="checkbox" class="oe-cb" data-oe="sa-cb" ${all ? 'checked' : ''} aria-label="Tümünü seç"><span>${on ? `<b>${on}</b> seçili` : 'Tümünü seç'}</span></label>
     ${left.length && left.length !== lv.length ? `<button type="button" class="chip" data-oe="sa-left">Basılmamışlar <small>${left.length}</small></button>` : ''}
     ${types.length > 1 ? types.map((t) => `<button type="button" class="chip" data-oe="sa-type" data-v="${t}">Kalan ${t}</button>`).join('') : ''}
-    ${on ? `<button type="button" class="chip" data-oe="sa-none">Temizle</button>` : ''}
+    ${on ? `<button type="button" class="chip" data-oe="sa-none">Temizle</button>
+      <button type="button" class="chip oe-sa-del${OE.delArm ? ' arm' : ''}" data-oe="sa-del">${icon('trash')} ${OE.delArm ? `Emin misiniz? ${on} seçili silinsin` : 'Seçilenleri sil'}</button>` : ''}
+    ${OE.undo ? `<button type="button" class="chip oe-sa-undo" data-oe="sa-undo">${icon('return')} Geri al <small>${OE.undo.n} silindi</small></button>` : ''}
     <small class="oe-sa-h">Shift ile tıklayınca aradakiler de seçilir</small></div>`;
 }
 function oeSelSet(ids, on) { ids.forEach((x) => (on ? OE.sel.add(x) : OE.sel.delete(x))); }
@@ -4296,7 +4299,7 @@ function impTake(r, label) {
 function impAdd() {
   if (!IMP) return;
   const sel = IMP.rows.filter((r) => r.on && r.name.trim());
-  let nNew = 0, nBump = 0; const fresh = [];
+  let nNew = 0, nBump = 0; const fresh = []; OE.undo = null;
   for (const r of sel) {
     const h = impHas(impKey(r.name));
     if (h) { h.qty = (+h.qty || 0) + r.qty; nBump++; fresh.push(h.id); continue; }
@@ -4408,7 +4411,27 @@ function oeBind() {
     const b = e.target.closest('button[data-oe]'); if (!b) return;
     const a = b.dataset.oe, i = +String(b.dataset.path).split('.')[0];
     if (a === 'sa-left' || a === 'sa-type') { OE.sel.clear(); oeSelSet(oeLeaves().filter((x) => oeLeft(x.t, x.need) > 0 && (a === 'sa-left' || (x.k.ptype || OE.print_type) === b.dataset.v)).map((x) => x.id), true); oeRender(); return; }
-    if (a === 'sa-none') { OE.sel.clear(); OE.lastSel = null; oeRender(); return; }
+    if (a === 'sa-none') { OE.sel.clear(); OE.lastSel = null; OE.delArm = false; oeRender(); return; }
+    if (a === 'sa-del') {
+      // ilk tıklama sorar, ikincisi siler (3 sn içinde); basılmış / baskıdaki kalemler de silinir, geri alınabilir
+      if (!OE.delArm) { OE.delArm = true; clearTimeout(OE.delT); OE.delT = setTimeout(() => { if (OE?.delArm) { OE.delArm = false; oeRender(); } }, 3500); oeRender(); return; }
+      clearTimeout(OE.delT); OE.delArm = false;
+      const before = structuredClone(OE.items); let n = 0;
+      OE.items = OE.items.filter((k) => {
+        if (OE.item_opts.parts && k.parts?.length) {
+          const keep = k.parts.filter((p) => !OE.sel.has(p.id));
+          if (!keep.length) { n++; return false; }
+          n += k.parts.length - keep.length; k.parts = keep; return true;
+        }
+        if (OE.sel.has(k.id)) { n++; return false; }
+        return true;
+      });
+      OE.undo = { items: before, n }; OE.sel.clear(); OE.lastSel = null;
+      oeRender(); toast(`${n} ${OE.item_opts.parts ? 'kalem/parça' : 'kalem'} silindi · kaydedince kesinleşir`);
+      return;
+    }
+    if (!a.startsWith('sa-')) OE.undo = null;   // silindikten sonra başka değişiklik yapıldıysa geri alma kalkar
+    if (a === 'sa-undo') { if (OE.undo) { OE.items = OE.undo.items; OE.undo = null; oeRender(); toast('Silinenler geri geldi'); } return; }
     if (a === 'pe') { OE.pe = OE.pe === b.dataset.path ? null : b.dataset.path; oeRender(); $('.oe-pe input')?.select(); return; }
     if (a === 'pe-d' || a === 'pe-set') { const t = oeAt(b.dataset.path); oeSetPrinted(b.dataset.path, a === 'pe-set' ? +b.dataset.v : (t.printed || 0) + +b.dataset.v); oeRender(); return; }
     if (a === 'pe-ok') { OE.pe = null; oeRender(); return; }
