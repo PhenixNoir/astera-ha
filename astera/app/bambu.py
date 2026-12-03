@@ -1176,7 +1176,7 @@ order_started = None   # sunucu bağlar: özel siparişin aşamasını eşitler 
 def _order_match(groups):
     """Tabladaki nesneleri açık özel siparişlerin kalemleriyle (ya da parçalarıyla) adlarından eşleştirir.
     Dönüş: (tam, sipariş satırı, [(yaprak_id, adet, kalem adı)]) ya da None. tam: bütün nesneler tek bir siparişte bulundu."""
-    rows = _db().execute("""SELECT * FROM custom_orders WHERE status IN ('new','printing')
+    rows = _db().execute("""SELECT * FROM custom_orders WHERE status IN ('new','printing','ready')
                             AND items IS NOT NULL AND items NOT IN ('', '[]')""").fetchall()
     if not rows:
         return None

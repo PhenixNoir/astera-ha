@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.16.13
+
+- Baskı penceresi (Bambu'dan açılınca): sipariş elle seçildiğinde bütün kalemler işaretlenmiyor; yalnız tabladaki nesnelerle aynı adlı kalemler tabladaki adetle seçiliyor. Panelin üstünde kaç kalemin eşleştiği, kaç nesnenin kalemlerde olmadığı yazıyor; hiç eşleşme yoksa hiçbiri seçilmiyor.
+- Bambu'dan açılan baskıda baskı türü FDM geliyor.
+- "Hazır" aşamasındaki ama basılacak kalemi kalan siparişler de nesne eşleştirmesine dahil.
+
 ## 1.16.12
 
 - Özel sipariş: kalemleri içe aktarma paneli (pencerenin sağında). 3MF içindeki nesneler ve kopya sayıları, Excel/CSV satırları (ad + adet), klasördeki model dosyalarının adları ya da Excel'den yapıştırılan hücreler; eklemeden önce ön izleme, ad/adet düzeltme, listede olanın adedini artırma. Dosyalar tarayıcıda okunur, yüklenmez.

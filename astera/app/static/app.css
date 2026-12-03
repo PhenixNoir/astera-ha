@@ -2969,6 +2969,8 @@ body.k-dragging .kanban .kcol.drop-on { outline-color: var(--pei); background: v
 .nps-h { display: grid; gap: 10px; padding: 16px 18px 12px; border-bottom: 1px solid var(--line-2); }
 .nps-h > div:first-child { display: grid; gap: 2px; } .nps-h b { font-size: 16px; }
 .nps-quick { display: flex; gap: 6px; flex-wrap: wrap; }
+.nps-match { margin: 10px 14px 0; padding: 8px 12px; border-radius: 10px; font-size: 13px; background: var(--pei-wash); color: var(--ink-2); animation: oe-row .4s cubic-bezier(.2, .8, .2, 1); }
+.nps-match.none { background: color-mix(in srgb, var(--warn, #E9A23B) 16%, transparent); }
 .nps-list { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; display: grid; gap: 10px; align-content: start; }
 .nps-k { background: var(--sheet); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; display: grid; gap: 4px; }
 .nps-list.stag .nps-k { animation: oe-row .4s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--i) * 50ms + 200ms); }

@@ -2363,6 +2363,7 @@ function npPickOrder(id) {
     const lv = orderLeaves(o).filter((x) => x.need - (x.t.printed || 0) - (x.t.in_print || 0) > 0);
     const cnt = lv.reduce((m, x) => { const t = leafType(o, x); m[t] = (m[t] || 0) + 1; return m; }, {});
     if (!NP.oitems && (cnt.FDM || 0) > (cnt.SLA || 0)) NP.ptype = 'FDM'; else if (!NP.oitems && cnt.SLA) NP.ptype = 'SLA';
+    if (NP.bambuEvent) NP.ptype = 'FDM';   // Bambu yazıcısından açıldı: FDM
     NP.oside = o.id; NP.otouched = !!NP.oitems;
     if (!NP.oitems) npSideDefault();
   } else npSideClose();
@@ -2378,6 +2379,18 @@ function npPickOrder(id) {
 function npSideOrder() { return NP?.oside ? S.orders.find((x) => x.id === NP.oside) : null; }
 function npSideDefault() {
   const o = npSideOrder(); if (!o) return;
+  // Bambu'dan açıldıysa: yalnız tabladaki nesnelerle aynı adlı kalem/parçalar seçilir (eşleşen yoksa hiçbiri)
+  const ev = NP.bambuEvent ? (S.bambu?.events || []).find((e) => e.id === NP.bambuEvent) : null;
+  if (ev?.names?.length) {
+    const want = {}; ev.names.forEach((x) => { const k = impKey(x.name); if (k) want[k] = (want[k] || 0) + (x.n || 1); });
+    NP.oitems = orderLeaves(o).map((x) => {
+      const k1 = impKey(x.t.name), k2 = x.k !== x.t ? impKey(`${x.k.name} ${x.t.name}`) : null, kk = want[k1] ? k1 : want[k2] ? k2 : null;
+      if (!kk) return null; const n = want[kk]; delete want[kk]; return { leaf: x.id, qty: n };
+    }).filter(Boolean);
+    NP.omatch = { hit: NP.oitems.length, miss: Object.keys(want).length };
+    return;
+  }
+  NP.omatch = null;
   NP.oitems = orderLeaves(o).filter((x) => leafType(o, x) === NP.ptype)
     .map((x) => ({ leaf: x.id, qty: Math.max(0, x.need - (x.t.printed || 0) - (x.t.in_print || 0)) })).filter((x) => x.qty > 0);
 }
@@ -2402,6 +2415,9 @@ function npSide() {
   const first = box.dataset.for !== String(o.id), sc = first ? 0 : box.querySelector('.nps-list')?.scrollTop || 0; box.dataset.for = o.id;
   box.innerHTML = `<div class="nps-h"><div><b>${esc(o.first_name)} ${esc(o.last_name || '')}</b><small class="muted">${esc(o.title || '')}${o.due_date ? ` · termin ${fmtDay(o.due_date)}` : ''}</small></div>
       <div class="nps-quick"><button type="button" class="chip" data-nps="type" data-v="${NP.ptype}">Kalan ${NP.ptype}</button><button type="button" class="chip" data-nps="all">Kalan hepsi</button><button type="button" class="chip" data-nps="none">Temizle</button></div></div>
+    ${NP.omatch && NP.oside === o.id ? `<div class="nps-match${NP.omatch.hit ? '' : ' none'}">${NP.omatch.hit
+      ? `Tabladaki nesnelerle eşleşen <b>${NP.omatch.hit}</b> kalem seçildi${NP.omatch.miss ? ` · <b>${NP.omatch.miss}</b> nesnenin adı kalemlerde yok` : ''}`
+      : 'Tabladaki nesnelerin adları bu siparişin kalemleriyle eşleşmedi; basılanları kendiniz seçin.'}</div>` : ''}
     <div class="nps-list${first ? ' stag' : ''}">${groups.map(({ k, lv }, gi) => `<div class="nps-k" style="--i:${gi}"><div class="nps-kh"><b>${esc(k.name)}${k.qty > 1 ? ` <span class="faint">×${k.qty}</span>` : ''}</b><span class="oe-tsum t-${k.ptype || o.print_type || 'SLA'}">${k.ptype || o.print_type || 'SLA'}</span></div>
       ${lv.map((x) => { const left = Math.max(0, x.need - (x.t.printed || 0) - (x.t.in_print || 0)), on = (sel[x.id] || 0) > 0, ty = leafType(o, x), other = ty !== NP.ptype;
         return `<div class="nps-row${on ? ' on' : ''}${other ? ' other' : ''}${!left ? ' done' : ''}">
