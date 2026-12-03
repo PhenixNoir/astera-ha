@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.16.12
+
+- Özel sipariş: kalemleri içe aktarma paneli (pencerenin sağında). 3MF içindeki nesneler ve kopya sayıları, Excel/CSV satırları (ad + adet), klasördeki model dosyalarının adları ya da Excel'den yapıştırılan hücreler; eklemeden önce ön izleme, ad/adet düzeltme, listede olanın adedini artırma. Dosyalar tarayıcıda okunur, yüklenmez.
+- Bambu: tabladaki nesneler açık bir özel siparişin kalemleriyle (ya da parçalarıyla) eşleşirse baskı o sipariş için kendiliğinden açılır, kalemler "basılıyor"a geçer ve "doğru mu?" bildirimi çıkar. Kısmi eşleşmede baskı penceresi o siparişle, kalemler seçili açılır.
+- Özel sipariş "Reçine / renk" alanı: ürünlerde kayıtlı filament/reçineler (renk yuvarlağıyla), markalar ve önceki siparişlerde yazılanlardan öneri.
+
 ## 1.16.11
 
 - Hepsiburada: 1.16.10'da paket numarası kayıtlı siparişlerde barkod alırken çıkan "cannot unpack non-iterable NoneType object" hatası düzeltildi.

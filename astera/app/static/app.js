@@ -2155,7 +2155,7 @@ function npGroups(list) {
 const leafType = (o, x) => x.t.ptype || x.k.ptype || o.print_type || 'SLA';
 const orderLeaves = (o) => (o.items || []).flatMap((k) => (o.item_opts?.parts && k.parts?.length ? k.parts.map((p) => ({ id: p.id, need: k.qty * p.qty, t: p, k })) : [{ id: k.id, need: k.qty, t: k, k }]));
 const orderLeft = (o) => Math.max(0, (o.quantity || 1) - (o.printed || 0) - (o.in_print || 0));
-const printableOrders = () => S.orders.filter((o) => ['new', 'printing', 'ready'].includes(o.status) && (!o.active_job_id || orderLeft(o) > 0));
+const printableOrders = () => (S.orders || []).filter((o) => ['new', 'printing', 'ready'].includes(o.status) && (!o.active_job_id || orderLeft(o) > 0));
 // Diğer amaçlı: yazıcıdaki dosya bu kayda bağlansın mı (tek seferlik baskılarda bağlanmasın)
 function npRememberUI() {
   const el = $('#np-remember'); if (!el) return;
@@ -2588,15 +2588,27 @@ function npEnds0() {
 }
 // Bambu uyarısından: yazıcı, kalan süre ve (biliniyorsa) ürün hazır gelir
 async function openFromBambu(ev) {
-  await openNewPrint(ev.component_id ? { bambuObjects: ev.objects || 0, componentId: ev.component_id } : { bambuObjects: ev.objects || 0, pid: ev.product_id || null });
+  // tabladaki nesneler açık bir özel siparişin kalemleriyle eşleştiyse pencere o siparişle, kalemleri seçili açılır
+  if (ev.order_id && !S.orders?.length) await loadOrders().catch(() => {});
+  const ord = ev.order_id && !ev.component_id && printableOrders().some((o) => o.id === ev.order_id);
+  await openNewPrint(ev.component_id ? { bambuObjects: ev.objects || 0, componentId: ev.component_id }
+    : ord ? { bambuObjects: ev.objects || 0, orderId: ev.order_id, items: ev.order_items || null }
+    : { bambuObjects: ev.objects || 0, pid: ev.product_id || null });
   if (!NP) return;
-  NP.bambuEvent = ev.id; NP.finished = !!ev.done; NP.evPid = ev.product_id || null; NP.evPicked = NP.pid || null;
+  NP.bambuEvent = ev.id; NP.finished = !!ev.done; NP.evPid = ev.product_id || null; NP.evPicked = NP.pid || null; NP.evOid = ord ? ev.order_id : null;
   npSetPrinter(ev.printer); npRememberUI();
   if (NP.finished) { $('#np-time-field')?.classList.add('hidden'); const st = $('#np-start'); if (st) st.innerHTML = `${icon('check')} Kaydet, sonucu gir`; npResBar(); npEnds(); }
   if (ev.remaining_min) { NP.timeTouched = true; $('#np-h').value = Math.floor(ev.remaining_min / 60); $('#np-m').value = ev.remaining_min % 60; npEnds(); }
   const box = $('.np-c1') || $('.modal-b');
   const file = `<span class="np-ev-f" title="${esc(ev.file || '')}">${esc(ev.file || 'bir dosya')}</span>`;
   const head = `${printerThumb(ev.printer, 'xs')}<div><div class="np-ev-h"><b>${esc(ev.printer)}</b> ${ev.done ? 'bitirdi' : `basıyor${ev.percent ? ` · %${ev.percent}` : ''}`}${ev.objects ? ` · tablada ${ev.objects} nesne` : ''}</div>${file}`;
+  if (ord) {
+    NP.ptype = 'FDM'; $$('#np-type button').forEach((x) => x.classList.toggle('on', x.dataset.v === 'FDM')); npSide?.();   // Bambu yazıcısı: FDM
+    const objs = (ev.names || []).length ? `<small class="np-ev-o">Tabladaki nesneler: ${ev.names.map((x) => `<b>${esc(x.name)}</b> ×${x.n}`).join(', ')}</small>` : '';
+    box?.insertAdjacentHTML('afterbegin', `<div class="notice confirm np-ev">${head}${objs}<small>Nesneler bu özel siparişin kalemleriyle eşleşti${ev.auto_why ? ` · kendiliğinden başlatılmadı: ${esc(ev.auto_why)}` : ev.order_full ? '' : ' (bir kısmı)'} · doğruysa onaylayın</small></div></div>`);
+    const st = $('#np-start'); if (st) st.innerHTML = `${icon('check')} ${ev.done ? 'Onayla, sonucu gir' : 'Onayla, baskıyı aç'}`;
+    return;
+  }
   if (ev.reason === 'confirm') {
     if (ev.guess_qty && NP.mode === 'product' && !NP.parts) { $('#np-qty').value = ev.guess_qty; npAutoTime(); npEnds(); }
     const st = $('#np-start'); if (st) st.innerHTML = `${icon('check')} ${ev.done ? 'Onayla, sonucu gir' : 'Onayla, baskıyı aç'}`;
@@ -3798,7 +3810,8 @@ function openOrderEditor(id) {
           <label class="switch sm"><input type="checkbox" id="oe-o-parts" ${OE.item_opts.parts ? 'checked' : ''}> Parçalı</label>
           <label class="switch sm"><input type="checkbox" id="oe-o-priced" ${OE.item_opts.priced ? 'checked' : ''}> Ayrı fiyat / gram</label>
           <label class="switch sm"><input type="checkbox" id="oe-o-color" ${OE.item_opts.color ? 'checked' : ''}> Filament rengi</label>
-          <span class="oe-sum" id="oe-sum"></span></div>
+          <span class="oe-sum" id="oe-sum"></span>
+          <button type="button" class="btn btn-sm oe-imp-btn" id="oe-imp-btn" aria-expanded="false" aria-controls="oe-imp">${icon('download')} İçe aktar</button></div>
         <div class="oe-list" id="oe-list"></div>
         <div class="oe-print">
           <div class="row">
@@ -3808,7 +3821,7 @@ function openOrderEditor(id) {
             <div class="field" style="flex:0 0 auto"><span>Varsayılan tür</span><div class="seg type" id="o-type">${['SLA', 'FDM'].map((t) => `<button type="button" data-v="${t}" class="${OE.print_type === t ? 'on' : ''}">${t}</button>`).join('')}</div></div>
           </div>
           <div class="row">
-            <label class="field"><span>Reçine / renk</span><input class="input" id="o-resin" value="${esc(o.resin || '')}" placeholder="Elegoo ABS-like gri"></label>
+            <div class="field"><span>Reçine / renk</span><div class="rs-box"><input class="input" id="o-resin" value="${esc(o.resin || '')}" placeholder="Elegoo ABS-like gri" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false"></div></div>
             <label class="field"><span>Dosya adı</span><input class="input" id="o-file" value="${esc(o.file_name || '')}" placeholder="figur_v2.chitubox"></label>
           </div>
           ${printers.length ? `<div class="field"><span>Makine</span><div class="chips" id="o-printers">${printerChips('o', o.printer)}</div></div>` : ''}
@@ -3816,6 +3829,7 @@ function openOrderEditor(id) {
         <p class="o-cost oe-total" id="o-cost"></p>
       </div>
     </div>
+    <aside class="oe-imp" id="oe-imp" aria-label="Kalemleri içe aktar"></aside>
     <div class="modal-f">
       ${id ? `<button class="btn btn-ghost" data-act="delete-order" data-id="${id}">${icon('trash')} Sil</button><button class="btn btn-ghost" data-act="td-new" data-k="co" data-id="${id}" data-l="Özel sipariş · ${esc(o.first_name)} ${esc(o.last_name || '')}" data-c="mus">${icon('note')} Yapılacak</button>` : ''}
       <div class="right"><button class="btn" data-act="close">Vazgeç</button>
@@ -3828,6 +3842,8 @@ function openOrderEditor(id) {
   $('#o-stage').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; OE.stage = b.dataset.v; $$('#o-stage button').forEach((x) => x.classList.toggle('on', x === b)); };
   $('#o-dm').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; OE.delivery_method = b.dataset.v; $$('#o-dm button').forEach((x) => x.classList.toggle('on', x === b)); $('#o-dk').hidden = OE.delivery_method !== 'kargo'; };
   oeTags();
+  rsBind($('#o-resin'));
+  IMP = null; $('#oe-imp-btn').onclick = () => (IMP ? impClose() : impOpen());
   if (id && o.ship_status) shipFill(o);
   if (id) cuNoteInto('.oe-left', `co=${id}`);
   $('#o-printers')?.addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (!b) return; OE.printer = OE.printer === b.dataset.v ? '' : b.dataset.v; $$('#o-printers .chip').forEach((c) => c.classList.toggle('on', c.dataset.v === OE.printer)); });
@@ -3945,6 +3961,372 @@ function oeSug(inp) {
     + '<small class="oe-shint">↑↓ seç · Enter ekle · Esc kapat</small>';
   inp.setAttribute('aria-expanded', 'true');
   el.onpointerdown = (e) => { const b = e.target.closest('.oe-so'); if (!b) return; e.preventDefault(); oePick(inp, +b.dataset.pid); };
+}
+// ---------- özel sipariş kalemlerini içe aktarma: 3MF içindeki nesneler, Excel/CSV satırları, klasördeki dosya adları
+// Dosyalar tarayıcıda okunur, sunucuya yüklenmez: büyük bir 3MF'in yalnız küçük ayar dosyaları açılır.
+const IMP_MODEL_EXT = /\.(3mf|stl|obj|step|stp|ctb|chitubox|lys|lyt|goo|pwmx|pwma|pm3|pwms|cxdlp|jxs|gcode|amf|ply|blend|f3d|zip)$/i;
+const impPt = (n) => (/\.(ctb|chitubox|lys|lyt|goo|pwmx|pwma|pm3|pwms|cxdlp|jxs)$/i.test(n) ? 'SLA' : /\.(3mf|gcode)$/i.test(n) ? 'FDM' : null);
+const impKey = (n) => mpNorm(String(n || '').replace(/\.(stl|3mf|step|stp|obj)$/i, '').replace(/(?:_\d{1,3}|\s*\(\d{1,3}\))+$/, '')).replace(/[^a-z0-9#]+/g, ' ').trim();
+const impName = (n) => String(n || '').replace(/^.*[\\/]/, '').replace(/(\.gcode)?\.(3mf|stl|obj|step|stp|ctb|chitubox|lys|lyt|goo|pwmx|pwma|pm3|pwms|cxdlp|jxs|gcode|amf|ply|blend|f3d|zip)$/i, '').replace(/(?:_\d{1,3}|\s*\(\d{1,3}\))+$/, '').trim();
+async function zipDir(file) {
+  const n = Math.min(file.size, 65557);
+  const t = new DataView(await file.slice(file.size - n).arrayBuffer());
+  let e = -1; for (let i = t.byteLength - 22; i >= 0; i--) if (t.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('Dosya açılamadı (ZIP/3MF/XLSX değil)');
+  let cnt = t.getUint16(e + 10, true), size = t.getUint32(e + 12, true), off = t.getUint32(e + 16, true);
+  if ((off === 0xFFFFFFFF || cnt === 0xFFFF) && e >= 20 && t.getUint32(e - 20, true) === 0x07064b50) {   // ZIP64
+    const z = new DataView(await file.slice(Number(t.getBigUint64(e - 12, true)), Number(t.getBigUint64(e - 12, true)) + 56).arrayBuffer());
+    cnt = Number(z.getBigUint64(32, true)); size = Number(z.getBigUint64(40, true)); off = Number(z.getBigUint64(48, true));
+  }
+  const cd = new DataView(await file.slice(off, off + size).arrayBuffer()), dec = new TextDecoder(), out = {};
+  for (let p = 0, k = 0; k < cnt && p + 46 <= cd.byteLength && cd.getUint32(p, true) === 0x02014b50; k++) {
+    const nl = cd.getUint16(p + 28, true), xl = cd.getUint16(p + 30, true), cl = cd.getUint16(p + 32, true);
+    let cs = cd.getUint32(p + 20, true), us = cd.getUint32(p + 24, true), lo = cd.getUint32(p + 42, true);
+    const name = dec.decode(new Uint8Array(cd.buffer, cd.byteOffset + p + 46, nl));
+    for (let q = p + 46 + nl, end = q + xl; q + 4 <= end;) {   // ZIP64 ek alanı
+      const id = cd.getUint16(q, true), l = cd.getUint16(q + 2, true);
+      if (id === 1) { let r = q + 4; if (us === 0xFFFFFFFF) { us = Number(cd.getBigUint64(r, true)); r += 8; } if (cs === 0xFFFFFFFF) { cs = Number(cd.getBigUint64(r, true)); r += 8; } if (lo === 0xFFFFFFFF) lo = Number(cd.getBigUint64(r, true)); }
+      q += 4 + l;
+    }
+    out[name] = { m: cd.getUint16(p + 10, true), cs, us, lo };
+    p += 46 + nl + xl + cl;
+  }
+  return out;
+}
+async function zipText(file, ent, max = 64 << 20) {
+  if (!ent) return null;
+  const h = new DataView(await file.slice(ent.lo, ent.lo + 30).arrayBuffer());
+  const st = ent.lo + 30 + h.getUint16(26, true) + h.getUint16(28, true);
+  const blob = file.slice(st, st + ent.cs);
+  if (ent.m === 0) return ent.us > max ? null : blob.text();
+  if (ent.m !== 8 || typeof DecompressionStream === 'undefined') throw new Error('Bu tarayıcı sıkıştırılmış dosyayı açamıyor');
+  if (ent.us <= max) return new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  return null;
+}
+async function zipBlob(file, ent, type) {
+  if (!ent || ent.us > (8 << 20)) return null;
+  const h = new DataView(await file.slice(ent.lo, ent.lo + 30).arrayBuffer());
+  const st = ent.lo + 30 + h.getUint16(26, true) + h.getUint16(28, true), b = file.slice(st, st + ent.cs);
+  if (ent.m === 0) return new Blob([b], { type });
+  if (ent.m !== 8 || typeof DecompressionStream === 'undefined') return null;
+  return new Blob([await new Response(b.stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()], { type });
+}
+// büyük dosyada (örn. ağ yapısı içine gömülü 3dmodel.model) yalnız <object …> / <item …> etiketlerini akarak okur
+async function zipScan(file, ent, re) {
+  const h = new DataView(await file.slice(ent.lo, ent.lo + 30).arrayBuffer());
+  const st = ent.lo + 30 + h.getUint16(26, true) + h.getUint16(28, true);
+  let s = file.slice(st, st + ent.cs).stream(); if (ent.m === 8) s = s.pipeThrough(new DecompressionStream('deflate-raw'));
+  const rd = s.pipeThrough(new TextDecoderStream()).getReader(), hits = [];
+  let carry = '';
+  for (;;) {
+    const { value, done } = await rd.read(); if (done) break;
+    const txt = carry + value; let m, last = 0; re.lastIndex = 0;
+    while ((m = re.exec(txt))) { hits.push(m[0]); last = re.lastIndex; }
+    carry = txt.slice(Math.max(last, txt.length - 400));
+  }
+  return hits;
+}
+const xmlAttr = (tag, a) => { const m = new RegExp(`\\b${a}="([^"]*)"`).exec(tag); return m ? m[1].replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>') : null; };
+// 3MF → [{name, qty}]: dilimlenmişse tablalardaki (atlanmamış) nesneler, değilse projedeki nesneler ve kopya sayıları
+async function imp3mf(file) {
+  const d = await zipDir(file), P = new DOMParser();
+  const names = [];
+  const si = await zipText(file, d['Metadata/slice_info.config']).catch(() => null);
+  if (si) {
+    const x = P.parseFromString(si, 'application/xml');
+    x.querySelectorAll('plate > object').forEach((o) => { if ((o.getAttribute('skipped') || '') !== 'true' && o.getAttribute('name')) names.push(o.getAttribute('name')); });
+  }
+  if (!names.length) {
+    const ms = await zipText(file, d['Metadata/model_settings.config']).catch(() => null);
+    if (ms) {
+      const x = P.parseFromString(ms, 'application/xml'), nm = {};
+      x.querySelectorAll('config > object').forEach((o) => { const m = [...o.children].find((c) => c.tagName === 'metadata' && c.getAttribute('key') === 'name'); if (m) nm[o.getAttribute('id')] = m.getAttribute('value'); });
+      const inst = [...x.querySelectorAll('plate model_instance')].map((mi) => [...mi.children].find((c) => c.getAttribute('key') === 'object_id')?.getAttribute('value')).filter((id) => nm[id]);
+      (inst.length ? inst : Object.keys(nm)).forEach((id) => names.push(nm[id]));
+    }
+  }
+  if (!names.length) {
+    const ent = d['3D/3dmodel.model'] || Object.entries(d).find(([k]) => /\.model$/i.test(k))?.[1];
+    if (ent) {
+      const tags = await zipScan(file, ent, /<(?:\w+:)?(?:object|item)\b[^>]*>/g);
+      const obj = {}; tags.filter((t) => /<(?:\w+:)?object\b/.test(t)).forEach((t) => { const id = xmlAttr(t, 'id'); if (id) obj[id] = xmlAttr(t, 'name') || ''; });
+      const items = tags.filter((t) => /<(?:\w+:)?item\b/.test(t)).map((t) => xmlAttr(t, 'objectid')).filter((id) => id in obj);
+      (items.length ? items : Object.keys(obj)).forEach((id) => names.push(obj[id] || `Nesne ${id}`));
+    }
+  }
+  const out = impGroup(names.map((n) => ({ name: n, qty: 1, pt: 'FDM' })), file.name);
+  try {   // tabla resmi (ön izlemede gösterilir)
+    const th = d['Metadata/plate_1.png'] || d['Metadata/plate_1_small.png'] || d['Auxiliaries/.thumbnails/thumbnail_small.png'] || d['Metadata/thumbnail.png'];
+    const bl = await zipBlob(file, th, 'image/png'); if (bl) out.thumb = URL.createObjectURL(bl);
+  } catch { /* resim yoksa olmasın */ }
+  return out;
+}
+function impGroup(list, src) {
+  const m = new Map();
+  for (const x of list) {
+    const k = impKey(x.name); if (!k) continue;
+    const g = m.get(k); if (g) g.qty += x.qty; else m.set(k, { name: impName(x.name) || x.name, qty: x.qty, key: k, src, pt: x.pt || null });
+  }
+  return [...m.values()];
+}
+// tablo (Excel / CSV / yapıştırılan) → [{name, qty}]: ad sütunu metin, adet sütunu sayı; başlık satırı varsa atlanır
+function impRows(rows, src) {
+  rows = rows.map((r) => r.map((c) => String(c ?? '').trim())).filter((r) => r.some(Boolean));
+  if (!rows.length) return [];
+  const W = Math.max(...rows.map((r) => r.length)), num = (v) => /^\d{1,4}([.,]0+)?$/.test(v);
+  const H = /^(ad|adı|isim|ürün|urun|kalem|dosya|model|name|file|nesne|parça|parca)\b/i, Q = /^(adet|miktar|sayı|sayi|qty|quantity|count|amount|kaç)\b/i;
+  let head = rows[0].some((c) => H.test(c) || Q.test(c)) ? 0 : -1;
+  let qc = head === 0 ? rows[0].findIndex((c) => Q.test(c)) : -1, nc = head === 0 ? rows[0].findIndex((c) => H.test(c)) : -1;
+  const body = rows.slice(head + 1);
+  if (qc < 0) for (let c = 0; c < W; c++) { const v = body.map((r) => r[c] || '').filter(Boolean); if (c !== nc && v.length && v.filter(num).length / v.length >= 0.8) { qc = c; break; } }
+  if (nc < 0) { let best = -1; for (let c = 0; c < W; c++) { if (c === qc) continue; const v = body.map((r) => r[c] || '').filter(Boolean).filter((x) => !num(x)); if (v.length > best) { best = v.length; nc = c; } } }
+  if (nc < 0) return [];
+  return impGroup(body.filter((r) => r[nc]).map((r) => ({ name: r[nc], qty: Math.max(1, Math.min(9999, parseInt(qc >= 0 ? r[qc] : '1') || 1)) })), src);
+}
+function impParseText(txt, src) {
+  const lines = String(txt || '').replace(/\r/g, '').split('\n').filter((l) => l.trim());
+  const sep = lines.some((l) => l.includes('\t')) ? '\t' : lines.filter((l) => l.includes(';')).length > lines.length / 2 ? ';' : lines.filter((l) => l.includes(',')).length > lines.length / 2 && !lines.some((l) => /\d,\d/.test(l)) ? ',' : null;
+  return impRows(lines.map((l) => (sep ? l.split(sep) : [l]).map((c) => c.replace(/^"(.*)"$/, '$1'))), src);
+}
+async function impXlsx(file) {
+  const d = await zipDir(file), P = new DOMParser();
+  const ss = await zipText(file, d['xl/sharedStrings.xml']).catch(() => null);
+  const strs = ss ? [...P.parseFromString(ss, 'application/xml').getElementsByTagName('si')].map((si) => [...si.getElementsByTagName('t')].map((t) => t.textContent).join('')) : [];
+  let sheet = 'xl/worksheets/sheet1.xml';
+  try {   // çalışma kitabındaki ilk sayfa
+    const wb = P.parseFromString(await zipText(file, d['xl/workbook.xml']), 'application/xml'), rels = P.parseFromString(await zipText(file, d['xl/_rels/workbook.xml.rels']), 'application/xml');
+    const s1 = wb.getElementsByTagName('sheet')[0], rid = s1?.getAttribute('r:id') || s1?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+    const tg = [...rels.getElementsByTagName('Relationship')].find((r) => r.getAttribute('Id') === rid)?.getAttribute('Target');
+    if (tg) sheet = tg.startsWith('/') ? tg.slice(1) : 'xl/' + tg.replace(/^\.\//, '');
+  } catch { /* varsayılan sayfa */ }
+  if (!d[sheet]) sheet = Object.keys(d).filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort()[0];
+  const x = P.parseFromString(await zipText(file, d[sheet]), 'application/xml');
+  const col = (r) => { let n = 0; for (const ch of (r || '').replace(/\d+/g, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+  const rows = [...x.getElementsByTagName('row')].map((row) => {
+    const out = [];
+    [...row.getElementsByTagName('c')].forEach((c, i) => {
+      const t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0]?.textContent ?? '';
+      const val = t === 's' ? strs[+v] ?? '' : t === 'inlineStr' ? [...c.getElementsByTagName('t')].map((e) => e.textContent).join('') : v;
+      out[c.getAttribute('r') ? col(c.getAttribute('r')) : i] = val;
+    });
+    return [...out].map((v) => v ?? '');
+  });
+  return impRows(rows, file.name);
+}
+// bırakılan / seçilen dosyalar → kalemler. Klasör: model dosyalarının adları (3MF'ler de yalnız adıyla); tek tek 3MF: içindeki nesneler
+async function impFiles(files, { folder = false } = {}) {
+  const out = [], errs = [];
+  const models = [];
+  for (const f of files) {
+    const n = f.name.toLowerCase();
+    try {
+      if (folder) { if (IMP_MODEL_EXT.test(n)) models.push({ name: f.name, qty: 1, pt: impPt(n) }); }
+      else if (n.endsWith('.3mf')) { const r = await imp3mf(f); out.push(...r); if (r.thumb) (out.thumbs ||= []).push({ name: f.name, url: r.thumb, n: r.reduce((a, x) => a + x.qty, 0) }); }
+      else if (n.endsWith('.xlsx') || n.endsWith('.xlsm')) out.push(...await impXlsx(f));
+      else if (n.endsWith('.xls')) errs.push(`${f.name}: eski Excel biçimi; "Farklı kaydet → .xlsx" ya da hücreleri kopyalayıp yapıştırın`);
+      else if (/\.(csv|tsv|txt)$/.test(n)) out.push(...impParseText(await f.text(), f.name));
+      else if (IMP_MODEL_EXT.test(n)) models.push({ name: f.name, qty: 1, pt: impPt(n) });
+    } catch (e) { errs.push(`${f.name}: ${e.message || e}`); }
+  }
+  if (models.length) out.push(...impGroup(models, folder ? 'klasör' : 'dosyalar'));
+  return { items: [...out], errs, thumbs: out.thumbs || [] };
+}
+// sürükle-bırak ile gelen klasörleri de aç
+async function impDropFiles(dt) {
+  const ents = [...(dt.items || [])].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+  if (!ents.some((e) => e.isDirectory)) return { files: [...dt.files], folder: false };
+  const files = [];
+  const walk = async (e, depth) => {
+    if (e.isFile) { files.push(await new Promise((r, j) => e.file(r, j))); return; }
+    if (!e.isDirectory || depth > 4) return;
+    const rd = e.createReader();
+    for (;;) { const b = await new Promise((r, j) => rd.readEntries(r, j)); if (!b.length) break; for (const c of b) await walk(c, depth + 1); }
+  };
+  for (const e of ents) await walk(e, 0);
+  return { files, folder: true };
+}
+
+// ---------- içe aktarma paneli (özel sipariş penceresinin sağında)
+let IMP = null;
+const IMP_SRC = {
+  '3mf': { l: '3MF', ic: 'box', hint: '3MF dosyasını buraya bırakın ya da tıklayıp seçin', sub: 'Tabladaki nesneler ve kopya sayıları kalem olur', acc: '.3mf' },
+  xls: { l: 'Excel', ic: 'grid', hint: 'Excel (.xlsx) ya da CSV dosyasını bırakın / seçin', sub: 'Ad ve adet sütunları kendiliğinden bulunur', acc: '.xlsx,.xlsm,.csv,.tsv,.txt,.xls' },
+  dir: { l: 'Klasör', ic: 'file', hint: 'Klasörü buraya bırakın ya da tıklayıp seçin', sub: 'İçindeki model dosyalarının (STL, 3MF, CTB…) adları', acc: '' },
+  paste: { l: 'Yapıştır', ic: 'clip', hint: '', sub: 'Excel\'den hücreleri kopyalayıp yapıştırın: ad (ve yanında adet)', acc: '' },
+};
+function impOpen() {
+  IMP = { src: '3mf', rows: [], files: [], thumbs: [], errs: [], fresh: true };
+  const m = $('.modal.oe-modal'); m.classList.add('imp-on');
+  $('#oe-imp-btn').classList.add('on'); $('#oe-imp-btn').setAttribute('aria-expanded', 'true');
+  impRender();
+}
+function impClose() {
+  (IMP?.thumbs || []).forEach((t) => URL.revokeObjectURL(t.url));
+  IMP = null; const m = $('.modal.oe-modal'); if (!m) return;
+  const a = $('#oe-imp');
+  const done = () => { m.classList.remove('imp-on', 'imp-off'); a.innerHTML = ''; };
+  if (REDUCED()) done(); else { m.classList.add('imp-off'); setTimeout(done, 260); }
+  $('#oe-imp-btn')?.classList.remove('on'); $('#oe-imp-btn')?.setAttribute('aria-expanded', 'false');
+}
+// listede zaten olan kalem (yalnız parçasız kalemler; parçalılarda ad aynı olsa da yeni kalem eklenir)
+const impHas = (key) => OE.items.find((k) => !(k.parts || []).length && impKey(k.name) === key);
+function impRender() {
+  const a = $('#oe-imp'); if (!a || !IMP) return;
+  const S0 = IMP_SRC[IMP.src];
+  const sel = IMP.rows.filter((r) => r.on), add = sel.filter((r) => !impHas(impKey(r.name))), bump = sel.filter((r) => impHas(impKey(r.name)));
+  const nw = IMP.rows.filter((r) => !impHas(impKey(r.name))), ex = IMP.rows.filter((r) => impHas(impKey(r.name)));
+  const rowH = (r) => { const i = IMP.rows.indexOf(r), h = impHas(impKey(r.name)); return `<div class="imp-r${r.on ? '' : ' off'}${IMP.fresh ? ' stag' : ''}" style="--i:${i}">
+      <input type="checkbox" data-imp="on" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Ekle">
+      <input class="input imp-nm" data-imp="name" data-i="${i}" value="${esc(r.name)}" aria-label="Kalem adı">
+      ${h ? `<span class="imp-t var" title="Listede ${esc(h.name)} var">adet +${r.qty}</span>` : r.pt ? `<span class="imp-t t-${r.pt}">${r.pt}</span>` : '<span></span>'}
+      <input class="input imp-q" type="number" min="1" max="9999" data-imp="qty" data-i="${i}" value="${r.qty}" aria-label="Adet"></div>`; };
+  a.innerHTML = `<div class="imp-h"><div><b>İçe aktar</b><small>${esc(S0.sub)}</small></div><button type="button" class="icon-btn" data-imp="close" aria-label="Paneli kapat">${icon('x')}</button></div>
+    <div class="imp-seg seg" role="tablist">${Object.entries(IMP_SRC).map(([k, v]) => `<button type="button" role="tab" data-imp="src" data-v="${k}" class="${IMP.src === k ? 'on' : ''}" aria-selected="${IMP.src === k}">${icon(v.ic)} ${v.l}</button>`).join('')}</div>
+    ${IMP.src === 'paste'
+      ? `<div class="imp-paste"><textarea class="input" id="imp-ta" rows="5" placeholder="Sakura Ayraç&#9;2&#10;Ejderha&#9;1&#10;…">${esc(IMP.pasted || '')}</textarea><button type="button" class="btn btn-sm" data-imp="read">${icon('check')} Listeye çevir</button></div>`
+      : `<div class="imp-dz" id="imp-dz" tabindex="0" role="button">${icon(S0.ic)}<span>${esc(S0.hint)}</span><small>Her tür dosyayı buraya bırakabilirsiniz; ne olduğu kendiliğinden anlaşılır</small></div>`}
+    <input type="file" id="imp-fi" hidden multiple ${IMP.src === 'dir' ? 'webkitdirectory' : `accept="${S0.acc}"`}>
+    ${IMP.busy ? `<div class="imp-busy">${icon('refresh')} ${esc(IMP.busy)} okunuyor…</div>` : ''}
+    <div class="imp-body">
+      ${IMP.errs.map((e) => `<div class="imp-err">${icon('alert')} ${esc(e)}</div>`).join('')}
+      ${IMP.files.length ? `<div class="imp-src">${IMP.files.map((f) => `<span class="chip">${esc(f)}</span>`).join('')}</div>` : ''}
+      ${IMP.thumbs.length ? `<div class="imp-th">${IMP.thumbs.map((t) => `<figure><img src="${t.url}" alt=""><figcaption>${esc(impName(t.name))} · ${t.n} nesne</figcaption></figure>`).join('')}</div>` : ''}
+      ${nw.length ? `<div class="imp-g">Yeni kalemler <span>${nw.length}</span></div>${nw.map(rowH).join('')}` : ''}
+      ${ex.length ? `<div class="imp-g">Listede zaten var <span>${ex.length}</span></div>${ex.map(rowH).join('')}` : ''}
+      ${!IMP.rows.length && !IMP.busy && !IMP.errs.length ? `<p class="imp-empty">Okunan kalemler burada görünür; eklemeden önce adları ve adetleri düzeltebilir, istemediklerinizin işaretini kaldırabilirsiniz.</p>` : ''}
+    </div>
+    <div class="imp-f">${IMP.rows.length ? `<button type="button" class="btn btn-sm btn-ghost" data-imp="clear">Temizle</button>` : ''}
+      <button type="button" class="btn btn-primary" data-imp="add" ${sel.length ? '' : 'disabled'}>${sel.length ? `${sel.length} kalemi ekle` : 'Eklenecek kalem yok'}</button>
+      ${sel.length ? `<small>${add.length ? `${add.length} yeni` : ''}${add.length && bump.length ? ' · ' : ''}${bump.length ? `${bump.length} kalemin adedi artar` : ''}</small>` : ''}</div>`;
+  IMP.fresh = false;
+  impBind();
+}
+function impBind() {
+  const a = $('#oe-imp'), fi = $('#imp-fi'), dz = $('#imp-dz');
+  if (a.dataset.b !== '1') {
+    a.dataset.b = '1';
+    a.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-imp]'); if (!b || !IMP) return;
+      const k = b.dataset.imp;
+      if (k === 'close') impClose();
+      else if (k === 'src') { IMP.src = b.dataset.v; impRender(); if (IMP.src === 'paste') $('#imp-ta')?.focus(); }
+      else if (k === 'clear') { IMP.thumbs.forEach((t) => URL.revokeObjectURL(t.url)); Object.assign(IMP, { rows: [], files: [], thumbs: [], errs: [], fresh: true }); impRender(); }
+      else if (k === 'read') { IMP.pasted = $('#imp-ta').value; impTake({ items: impParseText(IMP.pasted, 'yapıştırılan'), errs: [], thumbs: [] }, 'yapıştırılan liste'); }
+      else if (k === 'add') impAdd();
+    });
+    a.addEventListener('change', (e) => { const t = e.target; if (t.dataset.imp === 'on') { IMP.rows[+t.dataset.i].on = t.checked; impRender(); } });
+    a.addEventListener('input', (e) => {
+      const t = e.target, r = IMP?.rows[+t.dataset.i]; if (!r) return;
+      if (t.dataset.imp === 'qty') { r.qty = Math.max(1, Math.min(9999, parseInt(t.value) || 1)); clearTimeout(IMP.qt); IMP.qt = setTimeout(() => impFoot(), 250); }
+      if (t.dataset.imp === 'name') { r.name = t.value; clearTimeout(IMP.nt); IMP.nt = setTimeout(() => impFoot(), 250); }
+    });
+    // panelin herhangi bir yerine bırakılan dosya / klasör
+    a.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); $('#imp-dz')?.classList.add('hot'); } });
+    a.addEventListener('dragleave', (e) => { if (!a.contains(e.relatedTarget)) $('#imp-dz')?.classList.remove('hot'); });
+    a.addEventListener('drop', async (e) => {
+      if (!e.dataTransfer?.files?.length) return; e.preventDefault(); $('#imp-dz')?.classList.remove('hot');
+      const { files, folder } = await impDropFiles(e.dataTransfer);
+      impRead(files, folder);
+    });
+  }
+  if (dz) { dz.onclick = () => fi.click(); dz.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fi.click(); } }; }
+  fi.onchange = () => { const f = [...fi.files]; fi.value = ''; if (f.length) impRead(f, IMP.src === 'dir'); };
+}
+// yalnız alt şerit (adlar / adetler yazılırken bütün paneli yeniden çizmeden)
+function impFoot() {
+  if (!IMP) return; const f = $('#oe-imp .imp-f'); if (!f) return;
+  const sel = IMP.rows.filter((r) => r.on), add = sel.filter((r) => !impHas(impKey(r.name))).length, bump = sel.length - add;
+  const b = f.querySelector('[data-imp="add"]'); b.textContent = sel.length ? `${sel.length} kalemi ekle` : 'Eklenecek kalem yok'; b.disabled = !sel.length;
+  const sm = f.querySelector('small'); if (sm) sm.textContent = `${add ? `${add} yeni` : ''}${add && bump ? ' · ' : ''}${bump ? `${bump} kalemin adedi artar` : ''}`;
+}
+async function impRead(files, folder) {
+  if (!IMP) return;
+  IMP.busy = folder ? 'Klasör' : files.length === 1 ? files[0].name : `${files.length} dosya`; impRender();
+  let r;
+  try { r = await impFiles(files, { folder }); } catch (e) { r = { items: [], errs: [e.message || String(e)], thumbs: [] }; }
+  if (!IMP) return;
+  IMP.busy = null;
+  if (!r.items.length && !r.errs.length) r.errs.push(folder ? 'Klasörde model dosyası bulunamadı (STL, 3MF, CTB…)' : 'Dosyada kalem bulunamadı');
+  impTake(r, folder ? `klasör · ${files.length} dosya` : files.map((f) => f.name).join(', '));
+}
+function impTake(r, label) {
+  if (!IMP) return;
+  IMP.errs = r.errs || [];
+  if (r.items.length) {
+    // aynı ad ikinci kez gelirse (ikinci dosya) adetler toplanır
+    for (const x of r.items) {
+      const ex = IMP.rows.find((y) => impKey(y.name) === x.key);
+      if (ex) ex.qty += x.qty; else IMP.rows.push({ name: x.name, qty: x.qty, pt: x.pt, on: true });
+    }
+    IMP.files.push(label); IMP.thumbs.push(...(r.thumbs || [])); IMP.fresh = true;
+  }
+  impRender();
+}
+function impAdd() {
+  if (!IMP) return;
+  const sel = IMP.rows.filter((r) => r.on && r.name.trim());
+  let nNew = 0, nBump = 0; const fresh = [];
+  for (const r of sel) {
+    const h = impHas(impKey(r.name));
+    if (h) { h.qty = (+h.qty || 0) + r.qty; nBump++; fresh.push(h.id); continue; }
+    const k = { id: oeId(), name: r.name.trim(), qty: r.qty, grams: null, price: null, parts: [], printed: 0 };
+    if (r.pt && r.pt !== OE.print_type) k.ptype = r.pt;
+    OE.items.push(k); nNew++; fresh.push(k.id);
+  }
+  impClose();
+  oeRender(); orderCostHint();
+  // eklenen / adedi artan kalemler kısa süre parlar
+  requestAnimationFrame(() => fresh.forEach((id) => { const i = OE.items.findIndex((k) => k.id === id); const el = $(`.oe-it[data-k="${i}"]`); if (el) { el.classList.add('imp-new'); setTimeout(() => el.classList.remove('imp-new'), 1600); } }));
+  $(`.oe-it[data-k="${OE.items.length - 1}"]`)?.scrollIntoView({ block: 'nearest', behavior: REDUCED() ? 'auto' : 'smooth' });
+  toast(`${nNew ? `${nNew} kalem eklendi` : ''}${nNew && nBump ? ' · ' : ''}${nBump ? `${nBump} kalemin adedi arttı` : ''} · kaydetmeyi unutmayın`);
+}
+
+// "Reçine / renk" önerileri: ürünlerde kayıtlı filament/reçineler (marka + renk), markalar ve önceki özel siparişlerde yazılanlar
+function rsBind(inp) {
+  if (!inp) return;
+  const box = inp.closest('.rs-box');
+  const close = () => { box.querySelector('.oe-sug')?.remove(); inp.setAttribute('aria-expanded', 'false'); };
+  const pick = (v) => { inp.value = v; close(); if (!REDUCED()) { box.classList.add('picked'); setTimeout(() => box.classList.remove('picked'), 700); } };
+  const show = (ev) => {
+    if (!S.resinSug) { if (!rsBind.ld) { rsBind.ld = true; api('GET', '/api/resin-suggest').then((d) => { S.resinSug = d; S.resinSugAt = Date.now(); if (document.activeElement === inp) show(ev); }).catch(() => {}).finally(() => { rsBind.ld = false; }); } return; }
+    if (ev?.type === 'click' && box.querySelector('.oe-sug')) return;
+    let q = mpNorm(inp.value.trim());
+    // alan zaten bir öneriyle doluysa (tıklayınca / odaklanınca) hepsini göster; değiştirmek kolay olsun
+    if (ev?.type !== 'input' && S.resinSug.some((x) => mpNorm(x.v) === q)) q = '';
+    const words = q.split(/\s+/).filter(Boolean);
+    const list = S.resinSug.map((x) => {
+      const h = mpNorm(x.v); if (!words.every((w) => h.includes(w))) return null;
+      if (q && h === q) return null;
+      return { x, sc: (q ? (h.startsWith(q) ? 0 : 1) : 0) + (x.kind === 'order' ? 0 : x.kind === 'mat' ? 0.3 : 0.6) };
+    }).filter(Boolean).sort((a, b) => a.sc - b.sc || b.x.n - a.x.n).slice(0, 8).map((a) => a.x);
+    let el = box.querySelector('.oe-sug');
+    if (!list.length) { close(); return; }
+    if (!el) { el = document.createElement('div'); el.className = 'oe-sug rs-sug'; el.setAttribute('role', 'listbox'); box.appendChild(el); }
+    const hl = (txt) => { let h = esc(txt); words.forEach((w) => { const i = mpNorm(txt).indexOf(w); if (i >= 0 && w.length > 1) h = esc(txt.slice(0, i)) + '<mark>' + esc(txt.slice(i, i + w.length)) + '</mark>' + esc(txt.slice(i + w.length)); }); return h; };
+    const lbl = { order: 'önceki sipariş', mat: 'ürünlerde', brand: 'marka' };
+    el.innerHTML = list.map((x, n) => `<button type="button" role="option" class="oe-so rs-so${n === 0 && q ? ' on' : ''}" data-v="${esc(x.v)}" style="--i:${n}">
+        <span class="rs-sw${x.hex ? '' : ' none'}" style="${x.hex ? `--c:${esc(x.hex)}` : ''}">${x.hex ? '' : icon(x.kind === 'order' ? 'clip' : 'layers')}</span>
+        <span class="oe-snm"><b>${hl(x.v)}</b></span>
+        <span class="oe-sme"><small class="rs-k k-${x.kind}">${lbl[x.kind]}${x.kind !== 'brand' && x.n > 1 ? ` · ${x.n}` : ''}</small></span></button>`).join('')
+      + '<small class="oe-shint">↑↓ seç · Enter seç · Esc kapat</small>';
+    inp.setAttribute('aria-expanded', 'true');
+    // altta yer yoksa (pencerenin alt çubuğu / ekran sonu) liste yukarı açılır
+    const r = inp.getBoundingClientRect(), ft = inp.closest('.modal')?.querySelector('.modal-f')?.getBoundingClientRect().top ?? innerHeight;
+    el.classList.toggle('up', Math.min(ft, innerHeight) - r.bottom < Math.min(el.scrollHeight, 340) + 12 && r.top > Math.min(ft, innerHeight) - r.bottom);
+    el.onpointerdown = (e) => { const b = e.target.closest('.oe-so'); if (!b) return; e.preventDefault(); pick(b.dataset.v); };
+  };
+  if (S.resinSug && Date.now() - (S.resinSugAt || 0) > 120000) S.resinSug = null;   // yeni kayıtlar gelsin
+  inp.addEventListener('focus', show);
+  inp.addEventListener('click', show);
+  inp.addEventListener('input', show);
+  inp.addEventListener('blur', () => setTimeout(close, 120));
+  inp.addEventListener('keydown', (e) => {
+    const sg = box.querySelector('.oe-sug'); if (!sg) return;
+    const opts = [...sg.querySelectorAll('.oe-so')], cur = opts.findIndex((o) => o.classList.contains('on'));
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = cur < 0 ? (e.key === 'ArrowDown' ? 0 : opts.length - 1) : (cur + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length; opts.forEach((o, k) => o.classList.toggle('on', k === n)); opts[n].scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'Enter' && cur >= 0) { e.preventDefault(); e.stopPropagation(); pick(opts[cur].dataset.v); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+  });
 }
 function oePick(inp, pid) {
   const p = productById(pid), it = oeAt(inp.dataset.path); if (!p || !it) return;
@@ -10345,6 +10727,19 @@ function npBambuSync() {
   if ((ev.names || []).length && !$('.np-ev-o')) {
     const h = $('.np-ev .np-ev-h')?.parentElement;
     h?.insertAdjacentHTML('beforeend', `<small class="np-ev-o fresh">Tabladaki nesneler: ${ev.names.map((x) => `<b>${esc(x.name)}</b> ×${x.n}`).join(', ')}</small>`);
+  }
+  // nesneler bir özel siparişin kalemleriyle eşleşti (pencere açıldıktan sonra okunduysa): kullanıcı bir şey seçmediyse siparişe geç
+  if (ev.order_id && !NP.evOid && !ev.component_id && NP.mode === 'product' && (NP.pid || null) === (NP.evPicked || null)) {
+    const go = () => {
+      if (!NP || NP.evOid || !printableOrders().some((o) => o.id === ev.order_id)) return;
+      NP.evOid = ev.order_id; NP.oitems = ev.order_items || null; NP.oitemsFor = ev.order_id;
+      npSetMode('order'); NP.oitems = ev.order_items || null; NP.oitemsFor = ev.order_id; npPickOrder(ev.order_id);
+      NP.ptype = 'FDM'; $$('#np-type button').forEach((x) => x.classList.toggle('on', x.dataset.v === 'FDM')); npSide?.();
+      const b = $('.np-ev .np-ev-h')?.parentElement;
+      if (b && !b.querySelector('.np-ev-ord')) b.insertAdjacentHTML('beforeend', '<small class="np-ev-why np-ev-ord fresh">Nesneler bir özel siparişin kalemleriyle eşleşti; sipariş ve kalemler seçildi</small>');
+    };
+    if (S.orders?.length) go(); else loadOrders().then(go).catch(() => {});
+    return;
   }
   // nesnelerden bulunan ürün (dosya adından tahmin edilenin yerine): kullanıcı kendisi başka bir şey seçmediyse seçili gelir
   if (ev.product_id && ev.product_id !== NP.evPid && NP.mode === 'product' && (NP.pid || null) === (NP.evPicked || null) && productById(ev.product_id)) {

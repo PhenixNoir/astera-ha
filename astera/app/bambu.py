@@ -1170,6 +1170,79 @@ def _match_object(name):
     return match_product(name) or match_product(_obj_key(name))
 
 
+order_started = None   # sunucu bağlar: özel siparişin aşamasını eşitler (asama.sync)
+
+
+def _order_match(groups):
+    """Tabladaki nesneleri açık özel siparişlerin kalemleriyle (ya da parçalarıyla) adlarından eşleştirir.
+    Dönüş: (tam, sipariş satırı, [(yaprak_id, adet, kalem adı)]) ya da None. tam: bütün nesneler tek bir siparişte bulundu."""
+    rows = _db().execute("""SELECT * FROM custom_orders WHERE status IN ('new','printing')
+                            AND items IS NOT NULL AND items NOT IN ('', '[]')""").fetchall()
+    if not rows:
+        return None
+    cands = []
+    for o in rows:
+        try:
+            items = json.loads(o["items"] or "[]")
+        except (ValueError, TypeError):
+            continue
+        inp = {}
+        for j in _db().execute("SELECT order_items FROM print_jobs WHERE order_id=? AND status='printing'", (o["id"],)):
+            try:
+                for a in json.loads(j["order_items"] or "[]"):
+                    inp[a.get("leaf")] = inp.get(a.get("leaf"), 0) + int(a.get("qty") or 0)
+            except (ValueError, TypeError):
+                pass
+        leaves = {}
+        for k in items:
+            if not isinstance(k, dict):
+                continue
+            for p in (k.get("parts") or [None]):
+                t = p if p else k
+                need = int(k.get("qty") or 1) * (int(p.get("qty") or 1) if p else 1)
+                left = need - int(t.get("printed") or 0) - inp.get(t.get("id"), 0)
+                label = f"{k.get('name') or ''}{' · ' + (p.get('name') or '') if p else ''}"
+                keys = {_obj_key(t.get("name") or "")} | ({_obj_key(f"{k.get('name') or ''} {p.get('name') or ''}")} if p else set())
+                for key in keys:
+                    if key and (key not in leaves or leaves[key][1] <= 0 < left):
+                        leaves[key] = (t.get("id"), left, label)
+        hit = [(leaves[g][0], gg["n"], leaves[g][2], leaves[g][1]) for g, gg in groups.items() if g in leaves]
+        if hit:
+            cands.append((len(hit) == len(groups), all(x[3] > 0 for x in hit), len(hit), o, hit))
+    if not cands:
+        return None
+    # önce bütün nesneleri kapsayan, sonra hepsi hâlâ basılması gereken, sonra en çok eşleşen, sonra teslimi en yakın
+    cands.sort(key=lambda c: (not c[0], not c[1], -c[2], c[3]["due_date"] or "9999", c[3]["id"]))
+    best = cands[0]
+    same = [c for c in cands if c[0] and c[1]] if best[0] and best[1] else []
+    full = best[0] and best[1] and len(same) == 1   # iki sipariş aynı nesneleri bekliyorsa kendiliğinden seçilmez
+    return full, best[3], [(lid, n, lbl) for lid, n, lbl, _ in best[4]]
+
+
+def _start_order_job(printer, task_key, file_name, ev, jobs, o, hit):
+    """Nesnelerden tanınan özel sipariş baskısını açar (Bambu = FDM)."""
+    st = _status.get(printer) or {}
+    remaining = int((ev or {}).get("remaining_min") or st.get("remaining_min") or 0)
+    percent = int((ev or {}).get("percent") or st.get("percent") or 0)
+    started = int((ev or {}).get("at") or 0) or None
+    now = _now()
+    elapsed = int(remaining * 60 * percent / max(1, 100 - percent)) if 0 < percent < 100 else 0
+    for j in jobs:
+        _db().execute("DELETE FROM print_jobs WHERE id=?", (j["id"],))
+    done = (ev or {}).get("done")
+    alloc = [{"leaf": lid, "qty": n} for lid, n, _ in hit]
+    who = f"{o['first_name'] or ''} {o['last_name'] or ''}".strip() + (f" — {o['title']}" if o["title"] else "")
+    cur = _db().execute(
+        """INSERT INTO print_jobs(order_id,print_type,quantity,printer,note,started_at,ends_at,status,bambu_task,bambu_state,bambu_percent,order_items)
+           VALUES(?,?,?,?,?,?,?,'printing',?,?,?,?)""",
+        (o["id"], "FDM", sum(n for _, n, _ in hit), printer,
+         f"Bambu: {file_name} · özel sipariş: {who} · adet dosyadan",
+         started or (now - elapsed), now if done else now + max(1, remaining) * 60, task_key, done or "RUNNING", percent, json.dumps(alloc)))
+    _db().execute("UPDATE custom_orders SET status='printing', printer=COALESCE(NULLIF(?,''),printer), updated_at=? WHERE id=?", (printer, now, o["id"]))
+    summary = f"Özel sipariş {who}: " + ", ".join(f"{lbl} ×{n}" for _, n, lbl in hit)
+    return cur.lastrowid, summary
+
+
 def apply_names(printer, task_key, file_name, names):
     """Tabladaki nesneler adlarıyla okunduğunda: hepsi ürünlerle eşleşiyorsa baskıyı (ürün başına bir kayıt, adetleriyle)
     kendiliğinden başlatır ve "doğru mu?" bildirimi bırakır. Eşleşmeyen nesne varsa bekleyen uyarıya adları ekler.
@@ -1194,6 +1267,41 @@ def apply_names(printer, task_key, file_name, names):
             return False
         if not jobs and ev is None:
             return False   # yoksayılmış ya da başka yoldan kapanmış görev
+        # özel siparişin kalemleri (3MF'ten / klasörden içe aktarılan adlar nesne adlarıyla aynıdır): bütün nesneler tek bir
+        # açık siparişte bulunursa o siparişin baskısı açılır, kalemler "basılıyor"a geçer
+        try:
+            om = _order_match(groups)
+        except Exception as e:  # noqa
+            print("Özel sipariş eşleştirilemedi:", e)
+            om = None
+        if om and om[0] and _get("bambu_auto_names", "1") == "1":
+            if len(jobs) == 1 and jobs[0]["order_id"] == om[1]["id"]:
+                return False
+            jid, summary = _start_order_job(printer, task_key, file_name, ev, jobs, om[1], om[2])
+            with _ev_lock:
+                _events[:] = [e for e in _events if not (e["printer"] == printer and e["task"] == task_key)]
+                _autos[:] = [a for a in _autos if a["task"] != task_key][-30:]
+                _autos.append({"id": f"{printer}|{task_key}", "printer": printer, "task": task_key, "file": file_name,
+                               "summary": summary, "jobs": [jid], "at": _now()})
+            _db().commit()
+            oid = om[1]["id"]
+            if order_started:
+                try:
+                    order_started(oid)
+                except Exception as e:  # noqa
+                    print("Sipariş aşaması eşitlenemedi:", e)
+            if after_create:
+                try:
+                    after_create(jid)
+                except Exception as e:  # noqa
+                    print("Makara atama hatası:", e)
+            return True
+        if om and ev is not None:
+            # kendiliğinden açılmadı (ayar kapalı / eksik eşleşme / iki sipariş): pencerede sipariş ve kalemler seçili gelsin
+            with _ev_lock:
+                ev["order_id"] = om[1]["id"]
+                ev["order_items"] = [{"leaf": lid, "qty": n} for lid, n, _ in om[2]]
+                ev["order_full"] = bool(om[0])
         matched, why = [], None
         for g in groups.values():
             pid = _match_object(g["name"])

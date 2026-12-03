@@ -1642,6 +1642,39 @@ def api_brands(req):
     return [{"brand": r["brand"], "color_hex": r["color_hex"], "count": r["c"]} for r in rows]
 
 
+@route("GET", "/api/resin-suggest")
+def api_resin_suggest(req):
+    """Özel sipariş "Reçine / renk" alanı için öneriler: ürünlerde kayıtlı filament/reçine (marka + renk adı),
+    yalnız markalar ve daha önceki özel siparişlerde yazılanlar; en çok kullanılan önce."""
+    with DB_LOCK:
+        mats = db().execute(
+            """SELECT brand, color_name, MAX(color_hex) hex, COUNT(*) c FROM (
+                   SELECT TRIM(brand) brand, TRIM(COALESCE(color_name,'')) color_name, UPPER(color_hex) color_hex FROM product_materials WHERE TRIM(COALESCE(brand,''))<>''
+                   UNION ALL SELECT TRIM(brand), TRIM(COALESCE(color_name,'')), UPPER(color_hex) FROM product_parts WHERE TRIM(COALESCE(brand,''))<>'')
+               GROUP BY brand, color_name ORDER BY c DESC""").fetchall()
+        past = db().execute(
+            """SELECT TRIM(resin) r, COUNT(*) c, MAX(updated_at) t FROM custom_orders WHERE TRIM(COALESCE(resin,''))<>''
+               GROUP BY TRIM(resin) ORDER BY t DESC LIMIT 60""").fetchall()
+    out, seen = [], set()
+
+    def add(v, kind, n, hex_=None):
+        k = v.casefold()
+        if v and k not in seen:
+            seen.add(k)
+            out.append({"v": v, "kind": kind, "n": n, "hex": hex_})
+    for r in past:
+        add(r["r"], "order", r["c"])
+    brand_n = {}
+    for r in mats:
+        brand_n[r["brand"]] = brand_n.get(r["brand"], 0) + r["c"]
+        if r["color_name"]:
+            cn = r["color_name"]
+            add(cn if cn.casefold().startswith(r["brand"].casefold()) else f"{r['brand']} {cn}", "mat", r["c"], r["hex"])
+    for b, n in sorted(brand_n.items(), key=lambda x: -x[1]):
+        add(b, "brand", n)
+    return out[:300]
+
+
 @route("GET", "/api/materials-summary")
 def api_materials_summary(req):
     rows = db().execute(
@@ -5392,6 +5425,7 @@ def main():
     trendyol.start_poller()
     bambu.init(db, DB_LOCK, get_setting, set_setting, now)
     bambu.after_create = auto_assign_spools
+    bambu.order_started = asama.sync
     bambu.start()
     with DB_LOCK:
         notify.init(db, DB_LOCK, get_setting, set_setting, bambu)
