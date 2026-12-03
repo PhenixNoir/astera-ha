@@ -1,5 +1,19 @@
 # Sürüm notları
 
+## 1.16.16
+
+- Özel sipariş kalemleri — toplu işlemler:
+  - Adla seç: yazdıkça eşleşenler vurgulanır, Enter seçer (Shift+Enter ekler). "S0", aralık "A01-A12", virgülle birden çok.
+  - Sırala: ada göre (doğal sıra), basılmamışlar / basılanlar üstte, adede göre.
+  - Dışa aktar: listeyi kopyala (Excel'e yapıştırılır) ya da CSV indir.
+  - Seçilenlere: adet (−1/+1/hepsi N), FDM/SLA, gram, fiyat, renk.
+  - Grupla: seçilenleri tek parçalı kaleme toplar; basılanlar ve baskı kayıtları korunur.
+  - Tablalara böl: "tabla başına N" ile baskı penceresi sırayla açılır (Tabla 1/3…).
+  - Başka siparişe taşı: aynı müşteriyle yeni siparişe (basılanlar korunur).
+  - Basıldı işaretle / Basılmadı yap; hepsinde Geri al.
+- Baskı bitti ekranı: özel sipariş baskısında yalnız o baskıya seçilen kalemler görünür, ötekiler katlanmış.
+- Birkaç küçük etiketin yazı tipi düzeltildi.
+
 ## 1.16.15
 
 - Özel sipariş kalemleri: seçim şeridinde "Seçilenleri sil" (ikinci tıklamada siler) ve "Geri al". Parçalı kalemlerde yalnız seçilen parçalar silinir; bütün parçaları seçiliyse kalem gider. Kaydedince kesinleşir.

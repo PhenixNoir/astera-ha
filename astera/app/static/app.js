@@ -2044,6 +2044,7 @@ async function saveProduct() {
 let NP = null;
 // openNewPrint(productId)  veya  openNewPrint({ orderId })
 async function openNewPrint(arg) {
+  if (!(arg && typeof arg === 'object' && arg.queue)) S.npQueue = null;
   const orderId = arg && typeof arg === 'object' ? arg.orderId : null;
   const compId = arg && typeof arg === 'object' ? arg.componentId : null;
   const pid = typeof arg === 'number' ? arg : (arg && typeof arg === 'object' && arg.pid) || null;
@@ -2723,10 +2724,12 @@ async function startPrint(res) {
       if (route() === '' || route() === 'baskilar') render();
       return;
     }
+    const npWasOrder = NP?.mode === 'order';
     closeModal();
     toast(NP.mode === 'order' ? `${j.product_name} baskıya alındı` : j.parts?.length ? `${j.product_name}: ${j.quantity} parça üretime alındı` : `${j.product_name} ×${j.quantity} üretime alındı`);
     askNotifyOnce();
     await loadJobs(); render();
+    if (S.npQueue && npWasOrder) { S.npQueue.i++; await loadOrders().catch(() => {}); setTimeout(npQueueNext, 350); }
   } catch (e) { if (stb) stb.disabled = false; fail(e); }
 }
 
@@ -3097,11 +3100,16 @@ function openResult(id, again) {
             const alq = Object.fromEntries(al.map((a) => [a.leaf, a.qty]));
             const lv = o?.items?.length ? orderLeaves(o) : [];
             let budget = j.quantity;   // seçim yoksa baskı adedi sırayla eksik kalemlere dağıtılır
-            if (lv.length) return `<div class="res-parts"><span class="muted" style="font-size:13px">Hangi kalem / parçadan kaç tane sağlam çıktı? (basılmayanı 0 yapın)</span>${lv.map((x) => {
+            // yalnız bu baskıya seçilen kalemler (seçim yoksa basılacağı kalanlar) görünür; ötekiler katlanmış durur
+            const inJob = (x) => (al.length ? !!alq[x.id] : x.need - (x.t.printed || 0) > 0);
+            const row = (x) => {
               const left = Math.max(0, x.need - (x.t.printed || 0)), def = al.length ? (alq[x.id] || 0) : Math.min(left, budget);
               if (!al.length) budget -= def;
               return `<div class="np-part on"><div><b>${esc(x.k === x.t ? x.k.name : `${x.k.name} · ${x.t.name}`)}</b><span class="s">${x.t.printed || 0}/${x.need} basılmış${alq[x.id] ? ` · bu baskıda ${alq[x.id]}` : ''}</span></div>
-              <div class="stepper sm"><button type="button" data-act="res-part" data-id="${esc(x.id)}" data-d="-1" aria-label="Azalt">${icon('minus')}</button><input type="number" min="0" max="999" value="${def}" data-res-leaf="${esc(x.id)}" data-res-part="${esc(x.id)}"><button type="button" data-act="res-part" data-id="${esc(x.id)}" data-d="1" aria-label="Arttır">${icon('plus')}</button></div></div>`; }).join('')}
+              <div class="stepper sm"><button type="button" data-act="res-part" data-id="${esc(x.id)}" data-d="-1" aria-label="Azalt">${icon('minus')}</button><input type="number" min="0" max="999" value="${def}" data-res-leaf="${esc(x.id)}" data-res-part="${esc(x.id)}"><button type="button" data-act="res-part" data-id="${esc(x.id)}" data-d="1" aria-label="Arttır">${icon('plus')}</button></div></div>`; };
+            const shown = lv.filter(inJob), rest = lv.filter((x) => !inJob(x));
+            if (lv.length) return `<div class="res-parts"><span class="muted" style="font-size:13px">${al.length ? 'Bu baskıdaki kalemlerden kaç tane sağlam çıktı?' : 'Hangi kalem / parçadan kaç tane sağlam çıktı?'} (basılmayanı 0 yapın)</span>${(shown.length ? shown : lv).map(row).join('')}
+              ${shown.length && rest.length ? `<details class="res-more"><summary>Bu baskıda olmayan ${rest.length} kalem</summary>${rest.map(row).join('')}</details>` : ''}
               <small class="muted">Sağlam: girilen adetler siparişe işlenir, hepsi basılınca sipariş Hazır'a geçer. Sorunlu: hiçbiri işlenmez.</small></div>`;
             return `<div class="field" style="justify-items:center"><span>Sağlam çıkan adet</span>
               <div class="stepper"><button type="button" data-act="res-qty" data-d="-1" aria-label="Azalt">${icon('minus')}</button><input id="res-qty" type="number" inputmode="numeric" min="0" max="999" value="${j.quantity}"><button type="button" data-act="res-qty" data-d="1" aria-label="Arttır">${icon('plus')}</button></div>
@@ -3849,6 +3857,7 @@ function openOrderEditor(id) {
     <div class="modal-f">
       ${id ? `<button class="btn btn-ghost" data-act="delete-order" data-id="${id}">${icon('trash')} Sil</button><button class="btn btn-ghost" data-act="td-new" data-k="co" data-id="${id}" data-l="Özel sipariş · ${esc(o.first_name)} ${esc(o.last_name || '')}" data-c="mus">${icon('note')} Yapılacak</button>` : ''}
       <div class="right"><button class="btn" data-act="close">Vazgeç</button>
+        <button class="btn" id="oe-done-sel" hidden title="Seçilen kalemleri baskıya vermeden basılmış say">${icon('check')} <span>Basıldı işaretle</span></button>
         <button class="btn" id="oe-print-sel" hidden>${icon('layers')} <span>Seçilenleri baskıya ver</span></button>
         <button class="btn btn-primary" data-act="save-order">${id ? 'Kaydet' : 'Siparişi ekle'}</button></div>
     </div>`, 'wide xwide oe-modal');
@@ -3870,6 +3879,7 @@ function openOrderEditor(id) {
   ['parts', 'priced', 'color'].forEach((k) => $(`#oe-o-${k}`).addEventListener('change', (e) => { oeSync(); OE.item_opts[k] = e.target.checked; if (k === 'parts' && e.target.checked) OE.items.forEach((it) => { OE.open.add(it.id); }); oeRender(); }));
   oeBind(); oeRender();
   $('#oe-print-sel').onclick = oePrintSelected;
+  $('#oe-done-sel').onclick = () => oeMarkPrinted(true);
   if (!id) setTimeout(() => $('#o-fn')?.focus(), 50);
 }
 // ---- özel sipariş kalemleri (düzenleyici)
@@ -3947,23 +3957,240 @@ function oeRender() {
   OE.fresh = false;
   const sel = lv.filter((x) => OE.sel.has(x.id) && oeLeft(x.t, x.need) > 0), n = sel.reduce((a, x) => a + oeLeft(x.t, x.need), 0);
   const b = $('#oe-print-sel'); b.hidden = !n; b.querySelector('span').textContent = `Seçilenleri baskıya ver (${n})`;
+  oeSelBind();
+  const nd = lv.filter((x) => OE.sel.has(x.id) && (x.t.printed || 0) < x.need).length;
+  const d = $('#oe-done-sel'); d.hidden = !nd; d.querySelector('span').textContent = `Basıldı işaretle (${nd})`;
   orderCostHint();
 }
-// toplu seçim: hepsi / basılmamışlar / türe göre / temizle; Shift ile tıklayınca aradaki kalemler de seçilir
+// toplu seçim ve toplu işlemler. 1. satır: seçim (adla, basılmamışlar, türe göre), sıralama, dışa aktarma.
+// 2. satır (seçim varken): toplu işlemler; ayar isteyenler (adet, gram, grupla, böl, taşı…) 3. satırda küçük bir form açar.
+const oeSelMatch = (q) => {
+  const terms = String(q || '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!terms.length) return null;
+  const tests = terms.map((t) => {
+    const m = /^(.*?)(\d+)\s*[-–]\s*(?:\1)?(\d+)$/.exec(t);   // A01-A05 ya da A01-05: aralık
+    if (m) { const pre = mpNorm(m[1]), lo = +m[2], hi = +m[3]; return (n) => { const r = new RegExp(`^${pre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}0*(\\d+)`).exec(mpNorm(n)); return !!r && +r[1] >= Math.min(lo, hi) && +r[1] <= Math.max(lo, hi); }; }
+    const q2 = mpNorm(t); return (n) => mpNorm(n).includes(q2);
+  });
+  return (n) => tests.some((f) => f(n));
+};
+const oeLeafName = (x) => (x.k === x.t ? x.k.name : `${x.k.name} ${x.t.name}`);
 function oeSelBar() {
   if (OE.items.length < 2 && !OE.undo) return '';
-  if (!OE.items.length) return `<div class="oe-selbar"><button type="button" class="chip oe-sa-undo" data-oe="sa-undo">${icon('return')} Geri al <small>${OE.undo.n} silindi</small></button></div>`;
-  const lv = oeLeaves(), left = lv.filter((x) => oeLeft(x.t, x.need) > 0), on = lv.filter((x) => OE.sel.has(x.id)).length;
+  if (!OE.items.length) return `<div class="oe-selbar"><button type="button" class="chip oe-sa-undo" data-oe="sa-undo">${icon('return')} Geri al <small>${OE.undo.n} ${OE.undo.label}</small></button></div>`;
+  const lv = oeLeaves(), left = lv.filter((x) => oeLeft(x.t, x.need) > 0), sel = lv.filter((x) => OE.sel.has(x.id)), on = sel.length;
   const types = [...new Set(left.map((x) => x.k.ptype || OE.print_type))];
-  const all = on && on === lv.length;
+  const all = on && on === lv.length, op = OE.item_opts;
+  const topSel = OE.items.filter((k) => !(op.parts && k.parts?.length) && OE.sel.has(k.id));
+  const act = (k, ic, l, extra = '') => `<button type="button" class="chip oe-act${OE.selAct === k ? ' on' : ''}" data-oe="sa-act" data-v="${k}" ${extra}>${ic ? icon(ic) : ''}${l}</button>`;
   return `<div class="oe-selbar${on ? ' has' : ''}">
-    <label class="oe-sa"><input type="checkbox" class="oe-cb" data-oe="sa-cb" ${all ? 'checked' : ''} aria-label="Tümünü seç"><span>${on ? `<b>${on}</b> seçili` : 'Tümünü seç'}</span></label>
-    ${left.length && left.length !== lv.length ? `<button type="button" class="chip" data-oe="sa-left">Basılmamışlar <small>${left.length}</small></button>` : ''}
-    ${types.length > 1 ? types.map((t) => `<button type="button" class="chip" data-oe="sa-type" data-v="${t}">Kalan ${t}</button>`).join('') : ''}
-    ${on ? `<button type="button" class="chip" data-oe="sa-none">Temizle</button>
-      <button type="button" class="chip oe-sa-del${OE.delArm ? ' arm' : ''}" data-oe="sa-del">${icon('trash')} ${OE.delArm ? `Emin misiniz? ${on} seçili silinsin` : 'Seçilenleri sil'}</button>` : ''}
-    ${OE.undo ? `<button type="button" class="chip oe-sa-undo" data-oe="sa-undo">${icon('return')} Geri al <small>${OE.undo.n} silindi</small></button>` : ''}
-    <small class="oe-sa-h">Shift ile tıklayınca aradakiler de seçilir</small></div>`;
+    <div class="oe-sb1">
+      <label class="oe-sa"><input type="checkbox" class="oe-cb" data-oe="sa-cb" ${all ? 'checked' : ''} aria-label="Tümünü seç"><span>${on ? `<b>${on}</b> seçili` : 'Tümünü seç'}</span></label>
+      <span class="oe-sq">${icon('search')}<input id="oe-selq" data-sa="q" value="${esc(OE.selq || '')}" placeholder="Adla seç: S0 · A01-A12 · B, C" aria-label="Adla seç (Enter)" autocomplete="off"><small id="oe-selq-n"></small></span>
+      ${left.length && left.length !== lv.length ? `<button type="button" class="chip" data-oe="sa-left">Basılmamışlar <small>${left.length}</small></button>` : ''}
+      ${types.length > 1 ? types.map((t) => `<button type="button" class="chip" data-oe="sa-type" data-v="${t}">Kalan ${t}</button>`).join('') : ''}
+      <span class="oe-sb-r">
+        ${OE.undo ? `<button type="button" class="chip oe-sa-undo" data-oe="sa-undo">${icon('return')} Geri al <small>${OE.undo.n} ${OE.undo.label}</small></button>` : ''}
+        <select class="input oe-sort" data-sa="sort" aria-label="Sırala"><option value="">Sırala…</option><option value="name">Ada göre (A→Z)</option><option value="left">Basılmamışlar üstte</option><option value="done">Basılanlar üstte</option><option value="qty">Adede göre</option></select>
+        <button type="button" class="icon-btn" data-oe="sa-copy" title="${on ? 'Seçilenlerin' : 'Bütün kalemlerin'} listesini kopyala (Excel'e yapıştırılır)">${icon('copy')}</button>
+        <button type="button" class="icon-btn" data-oe="sa-csv" title="${on ? 'Seçilenleri' : 'Bütün kalemleri'} CSV olarak indir">${icon('download')}</button>
+      </span>
+    </div>
+    ${on ? `<div class="oe-sb2">
+      ${sel.some((x) => (x.t.printed || 0) > 0) ? `<button type="button" class="chip" data-oe="sa-unprint" title="Seçilenlerin basılan sayısını sıfırla">Basılmadı yap</button>` : ''}
+      ${act('qty', null, 'Adet')}
+      <span class="oe-seg2" role="group" aria-label="Baskı türü">${['FDM', 'SLA'].map((t) => `<button type="button" class="chip t-${t}" data-oe="sa-pt" data-v="${t}" title="Seçilenleri ${t} yap">${t}</button>`).join('')}</span>
+      ${op.priced ? act('grams', null, 'Gram') + (topSel.length ? act('price', null, 'Fiyat') : '') : ''}
+      ${op.color ? act('color', null, 'Renk') : ''}
+      ${topSel.length >= 2 ? act('grp', 'layers', 'Grupla') : ''}
+      ${act('split', 'grid', 'Tablalara böl')}
+      ${OE.id ? act('move', 'return', 'Başka siparişe taşı') : ''}
+      <button type="button" class="chip oe-sa-del${OE.delArm ? ' arm' : ''}" data-oe="sa-del">${icon('trash')} ${OE.delArm ? `Emin misiniz? ${on} seçili silinsin` : 'Sil'}</button>
+      <button type="button" class="chip" data-oe="sa-none">Temizle</button>
+    </div>${oeSelForm(sel, topSel)}` : '<small class="oe-sa-h">Tıklayın ya da Shift ile aralık seçin; seçince toplu işlemler çıkar</small>'}
+  </div>`;
+}
+// 3. satır: seçilen işlemin küçük formu
+function oeSelForm(sel, topSel) {
+  const a = OE.selAct; if (!a) return '';
+  const leftN = sel.reduce((s2, x) => s2 + oeLeft(x.t, x.need), 0);
+  const body = {
+    qty: `<span>Seçilen <b>${sel.length}</b> kalemin adedi</span><button type="button" class="chip" data-oe="sa-qd" data-v="-1">−1</button><button type="button" class="chip" data-oe="sa-qd" data-v="1">+1</button><span class="muted">ya da hepsi</span><input class="input sm" type="number" min="1" max="999" data-sa="qty" value="${esc(OE.selV?.qty || '')}" placeholder="2"><button type="button" class="btn btn-sm btn-primary" data-oe="sa-go" data-v="qty">Ayarla</button>`,
+    grams: `<span>Seçilenlerin birim gramı</span><input class="input sm" type="number" min="0" step="0.1" data-sa="grams" value="${esc(OE.selV?.grams || '')}" placeholder="12"><span class="muted">g</span><button type="button" class="btn btn-sm btn-primary" data-oe="sa-go" data-v="grams">Ayarla</button>`,
+    price: `<span>Seçilen <b>${topSel.length}</b> kalemin birim fiyatı</span><input class="input sm" type="number" min="0" step="0.01" data-sa="price" value="${esc(OE.selV?.price || '')}" placeholder="150"><span class="muted">₺</span><button type="button" class="btn btn-sm btn-primary" data-oe="sa-go" data-v="price">Ayarla</button>`,
+    color: `<span>Seçilenlerin rengi</span>${oeColorSel({}, 'sa').replace('data-oe="color" data-path="sa"', 'data-sa="color"')}<button type="button" class="btn btn-sm btn-primary" data-oe="sa-go" data-v="color">Ayarla</button>`,
+    grp: `<span><b>${topSel.length}</b> kalem tek bir parçalı kaleme toplanır; basılanlar korunur</span><input class="input" data-sa="grp" value="${esc(OE.selV?.grp ?? oeCommonName(topSel.map((k) => k.name)))}" placeholder="Grup adı" maxlength="80"><button type="button" class="btn btn-sm btn-primary" data-oe="sa-go" data-v="grp">${icon('layers')} Grupla</button>`,
+    split: (() => { const per = Math.max(1, parseInt(OE.selV?.split) || 20), n = Math.ceil(leftN / per);
+      return leftN ? `<span>Basılacak <b>${leftN}</b> parça, tabla başına</span><input class="input sm" type="number" min="1" max="999" data-sa="split" value="${per}"><span class="muted" id="oe-split-n">→ <b>${n}</b> tabla</span><button type="button" class="btn btn-sm btn-primary" data-oe="sa-go" data-v="split">${icon('layers')} Sırayla baskıya ver</button>`
+        : '<span class="muted">Seçilenlerin basılacak parçası kalmamış</span>'; })(),
+    move: (() => { const busy = sel.filter((x) => x.t.in_print > 0);
+      return busy.length ? `<span class="oe-sf-warn">${icon('alert')} ${busy.length} kalem şu an baskıda; baskısı bitince taşınabilir. Onları seçimden çıkarın.</span>`
+        : `<span><b>${sel.length}</b> kalem aynı müşteriyle yeni bir siparişe taşınır (basılanlar korunur), bu siparişten çıkar. Bu sipariş de kaydedilir.</span><button type="button" class="btn btn-sm btn-primary" data-oe="sa-go" data-v="move">${icon('return')} Taşı</button>`; })(),
+  }[a];
+  return body ? `<div class="oe-sb3" data-act="${a}">${body}<button type="button" class="icon-btn" data-oe="sa-act" data-v="${a}" aria-label="Kapat">${icon('x')}</button></div>` : '';
+}
+// adların ortak başı (A01, A02, A03 → "A"); yoksa "Grup"
+function oeCommonName(names) {
+  if (!names.length) return 'Grup';
+  let p = names[0]; for (const n of names) { while (p && !n.startsWith(p)) p = p.slice(0, -1); }
+  p = p.replace(/[\s_\-.·0]+$/, '').trim();
+  return p.length >= 1 ? `${p} seti` : 'Grup';
+}
+function oeSelSnap(label, n) { OE.undo = { items: structuredClone(OE.items), n, label }; }
+async function oeSelGo(a) {
+  const lv = oeLeaves().filter((x) => OE.sel.has(x.id)), op = OE.item_opts;
+  const box = $('.oe-sb3'), val = (k) => box?.querySelector(`[data-sa="${k}"]`)?.value ?? '';
+  if (a === 'qty') {
+    const v = parseInt(val('qty')); if (!(v >= 1)) { box.querySelector('[data-sa="qty"]').focus(); return; }
+    const before = structuredClone(OE.items);
+    lv.forEach((x) => { if (x.t === x.k) x.k.qty = Math.min(9999, v); else x.t.qty = Math.min(999, v); });
+    OE.undo = { items: before, n: lv.length, label: 'adet değişti' }; OE.selAct = null; oeRender(); toast(`${lv.length} kalemin adedi ${v} yapıldı`); return;
+  }
+  if (a === 'grams' || a === 'price') {
+    const raw = val(a); if (raw === '') return; const v = Math.max(0, +raw || 0);
+    const before = structuredClone(OE.items), tg = a === 'price' ? OE.items.filter((k) => OE.sel.has(k.id)) : lv.map((x) => x.t);
+    tg.forEach((t) => { t[a] = v; }); OE.undo = { items: before, n: tg.length, label: a === 'price' ? 'fiyat değişti' : 'gram değişti' };
+    OE.selAct = null; oeRender(); toast(`${tg.length} kalemin ${a === 'price' ? 'fiyatı' : 'gramı'} ${v} yapıldı`); return;
+  }
+  if (a === 'color') {
+    const [hx, nm] = (val('color') || '|').split('|'); const before = structuredClone(OE.items);
+    lv.forEach((x) => { x.t.color_hex = hx || null; x.t.color_name = nm || null; });
+    OE.undo = { items: before, n: lv.length, label: 'renk değişti' }; OE.selAct = null; oeRender(); toast(`${lv.length} kalemin rengi değişti`); return;
+  }
+  if (a === 'grp') {
+    const ks = OE.items.filter((k) => !(op.parts && k.parts?.length) && OE.sel.has(k.id)); if (ks.length < 2) return;
+    const name = (val('grp') || oeCommonName(ks.map((k) => k.name))).trim().slice(0, 80);
+    const before = structuredClone(OE.items);
+    const pts = [...new Set(ks.map((k) => k.ptype || OE.print_type))];
+    // parça kimliği = eski kalem kimliği: basılan sayılar ve açık baskıların kayıtları kalır
+    const g = { id: oeId(), name, qty: 1, grams: null, price: op.priced ? Math.round(ks.reduce((s2, k) => s2 + (+k.price || 0) * k.qty, 0) * 100) / 100 || null : null, printed: 0,
+      parts: ks.map((k) => ({ id: k.id, name: k.name.slice(0, 60), qty: Math.min(999, k.qty), grams: k.grams, color_hex: k.color_hex || null, color_name: k.color_name || null, printed: k.printed || 0, in_print: k.in_print || 0, ...(k.printed_edit != null ? { printed_edit: k.printed_edit } : {}) })) };
+    if (pts.length === 1 && pts[0] !== OE.print_type) g.ptype = pts[0];
+    const at = OE.items.indexOf(ks[0]);
+    OE.items = OE.items.filter((k) => !ks.includes(k)); OE.items.splice(Math.min(at, OE.items.length), 0, g);
+    // yalnız parçasız kalemler varken "Parçalı" açılır; ötekiler tek parçalıymış gibi davranmaz (parçasız kalem yaprak kalır)
+    if (!op.parts) { op.parts = true; const sw = $('#oe-o-parts'); if (sw) sw.checked = true; }
+    OE.open.add(g.id); OE.sel = new Set(g.parts.map((p) => p.id));
+    OE.undo = { items: before, n: ks.length, label: 'gruplandı' }; OE.selAct = null; oeRender();
+    toast(`${ks.length} kalem "${name}" altında toplandı · kaydedince işlenir`); return;
+  }
+  if (a === 'split') {
+    const per = Math.max(1, parseInt(val('split')) || 20);
+    const items = lv.map((x) => ({ leaf: x.id, qty: oeLeft(x.t, x.need) })).filter((x) => x.qty > 0);
+    const chunks = []; let cur = [], n = 0;
+    for (const it of items) {
+      let q = it.qty;
+      while (q > 0) { const take = Math.min(q, per - n); cur.push({ leaf: it.leaf, qty: take }); n += take; q -= take; if (n >= per) { chunks.push(cur); cur = []; n = 0; } }
+    }
+    if (cur.length) chunks.push(cur);
+    if (!chunks.length) return;
+    const id = await saveOrder({ keepOpen: true }); if (!id) return;
+    closeModal(true); await loadOrders().catch(() => {});
+    S.npQueue = { orderId: id, chunks, i: 0 };
+    npQueueNext();
+    return;
+  }
+  if (a === 'move') {
+    if (lv.some((x) => x.t.in_print > 0) || !OE.id) return;
+    const ids = new Set(lv.map((x) => x.id));
+    // taşınacaklar: seçili parçasız kalemler bütünüyle; parçalı kalemlerde seçili parçalar kendi kalemiyle birlikte
+    const moved = [];
+    OE.items.forEach((k) => {
+      if (op.parts && k.parts?.length) {
+        const ps = k.parts.filter((p) => ids.has(p.id)); if (!ps.length) return;
+        moved.push({ ...structuredClone(k), parts: ps.map((p) => ({ ...structuredClone(p), printed_edit: p.printed || 0 })) });
+      } else if (ids.has(k.id)) moved.push({ ...structuredClone(k), printed_edit: k.printed || 0 });
+    });
+    const v = (x) => ($(x)?.value || '').trim();
+    try {
+      const r = await api('POST', '/api/orders', { first_name: v('#o-fn'), last_name: v('#o-ln'), phone: v('#o-phone'), title: `${v('#o-title') || 'Özel sipariş'} (ayrılan)`.slice(0, 120),
+        details: v('#o-details'), quantity: 1, due_date: v('#o-due'), resin: v('#o-resin'), print_type: OE.print_type || 'SLA', tags: OE.tags, image: OE.image, items: moved, item_opts: { ...op } });
+      OE.items = OE.items.map((k) => (op.parts && k.parts?.length ? { ...k, parts: k.parts.filter((p) => !ids.has(p.id)) } : k)).filter((k) => !(op.parts && k.parts?.length === 0 && moved.some((m) => m.id === k.id)) && !(!(op.parts && k.parts?.length) && ids.has(k.id)));
+      OE.sel.clear(); OE.selAct = null; OE.undo = null;
+      await saveOrder({ keepOpen: true }); oeRender();
+      toast(`${lv.length} kalem yeni siparişe taşındı`, { action: 'Yeni siparişi aç', onAction: () => { closeModal(true); loadOrders().then(() => openOrderEditor(r.id)); } });
+    } catch (e) { fail(e); }
+  }
+}
+// tablalara bölünen seçimi sırayla baskı penceresinde açar; bir tabla başlatılınca sıradaki açılır
+function npQueueNext() {
+  const q = S.npQueue; if (!q) return;
+  if (q.i >= q.chunks.length) { S.npQueue = null; toast('Bütün tablalar baskıya verildi'); return; }
+  const ch = q.chunks[q.i], tot = q.chunks.length;
+  openNewPrint({ orderId: q.orderId, items: ch, queue: true }).then(() => {
+    const h = $('.modal .modal-h h2, .modal .modal-h b'); if (h && !h.querySelector('.np-qtag')) h.insertAdjacentHTML('beforeend', ` <span class="np-qtag">Tabla ${q.i + 1} / ${tot} · ${ch.reduce((s2, x) => s2 + x.qty, 0)} parça</span>`);
+  });
+}
+const oeSortCmp = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'tr', { numeric: true, sensitivity: 'base' });
+function oeSort(how) {
+  if (!how) return;
+  const before = structuredClone(OE.items);
+  const left = (k) => oeLeaves().filter((x) => x.k === k).reduce((s2, x) => s2 + oeLeft(x.t, x.need), 0);
+  const L = new Map(OE.items.map((k) => [k, left(k)]));
+  const by = { name: oeSortCmp, left: (a, b) => (L.get(b) > 0) - (L.get(a) > 0) || oeSortCmp(a, b), done: (a, b) => (L.get(a) > 0) - (L.get(b) > 0) || oeSortCmp(a, b), qty: (a, b) => b.qty - a.qty || oeSortCmp(a, b) }[how];
+  OE.items = [...OE.items].sort(by); if (how === 'name') OE.items.forEach((k) => k.parts?.sort(oeSortCmp));
+  OE.undo = { items: before, n: OE.items.length, label: 'sıralandı' }; OE.fresh = true; oeRender();
+}
+function oeExport(csv) {
+  const lv = oeLeaves(), sel = lv.filter((x) => OE.sel.has(x.id)), rows = (sel.length ? sel : lv);
+  const head = ['Ad', 'Adet', 'Basılan', 'Kalan', 'Tür'];
+  const data = rows.map((x) => [oeLeafName(x), x.need, Math.min(x.need, x.t.printed || 0), oeLeft(x.t, x.need), x.k.ptype || OE.print_type]);
+  if (csv) {
+    const q = (v) => (/[";\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+    const txt = '﻿' + [head, ...data].map((r) => r.map(q).join(';')).join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' }));
+    a.download = `${($('#o-fn')?.value || 'siparis').trim()}-kalemler.csv`.replace(/[\\/:*?"<>|]+/g, '-'); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast(`${rows.length} kalem CSV olarak indirildi`); return;
+  }
+  const txt = [head, ...data].map((r) => r.join('\t')).join('\n');
+  const ok = () => toast(`${rows.length} kalem kopyalandı · Excel'e yapıştırabilirsiniz`);
+  const fallback = () => { const t = document.createElement('textarea'); t.value = txt; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); ok(); } catch { toast('Kopyalanamadı', { bad: true }); } t.remove(); };
+  if (navigator.clipboard?.writeText && window.isSecureContext) navigator.clipboard.writeText(txt).then(ok, fallback); else fallback();
+}
+// arama kutusu: yazdıkça eşleşen kalemler işaretlenir (sayı + satır vurgusu), Enter seçer (Shift+Enter seçime ekler)
+function oeSelBind() {
+  const inp = $('#oe-selq');
+  const sb = $('.oe-selbar'); if (!sb) return;
+  const hl = () => {
+    const f = oeSelMatch(inp?.value), lv = oeLeaves();
+    let n = 0; $$('#oe-list .oe-it').forEach((el) => {
+      const k = OE.items[+el.dataset.k]; const hit = !!f && !!k && lv.some((x) => x.k === k && f(oeLeafName(x)) || x.k === k && f(x.t.name));
+      el.classList.toggle('q-hit', hit); if (hit) n += lv.filter((x) => x.k === k && (f(oeLeafName(x)) || f(x.t.name))).length;
+    });
+    const c = $('#oe-selq-n'); if (c) c.textContent = f ? (n ? `${n} eşleşme · Enter` : 'eşleşme yok') : '';
+  };
+  if (inp) {
+    inp.oninput = () => { OE.selq = inp.value; hl(); };
+    inp.onkeydown = (e) => {
+      if (e.key === 'Escape' && inp.value) { e.preventDefault(); e.stopPropagation(); inp.value = OE.selq = ''; hl(); return; }
+      if (e.key !== 'Enter') return; e.preventDefault(); e.stopPropagation();
+      const f = oeSelMatch(inp.value); if (!f) return;
+      if (!e.shiftKey) OE.sel.clear();
+      oeLeaves().forEach((x) => { if (f(oeLeafName(x)) || f(x.t.name)) OE.sel.add(x.id); });
+      oeRender(); const i2 = $('#oe-selq'); if (i2) { i2.focus(); i2.setSelectionRange(i2.value.length, i2.value.length); }
+      const first = $('#oe-list .oe-it.q-hit'); first?.scrollIntoView({ block: 'nearest', behavior: REDUCED() ? 'auto' : 'smooth' });
+    };
+    if (inp.value) hl();
+  }
+  sb.querySelector('[data-sa="sort"]')?.addEventListener('change', (e) => { const v = e.target.value; e.target.value = ''; oeSort(v); });
+  const sp = sb.querySelector('[data-sa="split"]');
+  if (sp) sp.oninput = () => { OE.selV = { ...(OE.selV || {}), split: sp.value }; const per = Math.max(1, parseInt(sp.value) || 1), lv = oeLeaves().filter((x) => OE.sel.has(x.id)), n = Math.ceil(lv.reduce((s2, x) => s2 + oeLeft(x.t, x.need), 0) / per); const el = $('#oe-split-n'); if (el) el.innerHTML = `→ <b>${n}</b> tabla`; };
+  sb.querySelectorAll('.oe-sb3 [data-sa]').forEach((el) => {
+    if (el.dataset.sa !== 'split') el.addEventListener('input', () => { OE.selV = { ...(OE.selV || {}), [el.dataset.sa]: el.value }; });
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); oeSelGo(el.closest('.oe-sb3').dataset.act); } });
+  });
+}
+// seçilen kalem / parçaları baskıya vermeden basılmış (ya da basılmamış) say; kaydedince siparişe işlenir
+function oeMarkPrinted(done) {
+  const lv = oeLeaves().filter((x) => OE.sel.has(x.id) && (done ? (x.t.printed || 0) < x.need : (x.t.printed || 0) > 0));
+  if (!lv.length) return;
+  const before = structuredClone(OE.items);
+  lv.forEach((x) => { x.t.printed = done ? x.need : 0; x.t.printed_edit = x.t.printed; });
+  OE.undo = { items: before, n: lv.length, label: done ? 'basıldı sayıldı' : 'sıfırlandı' };
+  if (done) OE.sel.clear();
+  oeRender();
+  lv.forEach((x) => { const i = OE.items.indexOf(x.k), el = $(`.oe-it[data-k="${i}"]`); if (el) { el.classList.add('imp-new'); setTimeout(() => el.classList.remove('imp-new'), 1600); } });
+  toast(`${lv.length} kalem ${done ? 'basılmış sayıldı' : 'basılmadı yapıldı'} · kaydedince işlenir`);
 }
 function oeSelSet(ids, on) { ids.forEach((x) => (on ? OE.sel.add(x) : OE.sel.delete(x))); }
 const oeKIds = (k) => (OE.item_opts.parts && k.parts?.length ? k.parts.map((p) => p.id) : [k.id]);
@@ -4411,7 +4638,12 @@ function oeBind() {
     const b = e.target.closest('button[data-oe]'); if (!b) return;
     const a = b.dataset.oe, i = +String(b.dataset.path).split('.')[0];
     if (a === 'sa-left' || a === 'sa-type') { OE.sel.clear(); oeSelSet(oeLeaves().filter((x) => oeLeft(x.t, x.need) > 0 && (a === 'sa-left' || (x.k.ptype || OE.print_type) === b.dataset.v)).map((x) => x.id), true); oeRender(); return; }
-    if (a === 'sa-none') { OE.sel.clear(); OE.lastSel = null; OE.delArm = false; oeRender(); return; }
+    if (a === 'sa-none') { OE.sel.clear(); OE.lastSel = null; OE.delArm = false; OE.selAct = null; oeRender(); return; }
+    if (a === 'sa-act') { OE.selAct = OE.selAct === b.dataset.v ? null : b.dataset.v; oeRender(); setTimeout(() => $('.oe-sb3 input:not([type=checkbox]), .oe-sb3 select')?.focus(), 30); return; }
+    if (a === 'sa-go') { oeSelGo(b.dataset.v); return; }
+    if (a === 'sa-copy' || a === 'sa-csv') { oeExport(a === 'sa-csv'); return; }
+    if (a === 'sa-pt') { const ks = [...new Set(oeLeaves().filter((x) => OE.sel.has(x.id)).map((x) => x.k))]; oeSelSnap('tür değişti', ks.length); ks.forEach((k) => { if (b.dataset.v === OE.print_type) delete k.ptype; else k.ptype = b.dataset.v; }); oeRender(); toast(`${ks.length} kalem ${b.dataset.v} yapıldı`); return; }
+    if (a === 'sa-qd') { const lv = oeLeaves().filter((x) => OE.sel.has(x.id)); oeSelSnap('adet değişti', lv.length); const d = +b.dataset.v; lv.forEach((x) => { if (x.t === x.k) x.k.qty = Math.max(1, Math.min(9999, x.k.qty + d)); else x.t.qty = Math.max(1, Math.min(999, x.t.qty + d)); }); oeRender(); return; }
     if (a === 'sa-del') {
       // ilk tıklama sorar, ikincisi siler (3 sn içinde); basılmış / baskıdaki kalemler de silinir, geri alınabilir
       if (!OE.delArm) { OE.delArm = true; clearTimeout(OE.delT); OE.delT = setTimeout(() => { if (OE?.delArm) { OE.delArm = false; oeRender(); } }, 3500); oeRender(); return; }
@@ -4426,12 +4658,13 @@ function oeBind() {
         if (OE.sel.has(k.id)) { n++; return false; }
         return true;
       });
-      OE.undo = { items: before, n }; OE.sel.clear(); OE.lastSel = null;
+      OE.undo = { items: before, n, label: 'silindi' }; OE.sel.clear(); OE.lastSel = null;
       oeRender(); toast(`${n} ${OE.item_opts.parts ? 'kalem/parça' : 'kalem'} silindi · kaydedince kesinleşir`);
       return;
     }
     if (!a.startsWith('sa-')) OE.undo = null;   // silindikten sonra başka değişiklik yapıldıysa geri alma kalkar
-    if (a === 'sa-undo') { if (OE.undo) { OE.items = OE.undo.items; OE.undo = null; oeRender(); toast('Silinenler geri geldi'); } return; }
+    if (a === 'sa-undo') { if (OE.undo) { OE.items = OE.undo.items; OE.undo = null; oeRender(); toast('Geri alındı'); } return; }
+    if (a === 'sa-unprint') { oeMarkPrinted(false); return; }
     if (a === 'pe') { OE.pe = OE.pe === b.dataset.path ? null : b.dataset.path; oeRender(); $('.oe-pe input')?.select(); return; }
     if (a === 'pe-d' || a === 'pe-set') { const t = oeAt(b.dataset.path); oeSetPrinted(b.dataset.path, a === 'pe-set' ? +b.dataset.v : (t.printed || 0) + +b.dataset.v); oeRender(); return; }
     if (a === 'pe-ok') { OE.pe = null; oeRender(); return; }
