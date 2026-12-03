@@ -1,5 +1,10 @@
 # Sürüm notları
 
+## 1.16.14
+
+- Özel sipariş: kalem sınırı 60'tan 500'e çıktı (fazlası kaydedilirken siliniyordu); parçalı kalemde parça sınırı 200, bir baskıya yazılabilen kalem sınırı 1000.
+- Özel sipariş kalemleri: listenin üstünde sabit seçim şeridi — tümünü seç, basılmamışlar, türe göre (Kalan FDM / SLA), temizle; Shift ile tıklayınca aradaki kalemler de seçilir.
+
 ## 1.16.13
 
 - Baskı penceresi (Bambu'dan açılınca): sipariş elle seçildiğinde bütün kalemler işaretlenmiyor; yalnız tabladaki nesnelerle aynı adlı kalemler tabladaki adetle seçiliyor. Panelin üstünde kaç kalemin eşleştiği, kaç nesnenin kalemlerde olmadığı yazıyor; hiç eşleşme yoksa hiçbiri seçilmiyor.

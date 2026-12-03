@@ -3901,7 +3901,7 @@ function oeRender() {
   const box = $('#oe-list'); if (!box || !OE) return;
   const op = OE.item_opts, parts = op.parts, priced = op.priced, color = op.color;
   const hasItems = OE.items.length > 0;
-  box.innerHTML = OE.items.map((k, i) => {
+  box.innerHTML = oeSelBar() + OE.items.map((k, i) => {
     const kp = parts && k.parts?.length, need = kp ? k.qty * k.parts.reduce((a, p) => a + p.qty, 0) : k.qty;
     const done = kp ? k.parts.reduce((a, p) => a + Math.min(k.qty * p.qty, p.printed || 0), 0) : (k.printed || 0);
     const ip = kp ? k.parts.reduce((a, p) => a + (p.in_print || 0), 0) : (k.in_print || 0);
@@ -3949,6 +3949,21 @@ function oeRender() {
   const b = $('#oe-print-sel'); b.hidden = !n; b.querySelector('span').textContent = `Seçilenleri baskıya ver (${n})`;
   orderCostHint();
 }
+// toplu seçim: hepsi / basılmamışlar / türe göre / temizle; Shift ile tıklayınca aradaki kalemler de seçilir
+function oeSelBar() {
+  if (OE.items.length < 2) return '';
+  const lv = oeLeaves(), left = lv.filter((x) => oeLeft(x.t, x.need) > 0), on = lv.filter((x) => OE.sel.has(x.id)).length;
+  const types = [...new Set(left.map((x) => x.k.ptype || OE.print_type))];
+  const all = on && on === lv.length;
+  return `<div class="oe-selbar${on ? ' has' : ''}">
+    <label class="oe-sa"><input type="checkbox" class="oe-cb" data-oe="sa-cb" ${all ? 'checked' : ''} aria-label="Tümünü seç"><span>${on ? `<b>${on}</b> seçili` : 'Tümünü seç'}</span></label>
+    ${left.length && left.length !== lv.length ? `<button type="button" class="chip" data-oe="sa-left">Basılmamışlar <small>${left.length}</small></button>` : ''}
+    ${types.length > 1 ? types.map((t) => `<button type="button" class="chip" data-oe="sa-type" data-v="${t}">Kalan ${t}</button>`).join('') : ''}
+    ${on ? `<button type="button" class="chip" data-oe="sa-none">Temizle</button>` : ''}
+    <small class="oe-sa-h">Shift ile tıklayınca aradakiler de seçilir</small></div>`;
+}
+function oeSelSet(ids, on) { ids.forEach((x) => (on ? OE.sel.add(x) : OE.sel.delete(x))); }
+const oeKIds = (k) => (OE.item_opts.parts && k.parts?.length ? k.parts.map((p) => p.id) : [k.id]);
 function oeAt(path) { const [i, j] = String(path).split('.').map(Number); const k = OE.items[i]; return j == null || Number.isNaN(j) ? k : k.parts[j]; }
 function oeSync() { /* girişler anında OE'ye yazılıyor; bu yalnızca yer tutucu */ }
 // kalem adı yazılırken ürün listesinden öneri (küçük resimle); seçilince ad, baskı türü ve gram üründen gelir
@@ -4378,12 +4393,22 @@ function oeBind() {
   box.addEventListener('change', (e) => {
     const t = e.target, a = t.dataset.oe; if (!a) return;
     if (a === 'color') { const [hx, nm] = (t.value || '|').split('|'); const it = oeAt(t.dataset.path); it.color_hex = hx || null; it.color_name = nm || null; t.previousElementSibling.style.background = hx || 'transparent'; }
-    else if (a === 'sel-k') { const k = oeAt(t.dataset.path); const ids = OE.item_opts.parts && k.parts?.length ? k.parts.map((p) => p.id) : [k.id]; ids.forEach((x) => (t.checked ? OE.sel.add(x) : OE.sel.delete(x))); oeRender(); }
+    else if (a === 'sel-k') {
+      const i = +t.dataset.path;
+      // Shift: son tıklanan kalemle bu kalem arasındakilerin hepsi aynı duruma geçer
+      const from = OE.shift && OE.lastSel != null && OE.lastSel !== i ? OE.lastSel : i;
+      for (let n = Math.min(from, i); n <= Math.max(from, i); n++) oeSelSet(oeKIds(OE.items[n]), t.checked);
+      OE.lastSel = i; OE.shift = false; oeRender();
+    }
+    else if (a === 'sa-cb') { const lv = oeLeaves(); oeSelSet(lv.map((x) => x.id), t.checked); oeRender(); }
     else if (a === 'sel-p') { const p = oeAt(t.dataset.path); t.checked ? OE.sel.add(p.id) : OE.sel.delete(p.id); oeRender(); }
   });
+  box.addEventListener('click', (e) => { if (e.target.matches?.('input[data-oe="sel-k"]')) OE.shift = e.shiftKey; }, true);
   box.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-oe]'); if (!b) return;
     const a = b.dataset.oe, i = +String(b.dataset.path).split('.')[0];
+    if (a === 'sa-left' || a === 'sa-type') { OE.sel.clear(); oeSelSet(oeLeaves().filter((x) => oeLeft(x.t, x.need) > 0 && (a === 'sa-left' || (x.k.ptype || OE.print_type) === b.dataset.v)).map((x) => x.id), true); oeRender(); return; }
+    if (a === 'sa-none') { OE.sel.clear(); OE.lastSel = null; oeRender(); return; }
     if (a === 'pe') { OE.pe = OE.pe === b.dataset.path ? null : b.dataset.path; oeRender(); $('.oe-pe input')?.select(); return; }
     if (a === 'pe-d' || a === 'pe-set') { const t = oeAt(b.dataset.path); oeSetPrinted(b.dataset.path, a === 'pe-set' ? +b.dataset.v : (t.printed || 0) + +b.dataset.v); oeRender(); return; }
     if (a === 'pe-ok') { OE.pe = null; oeRender(); return; }

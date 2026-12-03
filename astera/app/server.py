@@ -1954,7 +1954,7 @@ def _create_job(req):
         if minutes < 1 and not b.get("finished"):
             raise ApiError("Baskı süresi girin")
         alloc = [{"leaf": str(a.get("leaf"))[:16], "qty": max(0, int(a.get("qty") or 0))}
-                 for a in (b.get("order_items") or [])[:200] if isinstance(a, dict) and a.get("leaf")]
+                 for a in (b.get("order_items") or [])[:1000] if isinstance(a, dict) and a.get("leaf")]
         alloc = [a for a in alloc if a["qty"] > 0]
         if alloc and b.get("quantity") not in (None, ""):
             # adet pencerede azaltıldıysa seçilen kalemleri sırayla o adede indir
@@ -2511,12 +2511,12 @@ def clean_items(items, old=None, delta=None):
         for p in k.get("parts") or []:
             prev[p.get("id")] = p.get("printed") or 0
     out = []
-    for k in items[:60]:
+    for k in items[:500]:
         if not isinstance(k, dict):
             continue
         kid = re.sub(r"[^\w-]", "", str(k.get("id") or ""))[:16] or uuid.uuid4().hex[:8]
         parts = []
-        for p in (k.get("parts") or [])[:40]:
+        for p in (k.get("parts") or [])[:200]:
             if not isinstance(p, dict):
                 continue
             pid = re.sub(r"[^\w-]", "", str(p.get("id") or ""))[:16] or uuid.uuid4().hex[:8]
