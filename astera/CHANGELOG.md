@@ -1,5 +1,14 @@
 # Sürüm notları
 
+## 1.16.17
+
+- Siparişler — gecikme takibi: rafta stoğu yetmeyen yeni siparişler son teslime 12 saat kala bildirilir (eksik ürün, adet ve baskı durumu: "baskıda, 14:20'de biter" / "baskıda değil"); baskı yetişmeyecekse kırmızı.
+- Siparişler — kargo takibi: etiketi 20 saatten önce basılmış ama kargoya verilmemiş (ya da son teslimi geçmiş hazırlanan) paketler tek bildirimde.
+- Siparişler — müşteri etiketleri geçmişten kendiliğinden: sadık müşteri, çok harcayan, daha önce iade / iptal etti, teslim almadığı sipariş var.
+- Siparişler: listede olmayan eski bir siparişe (diğer siparişleri / bildirim) tıklanınca tarih aralığı o siparişin gününden bugüne genişler, sipariş açılır.
+- Astera Print Manager bağlantısı (özel sipariş): klasörden sipariş açma / yeni dosyaları ekleme, açık siparişleri listeleme, siparişi klasöre bağlama (/api/pm/…). Bağlı siparişin başlığında klasör adı görünür.
+- Kutucukların tıklama alanı büyüdü (özel sipariş kalemleri, içe aktarma paneli, baskı penceresinin sağ paneli).
+
 ## 1.16.16
 
 - Özel sipariş kalemleri — toplu işlemler:

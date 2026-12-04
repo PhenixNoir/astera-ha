@@ -16,6 +16,7 @@ import math
 import mimetypes
 import os
 import re
+import secrets
 import socket
 import sqlite3
 import threading
@@ -435,7 +436,8 @@ def migrate():
             c.execute("UPDATE ty_lines SET ded_qty=? WHERE line_key=?", ((r["quantity"] or 0) - miss, r["line_key"]))
     ocols = _columns("custom_orders")
     # printed_adj: basılan adede elle yapılan düzeltme (baskı kaydı olmadan basılan / yanlış sayılan)
-    for col, typ in (("order_date", "TEXT"), ("print_minutes", "INTEGER"), ("printer", "TEXT"), ("printed_adj", "INTEGER DEFAULT 0")):
+    # pm_folder: Astera Print Manager'daki müşteri klasörü (iki program bu siparişi bu klasörle eşleştirir)
+    for col, typ in (("order_date", "TEXT"), ("print_minutes", "INTEGER"), ("printer", "TEXT"), ("printed_adj", "INTEGER DEFAULT 0"), ("pm_folder", "TEXT")):
         if col not in ocols:
             c.execute(f"ALTER TABLE custom_orders ADD COLUMN {col} {typ}")
             if col == "order_date":
@@ -3202,6 +3204,145 @@ def api_order_create(req):
     return order_row(cur.lastrowid)
 
 
+# ---------------------------------------------------------------- Astera Print Manager bağlantısı
+# Print Manager (bilgisayardaki 3MF yöneticisi) ev ağından bu uçlara bağlanır; dışarıdan (Cloudflare) gelirse
+# panelin diğer istekleri gibi X-Astera-Token ister. Özel siparişler iki yönlü eşleşir: Print Manager'daki bir müşteri
+# klasörü siparişe dönüşür (kalemler dosya adlarından), Panel'de açılan sipariş için Print Manager klasör açar.
+PM_API = 1
+_PM_EXT = re.compile(r"(\.gcode)?\.(3mf|stl|obj|step|stp|ctb|chitubox|lys|lyt|goo|pwmx|pwma|pm3|pwms|cxdlp|jxs|gcode|amf|ply)$", re.I)
+
+
+def _pm_name(n):
+    n = re.sub(r"^.*[\\/]", "", str(n or "")).strip()
+    n = _PM_EXT.sub("", n)
+    return re.sub(r"(?:_\d{1,3}|\s*\(\d{1,3}\))+$", "", n).strip()[:80]
+
+
+def _pm_key(n):
+    return re.sub(r"[^0-9a-zçğıöşü#]+", " ", _pm_name(n).lower().replace("İ", "i").replace("I", "ı")).strip()
+
+
+class _PMReq:
+    def __init__(self, body):
+        self._b, self.query = body, {}
+
+    def json(self):
+        return self._b
+
+
+def _pm_order(o):
+    """Print Manager'ın göreceği sipariş özeti."""
+    items = []
+    for k in o.get("items") or []:
+        it = {"id": k.get("id"), "name": k.get("name"), "qty": k.get("qty"), "ptype": k.get("ptype") or o.get("print_type"),
+              "printed": k.get("printed") or 0, "in_print": k.get("in_print") or 0}
+        if k.get("parts"):
+            it["parts"] = [{"id": p.get("id"), "name": p.get("name"), "qty": p.get("qty"), "printed": p.get("printed") or 0,
+                            "in_print": p.get("in_print") or 0} for p in k["parts"]]
+        items.append(it)
+    return {"id": o["id"], "code": f"O-{o['id']:04d}", "first_name": o.get("first_name"), "last_name": o.get("last_name"),
+            "customer": f"{o.get('first_name') or ''} {o.get('last_name') or ''}".strip(), "phone": o.get("phone"),
+            "title": o.get("title"), "due_date": o.get("due_date"), "print_type": o.get("print_type"), "status": o.get("status"),
+            "stage": o.get("stage_name") or o.get("stage"), "folder": o.get("pm_folder"), "updated_at": o.get("updated_at"), "items": items}
+
+
+@route("GET", "/api/pm/ping")
+def api_pm_ping(req):
+    return {"ok": True, "app": "Astera Panel", "version": app_version(), "api": PM_API}
+
+
+@route("GET", "/api/pm/orders")
+def api_pm_orders(req):
+    """Açık özel siparişler (since verilirse yalnız o andan sonra değişenler; kapananlar ayrıca 'closed' listesinde)."""
+    since = int(req.query.get("since") or 0)
+    rows = db().execute("SELECT id, status FROM custom_orders WHERE updated_at>=? ORDER BY updated_at", (since,)).fetchall()
+    out, closed = [], []
+    for r in rows:
+        if r["status"] == "delivered":
+            closed.append(r["id"])
+            continue
+        try:
+            out.append(_pm_order(order_row(r["id"])))
+        except ApiError:
+            pass
+    return {"orders": out, "closed": closed, "now": now()}
+
+
+@route("POST", "/api/pm/orders")
+def api_pm_order_upsert(req):
+    """Print Manager'daki bir klasörden sipariş: klasör daha önce bir açık siparişe bağlandıysa yeni dosyalar o siparişe
+    kalem olarak eklenir (var olanlar değişmez, update_qty verilirse adetleri güncellenir); yoksa yeni sipariş açılır."""
+    b = req.json()
+    folder = str(b.get("folder") or "").strip()[:400]
+    names = []
+    for it in (b.get("items") or [])[:500]:
+        nm = _pm_name(it.get("name") if isinstance(it, dict) else it)
+        if nm:
+            names.append({"name": nm, "qty": max(1, min(9999, int((it.get("qty") if isinstance(it, dict) else 1) or 1))),
+                          "ptype": (it.get("ptype") if isinstance(it, dict) and it.get("ptype") in ("FDM", "SLA") else None)})
+    # aynı ad birden çok gelirse (kopyalar) adet toplanır
+    merged = {}
+    for x in names:
+        k = _pm_key(x["name"])
+        if k in merged:
+            merged[k]["qty"] += x["qty"]
+        else:
+            merged[k] = dict(x)
+    oid = int(b.get("id") or 0) or None
+    if not oid and folder:
+        r = db().execute("SELECT id FROM custom_orders WHERE pm_folder=? AND status<>'delivered' ORDER BY id DESC LIMIT 1", (folder,)).fetchone()
+        oid = r["id"] if r else None
+    if oid:
+        cur = order_row(oid)
+        items = cur.get("items") or []
+        have = {}
+        for k in items:
+            have[_pm_key(k.get("name"))] = k
+            for p in k.get("parts") or []:
+                have.setdefault(_pm_key(p.get("name")), p)
+        added, changed = 0, 0
+        for k, x in merged.items():
+            if k in have:
+                if b.get("update_qty") and have[k].get("qty") != x["qty"]:
+                    have[k]["qty"] = x["qty"]
+                    changed += 1
+                continue
+            it = {"id": secrets.token_hex(4), "name": x["name"], "qty": x["qty"]}
+            if x["ptype"] and x["ptype"] != cur.get("print_type"):
+                it["ptype"] = x["ptype"]
+            items.append(it)
+            added += 1
+        body = {"items": items}
+        if folder and cur.get("pm_folder") != folder:
+            db().execute("UPDATE custom_orders SET pm_folder=? WHERE id=?", (folder, oid))
+        if added or changed:
+            api_order_update(_PMReq(body), oid)
+        return {"id": oid, "code": f"O-{oid:04d}", "created": False, "added": added, "changed": changed, "order": _pm_order(order_row(oid))}
+    fn = (str(b.get("first_name") or "").strip() or (folder.replace("\\", "/").rstrip("/").split("/")[-1] if folder else ""))[:60]
+    if not fn:
+        raise ApiError("Müşteri adı ya da klasör gerekli")
+    pt = b.get("print_type") if b.get("print_type") in ("FDM", "SLA") else ("FDM" if any(x["ptype"] == "FDM" for x in merged.values()) else "SLA")
+    body = {"first_name": fn, "last_name": str(b.get("last_name") or "").strip()[:60], "phone": str(b.get("phone") or "").strip()[:30],
+            "title": str(b.get("title") or "").strip()[:120], "due_date": str(b.get("due_date") or "")[:10] or None, "print_type": pt,
+            "details": str(b.get("details") or "")[:2000],
+            "items": [{"id": secrets.token_hex(4), "name": x["name"], "qty": x["qty"], **({"ptype": x["ptype"]} if x["ptype"] and x["ptype"] != pt else {})}
+                      for x in merged.values()]}
+    o = api_order_create(_PMReq(body))
+    if folder:
+        db().execute("UPDATE custom_orders SET pm_folder=? WHERE id=?", (folder, o["id"]))
+    return {"id": o["id"], "code": f"O-{o['id']:04d}", "created": True, "added": len(merged), "changed": 0, "order": _pm_order(order_row(o["id"]))}
+
+
+@route("POST", "/api/pm/orders/{oid}/folder")
+def api_pm_order_folder(req, oid):
+    """Print Manager bu sipariş için klasör açtı (ya da bağlantıyı kaldırdı: folder boş)."""
+    oid = int(oid)
+    order_row(oid)
+    f = str(req.json().get("folder") or "").strip()[:400] or None
+    db().execute("UPDATE custom_orders SET pm_folder=?, updated_at=? WHERE id=?", (f, now(), oid))
+    return {"id": oid, "folder": f}
+
+
 @route("PUT", "/api/orders/{oid}")
 def api_order_update(req, oid):
     oid = int(oid)
@@ -4586,6 +4727,17 @@ def api_ty_import(req):
 
 
 _TYO_CACHE = {}
+
+
+@route("GET", "/api/trendyol/locate")
+def api_ty_locate(req):
+    """Paket / sipariş numarasının tarihi: listede (seçili tarih aralığında) olmayan eski siparişi açabilmek için."""
+    k = (req.query.get("key") or "").strip()[:40]
+    if not k:
+        raise ApiError("Numara gerekli")
+    with DB_LOCK:
+        r = db().execute("SELECT MIN(order_date) d FROM ty_lines WHERE package_id=? OR order_number=?", (k, k)).fetchone()
+    return {"order_date": r["d"] if r else None}
 
 
 @route("GET", "/api/trendyol/orders")

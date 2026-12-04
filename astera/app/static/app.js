@@ -1111,8 +1111,21 @@ async function openOrderFromNotif(pkg) {
   try { if (!S.tyOrders) await loadTyOrders(); } catch { /* */ }
   let p = S.tyOrders?.packages.find((x) => String(x.package_id) === String(pkg) || String(x.order_number) === String(pkg));
   if (!p) { try { await loadTyOrders(); p = S.tyOrders?.packages.find((x) => String(x.package_id) === String(pkg) || String(x.order_number) === String(pkg)); } catch { /* */ } }
+  // seçili tarih aralığının dışındaki (eski, kargolanmış / teslim edilmiş) sipariş: aralığı o siparişin gününden bugüne genişlet
+  if (!p) {
+    try {
+      const r = await api('GET', `/api/trendyol/locate?key=${encodeURIComponent(pkg)}`);
+      if (r.order_date) {
+        const d = new Date(r.order_date), ymd = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+        Object.assign(S.tyo, { rD: 'custom', from: ymd(d), to: ymd(new Date()) });
+        await loadTyOrders();
+        p = S.tyOrders?.packages.find((x) => String(x.package_id) === String(pkg) || String(x.order_number) === String(pkg));
+        if (p) toast(`Tarih aralığı ${d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })} – bugün yapıldı`);
+      }
+    } catch { /* */ }
+  }
   S.oSrc = 'ty'; try { localStorage.setItem('oSrc', 'ty'); } catch { /* */ }
-  if (!p) { location.hash = '#/siparisler'; return toast('Sipariş listede bulunamadı (kargoya verilmiş ya da iptal olmuş olabilir)'); }
+  if (!p) { location.hash = '#/siparisler'; return toast('Sipariş Panel\'de kayıtlı değil (Panel kurulmadan önceki bir sipariş olabilir)'); }
   Object.assign(S.tyo, { tab: p.tab, q: '', cat: 'all', pid: null, rA: 'all' });
   S.focusPkg = p.package_id; S.drawerNext = { kind: 'ty', key: String(p.package_id) };
   if (route() === 'siparisler') await render(); else location.hash = '#/siparisler';
@@ -3804,7 +3817,7 @@ function openOrderEditor(id) {
   const hasItems = OE.items.length > 0;
   const totalG = hasItems && !OE.item_opts.priced && o.grams ? Math.round(o.grams * (o.quantity || 1) * 10) / 10 : '';
   openModal(`
-    <div class="modal-h"><h2>${id ? 'Özel sipariş' : 'Yeni özel sipariş'}</h2>${id ? `<span class="tag oe-st" style="--c:${stColor(stOf(o))}">${stOf(o).icon} ${esc(stOf(o).name)}${stDays(o) ? ` · ${stDays(o)} gündür` : ''}</span>` : ''}<button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
+    <div class="modal-h"><h2>${id ? 'Özel sipariş' : 'Yeni özel sipariş'}</h2>${id ? `<span class="tag oe-st" style="--c:${stColor(stOf(o))}">${stOf(o).icon} ${esc(stOf(o).name)}${stDays(o) ? ` · ${stDays(o)} gündür` : ''}</span>` : ''}${o.pm_folder ? `<span class="pm-chip" title="Astera Print Manager klasörü: ${esc(o.pm_folder)}">${icon('file')} ${esc(o.pm_folder.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop())}<small>Print Manager</small></span>` : ''}<button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
     <div class="modal-b oe">
       <div class="oe-left">
         <div class="drop oe-drop ${o.image ? 'has' : ''}" id="o-drop" style="${o.image ? `--img:url('${esc(o.image)}')` : ''}" tabindex="0" role="button" aria-label="Referans görseli yükle"><div class="hint">${icon('upload')}<span>Görsel / referans</span><small class="paste-hint">Ctrl+V ile yapıştırın</small></div></div>
@@ -3920,7 +3933,7 @@ function oeRender() {
     const kGrams = kp ? k.parts.reduce((a, p) => a + (+p.grams || 0) * p.qty, 0) : null;
     return `<div class="oe-it${open ? ' open' : ''}${OE.fresh ? ' stag' : ''}" data-k="${i}" style="--i:${i}">
       <div class="oe-ih">
-        <input type="checkbox" class="oe-cb" data-oe="sel-k" data-path="${i}" ${leafSel ? 'checked' : ''} aria-label="Baskı için seç">
+        <label class="oe-cbw" title="Seç · Shift ile aralık"><input type="checkbox" class="oe-cb" data-oe="sel-k" data-path="${i}" ${leafSel ? 'checked' : ''} aria-label="Baskı için seç"></label>
         ${parts ? `<button type="button" class="oe-chev" data-oe="toggle" data-path="${i}" aria-label="Parçaları aç/kapat">${icon(open ? 'chevron-down' : 'chevron-right')}</button>` : '<span></span>'}
         <div class="oe-nm${k.product_id && productById(k.product_id) ? ' has-p' : ''}">${k.product_id && productById(k.product_id) ? `<span class="oe-nth" style="${thumbStyle(productById(k.product_id).thumbnail)}" title="Ürün listesinden: ${esc(productById(k.product_id).name)}"></span>` : ''}<input class="input" data-oe="name" data-path="${i}" value="${esc(k.name)}" placeholder="Kalem adı ya da ürün ara, ör. Sakura" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false">${kp && !open ? `<small class="muted">${k.parts.map((p) => esc(p.name) + (p.qty > 1 ? ` ×${p.qty}` : '')).join(', ')}</small>` : ''}</div>
         <span class="oe-ty" role="group" aria-label="Baskı türü">${['FDM', 'SLA'].map((t) => `<button type="button" class="${(k.ptype || OE.print_type) === t ? 'on' : ''} t-${t}" data-oe="ptype" data-path="${i}" data-v="${t}" aria-pressed="${(k.ptype || OE.print_type) === t}">${t}</button>`).join('')}</span>
@@ -3933,7 +3946,7 @@ function oeRender() {
         <span class="oe-acts"><button type="button" class="icon-btn" data-oe="dup" data-path="${i}" title="Çoğalt">${icon('copy')}</button><button type="button" class="icon-btn" data-oe="rm" data-path="${i}" title="Sil">${icon('x')}</button></span>
       </div>
       ${open ? `<div class="oe-pts">${(k.parts || []).map((p, j) => `<div class="oe-pt">
-          <input type="checkbox" class="oe-cb" data-oe="sel-p" data-path="${i}.${j}" ${OE.sel.has(p.id) ? 'checked' : ''} aria-label="Baskı için seç">
+          <label class="oe-cbw"><input type="checkbox" class="oe-cb" data-oe="sel-p" data-path="${i}.${j}" ${OE.sel.has(p.id) ? 'checked' : ''} aria-label="Baskı için seç"></label>
           <input class="input" data-oe="pname" data-path="${i}.${j}" value="${esc(p.name)}" placeholder="Parça adı, ör. Kol">
           <label class="oe-n"><input class="input" type="number" min="1" data-oe="pqty" data-path="${i}.${j}" value="${p.qty}"><span>× kalem</span></label>
           ${priced ? `<label class="oe-n"><input class="input" type="number" min="0" step="0.1" data-oe="pgrams" data-path="${i}.${j}" value="${p.grams ?? ''}" placeholder="0"><span>g</span></label>` : ''}
@@ -4437,7 +4450,7 @@ function impRender() {
   const sel = IMP.rows.filter((r) => r.on), add = sel.filter((r) => !impHas(impKey(r.name))), bump = sel.filter((r) => impHas(impKey(r.name)));
   const nw = IMP.rows.filter((r) => !impHas(impKey(r.name))), ex = IMP.rows.filter((r) => impHas(impKey(r.name)));
   const rowH = (r) => { const i = IMP.rows.indexOf(r), h = impHas(impKey(r.name)); return `<div class="imp-r${r.on ? '' : ' off'}${IMP.fresh ? ' stag' : ''}" style="--i:${i}">
-      <input type="checkbox" data-imp="on" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Ekle">
+      <label class="oe-cbw"><input type="checkbox" data-imp="on" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Ekle"></label>
       <input class="input imp-nm" data-imp="name" data-i="${i}" value="${esc(r.name)}" aria-label="Kalem adı">
       ${h ? `<span class="imp-t var" title="Listede ${esc(h.name)} var">adet +${r.qty}</span>` : r.pt ? `<span class="imp-t t-${r.pt}">${r.pt}</span>` : '<span></span>'}
       <input class="input imp-q" type="number" min="1" max="9999" data-imp="qty" data-i="${i}" value="${r.qty}" aria-label="Adet"></div>`; };
@@ -4633,7 +4646,11 @@ function oeBind() {
     else if (a === 'sa-cb') { const lv = oeLeaves(); oeSelSet(lv.map((x) => x.id), t.checked); oeRender(); }
     else if (a === 'sel-p') { const p = oeAt(t.dataset.path); t.checked ? OE.sel.add(p.id) : OE.sel.delete(p.id); oeRender(); }
   });
-  box.addEventListener('click', (e) => { if (e.target.matches?.('input[data-oe="sel-k"]')) OE.shift = e.shiftKey; }, true);
+  // Shift bilgisi: etikete (geniş tıklama alanı) tıklanınca kutuya giden ikinci tıklamada Shift kaybolabilir; ilkinden hatırlanır
+  box.addEventListener('click', (e) => {
+    if (!e.target.closest?.('.oe-cbw')) return;
+    if (e.shiftKey) { OE.shift = true; OE.shiftAt = Date.now(); } else if (Date.now() - (OE.shiftAt || 0) > 150) OE.shift = false;
+  }, true);
   box.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-oe]'); if (!b) return;
     const a = b.dataset.oe, i = +String(b.dataset.path).split('.')[0];
@@ -5971,6 +5988,11 @@ function plusTags(p, long) {
   const rp = p.repeat;
   if (rp && rp.n >= 2) out.push(`<span class="rep-tag" title="Bu müşteri daha önce ${rp.n - 1} kez sipariş verdi${rp.total > rp.n ? `; sonrasında ${rp.total - rp.n} sipariş daha var` : ''}">${icon('refresh')} ${long ? `Bu müşterinin ${rp.n}. siparişi` : `${rp.n}. siparişi`}</span>`);
   else if (long && rp && rp.total >= 2) out.push(`<span class="rep-tag soft" title="Bu müşterinin ilk siparişi; sonrasında ${rp.total - 1} sipariş daha verdi">${icon('refresh')} İlk siparişi · toplam ${rp.total}</span>`);
+  // geçmişten kendiliğinden çıkan müşteri etiketleri (listede kısaltılmış, ayrıntıda tam)
+  for (const t of p.ctags || []) {
+    const short = { loyal: 'Sadık', big: t.t.replace('Toplam ', ''), ret: 'İade etmiş', can: 'İptal etmiş', und: 'Teslim almamış' }[t.k] || t.t;
+    out.push(`<span class="ctag ct-${esc(t.k)}" title="${esc(t.t)} (müşterinin geçmişinden)">${icon({ loyal: 'star', big: 'crown', ret: 'return', can: 'x', und: 'alert' }[t.k] || 'user')}${esc(long ? t.t : short)}</span>`);
+  }
   // Komisyon yalnız ayrıntıda: ürün ürün satırlarda yazar; burada siparişin tutara göre ağırlıklı ortalaması
   if (long) { const c = orderComAvg(p); if (c) out.push(`<span class="plus-tag soft" title="${c.mixed ? 'Ürünlerin komisyon oranları farklı; tutara göre ağırlıklı ortalama. Her ürünün oranı kendi satırında yazar.' : 'Bu siparişteki komisyon oranı'}">${c.mixed ? 'Ortalama komisyon' : 'Komisyon'} %${fmtPctNum(c.avg)}${c.mixed ? ` · %${fmtPctNum(c.min)}–%${fmtPctNum(c.max)}` : ''}</span>`); }
   return out.length ? ' ' + out.join(' ') : '';

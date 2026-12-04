@@ -2797,7 +2797,15 @@ body.wz-open { overflow: hidden; }
 .oe-it { border: 1px solid var(--line); border-radius: 12px; background: var(--sheet); }
 .oe-it.open { border-color: var(--line-2); }
 .oe-ih { display: flex; align-items: center; gap: 10px; padding: 8px 10px; flex-wrap: wrap; }
-.oe-cb { width: 17px; height: 17px; accent-color: var(--pei); flex: none; }
+.oe-cb { width: 19px; height: 19px; accent-color: var(--pei); flex: none; cursor: pointer; margin: 0; }
+/* kutunun çevresindeki geniş tıklama alanı */
+.oe-cbw { display: grid; place-items: center; flex: none; width: 40px; height: 40px; margin: -10px -8px -10px -10px; border-radius: 10px; cursor: pointer; user-select: none; -webkit-user-select: none; transition: background .15s; }
+.oe-cbw:hover { background: color-mix(in srgb, var(--pei) 14%, transparent); }
+.oe-cbw:active .oe-cb, .oe-cbw:active input { transform: scale(.88); }
+.oe-cbw input { transition: transform .12s; }
+.oe-sa { padding: 4px 8px 4px 4px; margin: -4px 0 -4px -4px; border-radius: 9px; user-select: none; }
+.oe-sa:hover { background: color-mix(in srgb, var(--pei) 12%, transparent); }
+.oe-sa .oe-cb { width: 19px; height: 19px; }
 .oe-chev { all: unset; cursor: pointer; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; color: var(--ink-3); flex: none; }
 .oe-chev:hover { background: var(--sheet-2); } .oe-chev svg { width: 16px; height: 16px; }
 .oe-nm { flex: 1 1 200px; min-width: 160px; display: grid; gap: 2px; }
@@ -2950,10 +2958,10 @@ body.k-dragging .kanban .kcol.drop-on { outline-color: var(--pei); background: v
 .imp-th figcaption { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .imp-g { font-size: 11.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); margin-top: 6px; display: flex; gap: 6px; align-items: center; }
 .imp-g span { background: var(--sheet); border-radius: 6px; padding: 0 6px; letter-spacing: 0; }
-.imp-r { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto 64px; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 11px; background: var(--sheet); border: 1px solid var(--line); transition: opacity .2s, border-color .2s; }
+.imp-r { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 64px; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 11px; background: var(--sheet); border: 1px solid var(--line); transition: opacity .2s, border-color .2s; }
 .imp-r.stag { animation: oe-row .4s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(min(var(--i), 20) * 40ms); }
 .imp-r.off { opacity: .5; }
-.imp-r input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--pei); margin: 0; }
+.imp-r input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--pei); margin: 0; cursor: pointer; }
 .imp-r .input { padding: 6px 8px; font-size: 13.5px; min-width: 0; }
 .imp-r .imp-nm { border-color: transparent; background: transparent; font-weight: 600; }
 .imp-r .imp-nm:hover, .imp-r .imp-nm:focus { border-color: var(--line); background: var(--plate); }
@@ -2991,8 +2999,9 @@ body.k-dragging .kanban .kcol.drop-on { outline-color: var(--pei); background: v
 .nps-row.on { background: var(--pei-wash); }
 .nps-row.other:not(.on) { opacity: .6; }
 .nps-row.done:not(.on) { opacity: .45; }
-.nps-cb { display: flex; gap: 8px; align-items: center; min-width: 0; cursor: pointer; font-weight: 600; }
-.nps-cb input { width: 17px; height: 17px; accent-color: var(--pei); flex: none; }
+.nps-cb { display: flex; gap: 8px; align-items: center; min-width: 0; cursor: pointer; font-weight: 600; padding: 8px 10px 8px 8px; margin: -8px -10px -8px -8px; border-radius: 10px; user-select: none; transition: background .15s; }
+.nps-cb:hover { background: color-mix(in srgb, var(--pei) 12%, transparent); }
+.nps-cb input { width: 19px; height: 19px; margin: 0; cursor: pointer; accent-color: var(--pei); flex: none; }
 .nps-cb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nps-st { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .nps-f { padding: 12px 18px; border-top: 1px solid var(--line-2); font-size: 14px; }
@@ -5456,3 +5465,17 @@ button.cu-ev:hover { background: var(--sheet-2); }
 .oe-it.q-hit { border-color: var(--pei); box-shadow: 0 0 0 2px color-mix(in srgb, var(--pei) 25%, transparent); transition: box-shadow .2s, border-color .2s; }
 .np-qtag { font-family: var(--ui); font-size: 13px; font-weight: 650; line-height: 1; letter-spacing: 0; display: inline-block; padding: 4px 9px; border-radius: 8px; background: var(--pei-wash); color: var(--pei-strong); vertical-align: middle; margin-left: 6px; animation: oe-pop .4s cubic-bezier(.3,1.6,.5,1); }
 @media (max-width: 760px) { .oe-sb-r { margin-left: 0; } .oe-sq { flex-basis: 100%; } }
+
+/* Siparişler: müşteri geçmişinden kendiliğinden çıkan etiketler */
+.ctag { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 800; padding: 1px 8px; border-radius: 99px; white-space: nowrap; vertical-align: 1px; animation: oe-pop .35s cubic-bezier(.3,1.6,.5,1) backwards; }
+.ctag svg { width: 11px; height: 11px; }
+.ctag.ct-loyal { background: color-mix(in srgb, #2E9E5B 16%, transparent); color: #1F7A44; }
+.ctag.ct-big { background: color-mix(in srgb, #C08A1E 18%, transparent); color: #946812; }
+.ctag.ct-ret, .ctag.ct-und { background: color-mix(in srgb, #C0392F 15%, transparent); color: #A8322A; }
+.ctag.ct-can { background: color-mix(in srgb, #D9822B 16%, transparent); color: #A85E17; }
+:root[data-theme="dark"] .ctag.ct-loyal { color: #6FD39A; } :root[data-theme="dark"] .ctag.ct-big { color: #F0C060; } :root[data-theme="dark"] .ctag.ct-ret, :root[data-theme="dark"] .ctag.ct-und { color: #FF8A7F; } :root[data-theme="dark"] .ctag.ct-can { color: #F5A55A; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .ctag.ct-loyal { color: #6FD39A; } :root:not([data-theme="light"]) .ctag.ct-big { color: #F0C060; } :root:not([data-theme="light"]) .ctag.ct-ret, :root:not([data-theme="light"]) .ctag.ct-und { color: #FF8A7F; } :root:not([data-theme="light"]) .ctag.ct-can { color: #F5A55A; } }
+
+/* Özel sipariş: Print Manager klasörüne bağlı */
+.pm-chip { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; padding: 4px 10px; border-radius: 99px; font-size: 12.5px; font-weight: 650; background: var(--pei-wash); color: var(--pei-strong); max-width: 340px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; animation: oe-pop .4s cubic-bezier(.3,1.6,.5,1) backwards; }
+.pm-chip svg { width: 13px; height: 13px; flex: none; } .pm-chip small { font-weight: 600; opacity: .7; }

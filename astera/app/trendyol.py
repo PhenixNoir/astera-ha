@@ -1174,6 +1174,11 @@ def orders(month=None, start=None, end=None):
                            "commission": r["commission"], "usual_commission": r["usual_commission"]})
     out, counts = [], {t: 0 for t in ORDER_TABS}
     hist = customer_history()
+    try:
+        ctags = customer_tags()
+    except Exception as e:  # noqa
+        print("Müşteri etiketleri hesaplanamadı:", e)
+        ctags = {}
     hb_write = _get("hb_write", "0") == "1"
     with _lock:
         notes = {r["order_number"]: (r["note"], r["updated_at"]) for r in _db().execute("SELECT * FROM ty_notes")}
@@ -1182,6 +1187,7 @@ def orders(month=None, start=None, end=None):
     for g in pk.values():
         g["note"], g["note_at"] = notes.get(g["order_number"], (None, None))
         g["repeat"] = hist.get(g["order_number"])
+        g["ctags"] = ctags.get(g["order_number"])
         live = [st for st in g["statuses"] if st not in CANCEL_STATES]
         g["status"] = live[0] if live else (g["statuses"][0] if g["statuses"] else "")
         g["tab"] = _tab_of(g["status"])
@@ -2043,6 +2049,63 @@ def set_note(order_number, note):
 
 def _norm_name(s):
     return re.sub(r"\s+", " ", str(s or "").strip().lower().replace("ı", "i").replace("İ", "i"))
+
+
+def customer_tags():
+    """Sipariş no → müşterinin geçmişinden kendiliğinden çıkan etiketler (bu sipariş dışındaki siparişlere bakılır):
+    sadık (3+ sipariş), çok harcayan, daha önce iade / iptal etmiş, teslim almamış."""
+    with _lock:
+        rows = [dict(r) for r in _db().execute(
+            """SELECT order_number, MAX(customer_id) cid, MAX(customer) name, MAX(city) city, MAX(pkg_total) total,
+                      GROUP_CONCAT(DISTINCT COALESCE(ty_status,'')) sts
+               FROM ty_lines WHERE order_number IS NOT NULL GROUP BY order_number""")]
+        try:
+            claimed = {r[0] for r in _db().execute("SELECT DISTINCT order_number FROM ty_claims")}
+        except Exception:   # noqa — iade tablosu yoksa
+            claimed = set()
+    try:
+        big = float(_get("ctag_big", "3000") or 3000)
+    except ValueError:
+        big = 3000.0
+    by_nc = {}
+    for r in rows:
+        if r["cid"] and r["name"]:
+            by_nc.setdefault((_norm_name(r["name"]), _norm_name(r["city"])), r["cid"])
+    groups = {}
+    for r in rows:
+        nc = (_norm_name(r["name"]), _norm_name(r["city"]))
+        key = r["cid"] or by_nc.get(nc) or (("n:" + "|".join(nc)) if nc[0] else None)
+        if key:
+            st = set((r["sts"] or "").split(","))
+            r["live"] = bool(st - CANCEL_STATES - {""}) or st == {""}
+            r["ret"] = "Returned" in st or r["order_number"] in claimed
+            r["can"] = "Cancelled" in st and not r["live"]
+            r["und"] = "UnDelivered" in st
+            groups.setdefault(key, []).append(r)
+    out = {}
+    for lst in groups.values():
+        if len(lst) < 2:
+            continue
+        live = [x for x in lst if x["live"]]
+        spend = sum(float(x["total"] or 0) for x in live)
+        for r in lst:
+            oth = [x for x in lst if x is not r]
+            tags = []
+            if len(live) >= 3:
+                tags.append({"k": "loyal", "t": f"Sadık müşteri · {len(live)} sipariş"})
+            if spend >= big and len(live) >= 2:
+                tags.append({"k": "big", "t": f"Toplam {spend:,.0f} ₺".replace(",", ".")})
+            n = sum(x["ret"] for x in oth)
+            if n:
+                tags.append({"k": "ret", "t": "Daha önce iade etti" + (f" ×{n}" if n > 1 else "")})
+            n = sum(x["can"] for x in oth)
+            if n:
+                tags.append({"k": "can", "t": "Daha önce iptal etti" + (f" ×{n}" if n > 1 else "")})
+            if any(x["und"] for x in oth):
+                tags.append({"k": "und", "t": "Teslim almadığı sipariş var"})
+            if tags:
+                out[r["order_number"]] = tags
+    return out
 
 
 def customer_history():

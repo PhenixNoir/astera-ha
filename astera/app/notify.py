@@ -180,6 +180,7 @@ def _trendyol():
     if not (_get("ty_seller_id") or "") and (_get("hb_enabled", "0") or "0") != "1":
         return
     rows = _db().execute("""SELECT t.package_id, t.order_number, t.order_date, t.deadline, t.quantity, t.state, t.barcode, p.thumbnail, COALESCE(t.channel,'ty') channel,
+                                   t.product_id, p.stock,
                                    COALESCE(p.name || COALESCE(' — ' || NULLIF(p.variant_label,''), ''), t.product_name) name
                             FROM ty_lines t LEFT JOIN products p ON p.id=t.product_id
                             WHERE t.ty_status IN ('Created','Awaiting')""").fetchall()
@@ -187,6 +188,7 @@ def _trendyol():
     for r in rows:
         g = pk.setdefault(r["package_id"] or r["order_number"], {"no": r["order_number"], "date": r["order_date"] or 0, "dl": r["deadline"], "names": [], "imgs": [], "ch": r["channel"]})
         g["names"].append(f"{r['name']} ×{r['quantity']}")
+        g.setdefault("lines", []).append((r["product_id"], int(r["quantity"] or 1), r["name"], r["stock"]))
         g["imgs"].append([r["thumbnail"] or "", int(r["quantity"] or 1)])
     # yeni siparişler: son görülenden sonra gelenler tek bildirimde toplanır
     seen = int(_get("nf_ty_seen", "0") or 0)
@@ -232,16 +234,60 @@ def _trendyol():
         _push_ids.append(nid)
     now = _now()
     late, soon = {}, {}
+    # rafta olmayanlar: stok, son teslimi en yakın siparişten başlayarak dağıtılır; yetmeyen ürün "eksik" sayılır.
+    # Eksiği olan sipariş daha erken (varsayılan 12 saat kala) uyarılır; o ürünün süren baskısı son teslimden önce bitecekse bildirilir.
+    try:
+        risk_h = max(3, min(72, int(_get("risk_hours", "12") or 12)))
+    except ValueError:
+        risk_h = 12
+    left = {}
+    prints = {}
+    for j in _db().execute("SELECT product_id, MIN(ends_at) e, SUM(quantity) q FROM print_jobs WHERE status='printing' AND product_id IS NOT NULL GROUP BY product_id"):
+        prints[j["product_id"]] = (j["e"], j["q"])
+    for key, g in sorted(pk.items(), key=lambda kv: kv[1]["dl"] or 9e15):
+        miss = []
+        for pid, q, nm_, st in g.get("lines", []):
+            if pid is None:
+                miss.append((None, q, nm_)); continue
+            have = left.setdefault(pid, max(0, int(st or 0)))
+            if have < q:
+                miss.append((pid, q - have, nm_))
+            left[pid] = max(0, have - q)
+        g["miss"] = miss
     for key, g in pk.items():
         dl = _eff_deadline(g["dl"])
         if not dl:
             continue
         if dl < now:
             late[f"tylate:{key}"] = ("trendyol", "bad", f"Gecikmiş sipariş {g['no']}", "; ".join(g["names"])[:140], {"t": "order", "href": "#/siparisler", "pkg": key})
+        elif g["miss"] and dl - now < risk_h * 3600:
+            ok_print = all(pid is not None and pid in prints and prints[pid][0] and prints[pid][0] <= dl - 1800 for pid, _, _ in g["miss"])
+            parts = []
+            for pid, q, nm_ in g["miss"][:4]:
+                pr = prints.get(pid)
+                parts.append(f"{nm_} ×{q} eksik" + (f" · baskıda, {time.strftime('%H:%M', time.localtime(pr[0]))}'de biter" if pr and pr[0] else " · baskıda değil" if pid else " · ürüne bağlı değil"))
+            soon[f"tysoon:{key}"] = ("trendyol", "warn" if ok_print else "bad",
+                                     f"Son teslime {_fmt_min((dl - now) // 60)}, rafta yok: {g['no']}", "; ".join(parts)[:160],
+                                     {"t": "order", "href": "#/siparisler", "pkg": key})
         elif dl - now < 3 * 3600:
             soon[f"tysoon:{key}"] = ("trendyol", "warn", f"Son teslime {_fmt_min((dl - now) // 60)}: {g['no']}", "; ".join(g["names"])[:140], {"t": "order", "href": "#/siparisler", "pkg": key})
     _sync_group("tylate:", late)
     _sync_group("tysoon:", soon)
+    # etiketi basılmış ama hâlâ kargoya verilmemiş görünen (ya da son teslimi geçmiş hazırlanan) paketler: tek bildirimde
+    ship = {}
+    stuck = []
+    for r in _db().execute("""SELECT COALESCE(package_id, order_number) k, MAX(order_number) no, MAX(label_at) lab, MAX(deadline) dl, MAX(customer) cu
+                              FROM ty_lines WHERE ty_status IN ('Picking','Invoiced') GROUP BY COALESCE(package_id, order_number)"""):
+        dl = _eff_deadline(r["dl"])
+        lab = r["lab"] or 0
+        if (lab and now - lab > 20 * 3600) or (dl and dl < now - 3600):
+            stuck.append(r)
+    if stuck:
+        stuck.sort(key=lambda r: r["lab"] or (r["dl"] or 0) // 1000)
+        ship["tyship:all"] = ("trendyol", "warn", f"{len(stuck)} paket kargoya verilmemiş görünüyor",
+                              ", ".join(f"{r['no']}" + (f" (etiket {time.strftime('%d.%m %H:%M', time.localtime(r['lab']))})" if r["lab"] else " (etiket yok)") for r in stuck[:8])[:180],
+                              {"t": "order", "href": "#/siparisler", "pkgs": [str(r["k"]) for r in stuck[:30]]})
+    _sync_group("tyship:", ship)
     um = {}
     for r in _db().execute("SELECT barcode, MAX(product_name) n, COUNT(*) c, MAX(COALESCE(channel,'ty')) ch FROM ty_lines WHERE state='unmatched' GROUP BY lower(barcode)"):
         um[f"tyum:{(r['barcode'] or '').lower()}"] = ("trendyol", "warn", "Eşleşmeyen Hepsiburada ürünü" if r["ch"] == "hb" else "Eşleşmeyen Trendyol ürünü", f"{r['n'] or r['barcode']} · {r['c']} satır",
