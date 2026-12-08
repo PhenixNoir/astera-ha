@@ -70,12 +70,22 @@ async function api(method, path, body, rawBody) {
   return data;
 }
 
+const MOB = () => matchMedia('(max-width: 760px)').matches;
 function toast(msg, opts = {}) {
   const el = document.createElement('div');
   el.className = 'toast' + (opts.bad ? ' bad' : '');
-  el.innerHTML = `<span>${esc(msg)}</span>` + (opts.action ? `<button>${esc(opts.action)}</button>` : '');
+  // telefonda: aynı anda tek şerit; öncekiler kalkar, kaç tane üst üste geldiği küçük sayıyla görünür
+  if (MOB()) {
+    const prev = [...$('#toasts').children].filter((t) => !t.classList.contains('out'));
+    const n = prev.reduce((a, t) => a + 1 + (+t.dataset.n || 0), 0);
+    prev.forEach((t) => t.remove());
+    if (n) el.dataset.n = n;
+  }
+  el.innerHTML = `<span title="${esc(msg)}">${esc(msg)}</span>` + (el.dataset.n ? `<small class="t-n">+${el.dataset.n}</small>` : '') + (opts.action ? `<button>${esc(opts.action)}</button>` : '');
   if (opts.action) el.querySelector('button').onclick = () => { opts.onAction(); el.remove(); };
   $('#toasts').appendChild(el);
+  document.body.classList.toggle('has-toast', true);
+  clearTimeout(toast.t); toast.t = setTimeout(() => { if (!$('#toasts .toast:not(.out)')) document.body.classList.remove('has-toast'); }, (opts.ms || (opts.action ? 6000 : 3200)) + 300);
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 220); }, opts.ms || (opts.action ? 6000 : 3200));
 }
 const fail = (e) => { diagNote({ msg: `İşlem hatası: ${e?.message || e}`, src: 'fail', stack: e?.stack }); toast(e.message || String(e), { bad: true }); };
@@ -410,6 +420,8 @@ function renderNav() {
       sub.innerHTML = grp.tabs.map((t, i) => { const p = NAV.find((n) => n.r === t.r) || { label: 'Pano', icon: 'home' }, sl = t.src ? NAV_SRC[t.src] : null;
         return `<a class="${navTabOn(t, r) ? 'active' : ''}" href="${navTabHref(t)}" style="--i:${i}">${icon(sl ? sl[1] : p.icon)}<span>${sl ? navSrcLabel(t.src) : p.label}</span>${navCount(navBadge(t.r, t.src))}</a>`; }).join('');
       if (fresh && !REDUCED()) { sub.classList.remove('in'); void sub.offsetWidth; sub.classList.add('in'); }
+      // telefonda sekmeler yana kayar: seçili sekme görünür alana gelsin
+      const a = sub.querySelector('a.active'); if (a && sub.scrollWidth > sub.clientWidth) sub.scrollLeft = Math.max(0, a.offsetLeft - (sub.clientWidth - a.offsetWidth) / 2);
     } else S.navG = cur?.k || null;
   }
   // telefonda alt çubuk: gruplar
@@ -614,7 +626,7 @@ function fitBoxes() {
   const bbh = bb ? bb.offsetHeight : 0;
   document.documentElement.style.setProperty('--bbh', `${bbh}px`);
   const sn = document.getElementById('subnav'), snh = sn && !sn.hidden ? sn.offsetHeight + 14 : 0;
-  if (tb) document.documentElement.style.setProperty('--tbh', `${tb.offsetHeight + bbh + snh}px`);
+  if (tb) { document.documentElement.style.setProperty('--tbh', `${tb.offsetHeight + bbh + snh}px`); document.documentElement.style.setProperty('--tbh0', `${tb.offsetHeight}px`); }
   const Z = ZF();
   $$('.fitbox').forEach((el) => {
     if (!desk) { el.style.maxHeight = ''; return; }
@@ -5820,7 +5832,7 @@ function tyoFiltered() {
   return list;
 }
 // Üst bölümü (arama, filtreler, özet) daralt: siparişler için yer açar; tercih hatırlanır
-const tyoCompact = () => { try { return localStorage.getItem('tyoCompact') === '1'; } catch { return false; } };
+const tyoCompact = () => { try { const v = localStorage.getItem('tyoCompact'); return v === null ? MOB() : v === '1'; } catch { return MOB(); } };
 const tyoFilterCount = () => { const f = S.tyo; return (f.q.trim() ? 1 : 0) + (f.cat !== 'all' ? 1 : 0) + (f.pid ? 1 : 0) + ((TYO_ACTIVE.has(f.tab) ? f.rA : f.rD) !== (TYO_ACTIVE.has(f.tab) ? 'all' : 'month') ? 1 : 0); };
 function tyoPage(src = '') {
   const d = S.tyOrders, t = S.tyo.tab;
@@ -7646,7 +7658,7 @@ function pickListHTML() {
         </div>
       </summary>
       <div class="pick-orders">
-        ${i.orders.map((o) => `<div class="po urg-row-${o.urg}"><span>Sipariş <button type="button" class="po-link" data-act="po-open" data-no="${esc(o.order_number)}" title="Siparişler sayfasında aç">${esc(o.order_number)} ${icon('chevron-right')}</button>${!i.product_id ? '' : !o.missing ? ` <span class="tag tag-ok">${o.quantity > 1 ? `${o.quantity} ` : ''}stokta var</span>` : `${o.missing < o.quantity ? ` <span class="tag tag-ok">${o.quantity - o.missing} rafta</span>` : ''} <span class="tag tag-bad">${o.missing} rafta yok</span>`}</span>
+        ${i.orders.map((o) => `<div class="po urg-row-${o.urg}"><span>${chBadge({ channel: o.channel }, true)} <button type="button" class="po-link" data-act="po-open" data-no="${esc(o.order_number)}" title="Siparişler sayfasında aç">${esc(o.order_number)} ${icon('chevron-right')}</button>${!i.product_id ? '' : !o.missing ? ` <span class="tag tag-ok">${o.quantity > 1 ? `${o.quantity} ` : ''}stokta var</span>` : `${o.missing < o.quantity ? ` <span class="tag tag-ok">${o.quantity - o.missing} rafta</span>` : ''} <span class="tag tag-bad">${o.missing} rafta yok</span>`}</span>
           <span class="faint">${o.dl ? `son ${fmtDl(o.dl)}` : fmtWhen(Math.floor(o.order_date / 1000))}</span>${dlChip(o.dl, o.need)}<b>×${o.quantity}</b></div>`).join('')}
         ${i.orders.some((o) => o.urg === 'nofit') ? `<p class="nofit-note">${icon('clock')} Eksik adetleri basmak yaklaşık ${fmtDur(Math.round(Math.max(...i.orders.map((o) => o.need)) / 60))} sürer; son teslime yetişmiyor.</p>` : ''}
         ${i.product_id ? '' : `<div class="pick-actions">${i.barcode ? `<div class="pick-match"><span class="muted">Bu, hangi ürününüz?</span>
@@ -11198,12 +11210,25 @@ function printerStates() {
   });
 }
 const jobProgressPct = (j) => Math.max(0, Math.min(100, ((nowS() - j.started_at) / Math.max(1, j.ends_at - j.started_at)) * 100));
+// telefonda makine şeridi yerine tek satırlık özet; dokununca bütün makineler açılır
+function pbarSum(list) {
+  const el = $('#pbar'); if (!el) return;
+  let sm = $('#pbar-sum');
+  if (!sm) { sm = document.createElement('button'); sm.type = 'button'; sm.id = 'pbar-sum'; sm.className = 'pbar-sum'; sm.onclick = () => { const o = document.body.classList.toggle('pb-open'); sm.setAttribute('aria-expanded', o); }; el.before(sm); }
+  sm.hidden = el.hidden || !list.length;
+  const c = (k) => list.filter((o) => o.s === k).length, run = list.filter((o) => o.s === 'run' && o.rem).sort((a, b) => a.rem - b.rem)[0];
+  const part = (k, l, cls) => (c(k) ? `<span class="ps ${cls}"><i></i>${c(k)} ${l}</span>` : '');
+  sm.innerHTML = part('err', 'hata', 's-err') + part('run', 'basıyor', 's-run') + part('paused', 'duraklatıldı', 's-paused') + part('idle', 'boşta', 's-idle')
+    + (run ? `<span class="ps-next">${esc(run.name)} ${run.pct != null ? `%${run.pct}` : ''} · ${fmtDur(run.rem)}</span>` : '') + icon('chevron-down');
+  sm.classList.toggle('alert', !!c('err'));
+}
 function renderPBar() {
   const el = $('#pbar'); if (!el || !window.pbarRender) return;
   if (!U('top.pbar')) { el.hidden = true; el.dataset.off = '1'; return; }
   el.dataset.mode = U('top.pbarScroll') ? '' : 'wrap';
   if (el.dataset.off) { delete el.dataset.off; el.dataset.key = ''; }
   const hide = U('top.pbarHidden') || [];
+  try { pbarSum(printerStates().filter((o) => !hide.includes(o.name))); } catch { /* */ }
   window.pbarRender(el, printerStates().filter((o) => !hide.includes(o.name)).map((o) => ({ ...o,
     info: o.prep ? 'hazırlanıyor' : o.s === 'run' ? `${o.pct != null ? `%${o.pct}` : 'baskıda'}${o.rem ? `<span class="pb-rem"> · ${fmtDur(o.rem)}</span>` : ''}` : PB_LABEL[o.s],
     tip: [o.name, o.s === 'run' ? 'baskıda' : PB_LABEL[o.s], o.file, o.note, o.temps ? heatText(o.temps) : '', o.s === 'err' && !o.ack && o.nid ? 'tıklayınca yanıp sönmeyi durdurur' : ''].filter(Boolean).join(' · ') })));
@@ -11226,6 +11251,15 @@ async function poll(force) {
   } catch { /* sunucu geçici olarak erişilemez */ }
 }
 setInterval(poll, 10000);
+{
+  let tk = 0;
+  // eşik iki yönlü (60'ta katlanır, 12'nin altında açılır): başlık küçülünce sayfa kayarsa ileri geri titremez
+  const upd = () => { tk = 0; const h = document.documentElement, on = h.classList.contains('mscroll'); h.classList.toggle('mscroll', MOB() && (on ? scrollY > 12 : scrollY > 60)); };
+  addEventListener('scroll', () => { if (!tk) tk = requestAnimationFrame(upd); }, { passive: true });
+  const tb = $('.topbar');
+  // başlık küçülüp büyüdükçe altına yapışan sekme ve araç çubuklarının yeri güncellenir
+  if (tb && window.ResizeObserver) new ResizeObserver(() => fitBoxes()).observe(tb);
+}
 liveStart();
 // Pano dakikada bir sessizce tazelenir (kalan süreler, "x dk önce"); kullanıcı bir şeyle uğraşıyorsa bekler
 setInterval(() => { if (!$('#modal-root').children.length && route() === '' && document.visibilityState === 'visible' && liveIdle()) render({ quiet: true, noload: LIVE.ok }); }, 60000);

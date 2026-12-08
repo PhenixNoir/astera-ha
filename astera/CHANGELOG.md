@@ -1,5 +1,15 @@
 # Sürüm notları
 
+## 1.16.18
+
+- Telefon görünümü (katlanan başlık):
+  - Başlık kaydırınca tek satıra küçülür.
+  - Makine şeridi tek satır özete döner ("2 basıyor · 3 boşta · …"), dokununca açılır.
+  - Sekmeler başlığın altına yapışır, seçili sekme görünür alana kayar.
+  - Siparişler'de filtreler varsayılan kapalı; kaydırınca yapışan araç çubukları tek satıra iner.
+  - Bildirimler alttaki menünün üstünde tek satırlık şerit, üst üste gelenler "+N" ile sayılır; + düğmesi onlar için yukarı kayar.
+- Hazırla: her sipariş satırında kanal (Trendyol / Hepsiburada) logosu ve rengiyle.
+
 ## 1.16.17
 
 - Siparişler — gecikme takibi: rafta stoğu yetmeyen yeni siparişler son teslime 12 saat kala bildirilir (eksik ürün, adet ve baskı durumu: "baskıda, 14:20'de biter" / "baskıda değil"); baskı yetişmeyecekse kırmızı.
