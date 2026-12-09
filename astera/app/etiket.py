@@ -276,3 +276,43 @@ def shelf_zpl(items, dpi=203, w_mm=100, h_mm=80, cols=5):
         page.append("^XZ")
         out.append("".join(page))
     return "\n".join(out)
+
+
+def co_zpl(labels, dpi=203, w_mm=60, h_mm=40, brand="ASTERA"):
+    """Özel sipariş kalem etiketi (60×40 mm, atölye markalı): üstte siyah şerit (marka + sipariş no), müşteri,
+    büyük kalem adı, renk / tür, altta kesik çizgi ile "1 / 3 kalem" ve teslim tarihi.
+    labels: [{customer, name, code, color, kind, idx, total, due, copies}]"""
+    k = dpi / 25.4
+    W, H = int(w_mm * k), int(h_mm * k)
+    m = int(2.2 * k)
+    hb = int(6.4 * k)
+    out = []
+    for it in labels:
+        z = [f"^XA^CI28^PW{W}^LL{H}^LH0,0"]
+        z.append(f"^FO0,0^GB{W},{hb},{hb}^FS")
+        z.append(f"^FO{m},{int(hb * .2)}^A0N,{int(hb * .66)},{int(hb * .62)}^FR^FD{_zpl_txt(brand)[:14]}^FS")
+        z.append(f"^FO{W // 2},{int(hb * .28)}^A0N,{int(hb * .46)},{int(hb * .42)}^FR^FB{W // 2 - m},1,0,R^FD{_zpl_txt(it.get('code'))}^FS")
+        y = hb + int(1.4 * k)
+        z.append(f"^FO{m},{y}^A0N,{int(3 * k)},{int(2.8 * k)}^FB{W - 2 * m},1,0,L^FD{_zpl_txt(it.get('customer'))[:40]}^FS")
+        y += int(3.8 * k)
+        name = _zpl_txt(it.get("name"))[:60]
+        fh = int((6.6 if len(name) <= 18 else 5.2 if len(name) <= 30 else 4.2) * k)
+        z.append(f"^FO{m},{y}^A0N,{fh},{int(fh * .9)}^FB{W - 2 * m},2,0,L^FD{name}^FS")
+        y2 = H - int(11.6 * k)
+        sub = "  ·  ".join(x for x in (_zpl_txt(it.get("color")), _zpl_txt(it.get("kind"))) if x)
+        if sub:
+            if it.get("color"):
+                z.append(f"^FO{m},{y2}^GC{int(2.6 * k)},{int(2.6 * k)},B^FS")
+            z.append(f"^FO{m + (int(3.6 * k) if it.get('color') else 0)},{y2}^A0N,{int(2.8 * k)},{int(2.6 * k)}^FD{sub[:40]}^FS")
+        yl = H - int(7 * k)
+        z.append(f"^FO{m},{yl}^GB{W - 2 * m},1,1^FS")
+        foot = int(2.8 * k)
+        z.append(f"^FO{m},{yl + int(1.6 * k)}^A0N,{foot},{int(foot * .9)}^FD{int(it.get('idx') or 1)} / {int(it.get('total') or 1)} kalem^FS")
+        if it.get("due"):
+            z.append(f"^FO{W // 2},{yl + int(1.6 * k)}^A0N,{foot},{int(foot * .9)}^FB{W // 2 - m},1,0,R^FDteslim {_zpl_txt(it.get('due'))}^FS")
+        c = max(1, min(99, int(it.get("copies") or 1)))
+        if c > 1:
+            z.append(f"^PQ{c}")
+        z.append("^XZ")
+        out.append("".join(z))
+    return "\n".join(out)

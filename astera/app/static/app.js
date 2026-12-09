@@ -3382,7 +3382,7 @@ PAGES.siparisler = {
     $('#show-cancel').onchange = (e) => { S.showCancelled = e.target.checked; render(); };
     $('#co-sort')?.addEventListener('change', (e) => { S.coSort = e.target.value; try { localStorage.setItem('coSort', S.coSort); } catch { /* */ } render(); });
     const mq = window.matchMedia('(max-width: 760px)');
-    $('#otabs').style.display = mq.matches ? '' : 'none';
+    if ($('#otabs')) $('#otabs').style.display = mq.matches ? '' : 'none';
     if (!mq.matches) $$('.kcol').forEach((c) => c.classList.add('on'));
     kanbanDnD();
   },
@@ -3506,6 +3506,43 @@ function kcolRules(s, late, avg) {
   if (avg?.n >= 2) r.push(`<span class="faint" title="${avg.n} geçişten">ort. ${fmtDays(avg.avg_days)} gün</span>`);
   return r.length ? `<div class="kc-rules">${r.join('')}</div>` : '';
 }
+// ---------- özel siparişler: termin takvimi (ay görünümü)
+S.coView = (() => { try { return localStorage.getItem('coView') || 'board'; } catch { return 'board'; } })();
+function coCalHTML(base) {
+  const today = localToday(), t0 = new Date(today + 'T12:00:00');
+  const m = S.coCalM || `${t0.getFullYear()}-${String(t0.getMonth() + 1).padStart(2, '0')}`;
+  const [Y, M] = m.split('-').map(Number), first = new Date(Y, M - 1, 1, 12), days = new Date(Y, M, 0).getDate();
+  const lead = (first.getDay() + 6) % 7, cells = Math.ceil((lead + days) / 7) * 7;
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const live = base.filter((o) => o.status !== 'cancelled');
+  const open = (o) => ['new', 'printing', 'ready'].includes(o.status);
+  const by = {}; live.forEach((o) => { if (o.due_date) (by[o.due_date.slice(0, 10)] ||= []).push(o); });
+  const late = live.filter((o) => open(o) && o.due_date && o.due_date.slice(0, 10) < today), nodue = live.filter((o) => open(o) && !o.due_date);
+  const chip = (o, i) => { const st = stOf(o), done = !open(o), lt = !done && o.due_date.slice(0, 10) < today;
+    return `<button type="button" class="cal-ev${done ? ' done' : ''}${lt ? ' late' : ''}" style="--c:${stColor(st)};--i:${i}" data-act="edit-order" data-id="${o.id}" title="${esc(`${o.first_name || ''} ${o.last_name || ''} · ${o.title || ''} · ${st.name}`)}">${done ? '✓ ' : ''}${esc(o.first_name || '')}${o.title ? ` · ${esc(o.title)}` : ''}</button>`; };
+  let html = '';
+  for (let c = 0; c < cells; c++) {
+    const d = new Date(Y, M - 1, 1 + c - lead, 12), k = ymd(d), list = (by[k] || []).sort((a, b) => open(b) - open(a));
+    const busy = list.filter(open).length >= 3, wkend = d.getDay() === 0 || d.getDay() === 6;
+    html += `<div class="cal-d${d.getMonth() !== M - 1 ? ' out' : ''}${k === today ? ' today' : ''}${busy ? ' busy' : ''}${wkend ? ' wk' : ''}" style="--i:${c}"><b>${d.getDate()}</b>${list.slice(0, 4).map(chip).join('')}${list.length > 4 ? `<small class="cal-more">+${list.length - 4} daha</small>` : ''}</div>`;
+  }
+  const mn = first.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' });
+  return `<div class="cal-top"><div class="cal-nav"><button type="button" class="icon-btn" data-act="cal-m" data-v="-1" aria-label="Önceki ay">${icon('chevron-left')}</button><h2>${esc(mn)}</h2><button type="button" class="icon-btn" data-act="cal-m" data-v="1" aria-label="Sonraki ay">${icon('chevron-right')}</button><button type="button" class="btn btn-sm" data-act="cal-m" data-v="0">Bugün</button></div>
+    ${late.length ? `<div class="cal-late"><b>${icon('alert')} Termini geçmiş ${late.length}</b>${late.slice(0, 8).map(chip).join('')}</div>` : ''}
+    ${nodue.length ? `<div class="cal-nodue"><span class="faint">Termini olmayan ${nodue.length}:</span>${nodue.slice(0, 6).map((o, i) => `<button type="button" class="cal-ev" style="--c:${stColor(stOf(o))};--i:${i}" data-act="edit-order" data-id="${o.id}">${esc(o.first_name || '')}${o.title ? ` · ${esc(o.title)}` : ''}</button>`).join('')}</div>` : ''}</div>
+    <div class="cal-g">${['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'].map((x) => `<span class="cal-h">${x}</span>`).join('')}${html}</div>`;
+}
+function coBoardHTML(cols, inCol, sm) {
+  return `<div class="toolbar"><div class="seg stc" id="otabs">${cols.map((s) => { const n = inCol(s).length; return `<button style="--c:${stColor(s)}" class="${S.ordersTab === s.key ? 'on' : ''}${n ? '' : ' zero'}" data-act="otab" data-v="${s.key}">${esc(s.name)} <span class="faint">${n}</span></button>`; }).join('')}</div></div>
+    <div class="kanban tabs" style="--kc:${cols.length}">${cols.map((s, ci) => {
+      let list = inCol(s);
+      const closed = s.kind === 'delivered' || s.kind === 'cancelled', total = list.length;
+      list = closed && !sm ? list.sort((a, b) => b.updated_at - a.updated_at).slice(0, 30) : coSorted(list);
+      return `<section class="kcol${S.ordersTab === s.key ? ' on' : ''}" data-col="${s.key}" style="--dot:${stColor(s)};--ci:${ci}"><div class="kcol-h"><h3><span class="kic">${s.icon}</span>${esc(s.name)}</h3><span class="n">${total}</span></div>
+        ${kcolRules(s, list.filter(stLate).length, S.oflow?.stats?.[s.key])}
+        <div class="cards">${list.length ? list.map(orderCard).join('') : `<div class="kempty">${sm ? 'Bu filtrede sipariş yok' : ci === 0 ? 'Yeni özel sipariş geldiğinde buraya ekleyin.' : 'Kartları buraya sürükleyebilirsiniz'}</div>`}</div></section>`;
+    }).join('')}</div>`
+}
 function customOrdersHTML(src) {
   const stages = stList(), smart = coSmartList(), sm = smart.find(([k]) => k === S.coSmart)?.[1];
   if (S.coSmart && !sm) S.coSmart = '';
@@ -3516,20 +3553,13 @@ function customOrdersHTML(src) {
   return `<div class="toolbar">${src}<span class="spacer"></span>
       <label class="flt"><span>Sırala</span><select class="input" id="co-sort">${CO_SORTS.map(([k, l]) => `<option value="${k}"${(S.coSort || 'due') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="switch"><input type="checkbox" id="show-cancel" ${S.showCancelled ? 'checked' : ''}> İptalleri göster</label>
+      <div class="seg co-viewseg" role="group" aria-label="Görünüm"><button type="button" class="${S.coView !== 'cal' ? 'on' : ''}" data-act="co-view" data-v="board">${icon('grid')} Pano</button><button type="button" class="${S.coView === 'cal' ? 'on' : ''}" data-act="co-view" data-v="cal">${icon('calendar')} Takvim</button></div>
       <button class="btn" data-act="flow-edit">${icon('edit')} Aşamaları düzenle</button>
       <button class="btn btn-primary" data-act="new-order">${icon('plus')} Sipariş ekle</button></div>
     <div class="co-smart">${smart.map(([k, v]) => { const l = S.orders.filter(v.f), amt = k === 'unpaid' ? l.reduce((a, o) => a + oRem(o), 0) : 0;
       return `<button type="button" class="co-sm${S.coSmart === k ? ' on' : ''}${l.length ? '' : ' zero'}" data-act="co-smart" data-v="${esc(k)}" style="--c:${ST_COL[v.c] || ST_COL.pink}"><span class="ic">${v.ic}</span>${esc(v.l)} <b>${l.length}</b>${amt ? `<small>${fmtMoney(amt)}</small>` : ''}</button>`; }).join('')}
       ${sm ? `<button type="button" class="btn btn-sm btn-ghost" data-act="co-smart" data-v="">${icon('x')} Filtreyi kaldır</button>` : ''}</div>
-    <div class="toolbar"><div class="seg stc" id="otabs">${cols.map((s) => { const n = inCol(s).length; return `<button style="--c:${stColor(s)}" class="${S.ordersTab === s.key ? 'on' : ''}${n ? '' : ' zero'}" data-act="otab" data-v="${s.key}">${esc(s.name)} <span class="faint">${n}</span></button>`; }).join('')}</div></div>
-    <div class="kanban tabs" style="--kc:${cols.length}">${cols.map((s, ci) => {
-      let list = inCol(s);
-      const closed = s.kind === 'delivered' || s.kind === 'cancelled', total = list.length;
-      list = closed && !sm ? list.sort((a, b) => b.updated_at - a.updated_at).slice(0, 30) : coSorted(list);
-      return `<section class="kcol${S.ordersTab === s.key ? ' on' : ''}" data-col="${s.key}" style="--dot:${stColor(s)};--ci:${ci}"><div class="kcol-h"><h3><span class="kic">${s.icon}</span>${esc(s.name)}</h3><span class="n">${total}</span></div>
-        ${kcolRules(s, list.filter(stLate).length, S.oflow?.stats?.[s.key])}
-        <div class="cards">${list.length ? list.map(orderCard).join('') : `<div class="kempty">${sm ? 'Bu filtrede sipariş yok' : ci === 0 ? 'Yeni özel sipariş geldiğinde buraya ekleyin.' : 'Kartları buraya sürükleyebilirsiniz'}</div>`}</div></section>`;
-    }).join('')}</div>`;
+    ${S.coView === 'cal' ? coCalHTML(base) : coBoardHTML(cols, inCol, sm)}`;
 }
 function orderCardCompact(o) {
   const day = o.updated_at ? new Date(o.updated_at * 1000).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }) : '';
@@ -3855,11 +3885,14 @@ function openOrderEditor(id) {
         ${orderHistHTML(o)}
       </div>
       <div class="oe-right">
+        <div id="oe-cust"></div>
         <div class="oe-tb"><h3>Kalemler</h3>
           <label class="switch sm"><input type="checkbox" id="oe-o-parts" ${OE.item_opts.parts ? 'checked' : ''}> Parçalı</label>
           <label class="switch sm"><input type="checkbox" id="oe-o-priced" ${OE.item_opts.priced ? 'checked' : ''}> Ayrı fiyat / gram</label>
           <label class="switch sm"><input type="checkbox" id="oe-o-color" ${OE.item_opts.color ? 'checked' : ''}> Filament rengi</label>
+          <label class="switch sm" title="Baskı sonrası adımlar (zımpara, astar, boya…) kalem kalem işaretlenir"><input type="checkbox" id="oe-o-steps" ${OE.item_opts.steps ? 'checked' : ''}> Aşamalar</label>
           <span class="oe-sum" id="oe-sum"></span>
+          <span class="tpl-wrap"><button type="button" class="btn btn-sm" id="oe-tpl-btn" aria-expanded="false">${icon('layers')} Şablon ${icon('chevron-down')}</button></span>
           <button type="button" class="btn btn-sm oe-imp-btn" id="oe-imp-btn" aria-expanded="false" aria-controls="oe-imp">${icon('download')} İçe aktar</button></div>
         <div class="oe-list" id="oe-list"></div>
         <div class="oe-print">
@@ -3894,6 +3927,10 @@ function openOrderEditor(id) {
   oeTags();
   rsBind($('#o-resin'));
   IMP = null; $('#oe-imp-btn').onclick = () => (IMP ? impClose() : impOpen());
+  coMetaLoad().then(() => { if (OE?.item_opts.steps) oeRender(); });
+  $('#oe-tpl-btn').onclick = (e) => { e.stopPropagation(); tplToggle(); };
+  cuBind();
+  if (OE.id) api('GET', `/api/customers/find?co=${OE.id}`).then((r) => { if (r?.key && OE) cuStrip(r.key, true); }).catch(() => {});
   if (id && o.ship_status) shipFill(o);
   if (id) cuNoteInto('.oe-left', `co=${id}`);
   $('#o-printers')?.addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (!b) return; OE.printer = OE.printer === b.dataset.v ? '' : b.dataset.v; $$('#o-printers .chip').forEach((c) => c.classList.toggle('on', c.dataset.v === OE.printer)); });
@@ -3901,7 +3938,7 @@ function openOrderEditor(id) {
   dueHint();
   $('#o-type').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; OE.print_type = b.dataset.v; $$('#o-type button').forEach((x) => x.classList.toggle('on', x === b)); oeRender(); };
   ['#o-grams', '#o-qty', '#o-price'].forEach((x) => $(x).addEventListener('input', orderCostHint));
-  ['parts', 'priced', 'color'].forEach((k) => $(`#oe-o-${k}`).addEventListener('change', (e) => { oeSync(); OE.item_opts[k] = e.target.checked; if (k === 'parts' && e.target.checked) OE.items.forEach((it) => { OE.open.add(it.id); }); oeRender(); }));
+  ['parts', 'priced', 'color', 'steps'].forEach((k) => $(`#oe-o-${k}`).addEventListener('change', (e) => { oeSync(); OE.item_opts[k] = e.target.checked; if (k === 'parts' && e.target.checked) OE.items.forEach((it) => { OE.open.add(it.id); }); oeRender(); }));
   oeBind(); oeRender();
   $('#oe-print-sel').onclick = oePrintSelected;
   $('#oe-done-sel').onclick = () => oeMarkPrinted(true);
@@ -3914,6 +3951,39 @@ const oeLeft = (t, need) => Math.max(0, need - (t.printed || 0) - (t.in_print ||
 function oeColorSel(t, path) {
   const opts = [...new Map((S.spools || []).filter((x) => x.color_hex).map((x) => [x.color_hex.toLowerCase(), x])).values()];
   return `<span class="oe-col"><span class="dot" style="background:${esc(t.color_hex || 'transparent')}"></span><select class="input" data-oe="color" data-path="${path}"><option value="">Renk —</option>${opts.map((x) => `<option value="${esc(x.color_hex)}|${esc(x.color_name || colorName(x.color_hex) || '')}"${(t.color_hex || '').toLowerCase() === x.color_hex.toLowerCase() ? ' selected' : ''}>${esc(x.color_name || colorName(x.color_hex) || x.color_hex)}${x.brand ? ` · ${esc(x.brand)}` : ''}</option>`).join('')}</select></span>`;
+}
+// ürüne bağlı kalem: rafta o üründen varsa eksiği "stoktan karşıla" ile tamamlanır (kaydedince stoktan düşer)
+const oeXtra = (prog, extra) => (extra ? `<div class="oe-pw">${prog}<div class="oe-x">${extra}</div></div>` : prog);
+// baskı sonrası aşamalar (Ayarlar'daki liste): ince parçalı çubuk; parçaya tıklayınca o adıma kadar tamamlanır
+function oeSteps(t, path) {
+  if (!OE.item_opts.steps) return '';
+  const st = S.coMeta?.steps || ['Baskı', 'Zımpara', 'Astar', 'Boya', 'Vernik'], n = t.step || 0;
+  return `<span class="st-dots" role="group" aria-label="Aşama: ${esc(n ? st[n - 1] : 'başlamadı')}" title="${esc(n >= st.length ? 'Bütün aşamalar bitti' : `Sıradaki: ${st[n]}`)}">${st.map((x, j) => `<button type="button" class="${j < n ? 'd' : j === n ? 'c' : ''}" data-oe="step" data-path="${path}" data-v="${j + 1}" title="${esc(x)}${j < n ? ' ✓' : ''}" aria-label="${esc(x)}"></button>`).join('')}</span>`;
+}
+const oeFire = (t) => (t.fire ? `<span class="oe-fire" title="Bu kalemden ${t.fire} baskı sorunlu çıktı; yeniden basılacaklara döndü">↺ ${t.fire} fire</span>` : '');
+function oeStockWrap(k, i, prog, extra = '') {
+  const pr = k.product_id ? productById(k.product_id) : null;
+  if (!pr) return oeXtra(prog, extra);
+  const left = Math.max(0, k.qty - (k.printed || 0) - (k.in_print || 0) - (k.stock_take || 0)), avail = Math.max(0, (pr.stock || 0) - oeTakenOther(k));
+  const can = Math.min(left, avail);
+  const b = k.stock_take ? `<button type="button" class="oe-stk on" data-oe="stk-x" data-path="${i}" title="Vazgeç">${icon('box')} ${k.stock_take} raftan · kaydedince düşer ${icon('x')}</button>`
+    : can ? `<button type="button" class="oe-stk" data-oe="stk" data-path="${i}" title="${esc(pr.name)} rafta ${pr.stock} adet; ${can} tanesi bu kaleme verilir">${icon('box')} Stoktan karşıla <b>${can}</b></button>`
+    : k.stocked ? `<span class="oe-stk done">${icon('box')} ${k.stocked} raftan</span>` : '';
+  return b || extra ? `<div class="oe-pw">${prog}<div class="oe-x">${b}${extra}</div></div>` : prog;
+}
+// aynı üründen bu siparişin başka kalemlerine ayrılan (henüz kaydedilmemiş) adet
+const oeTakenOther = (k) => OE.items.filter((x) => x !== k && x.product_id === k.product_id).reduce((a, x) => a + (x.stock_take || 0), 0);
+function oeStockTake(ks, on) {
+  const before = structuredClone(OE.items); let n = 0;
+  ks.forEach((k) => {
+    if (!on) { if (k.stock_take) { n += k.stock_take; delete k.stock_take; } return; }
+    const pr = k.product_id && !(OE.item_opts.parts && k.parts?.length) ? productById(k.product_id) : null; if (!pr) return;
+    const c = Math.min(Math.max(0, k.qty - (k.printed || 0) - (k.in_print || 0) - (k.stock_take || 0)), Math.max(0, (pr.stock || 0) - oeTakenOther(k) - (k.stock_take || 0)));
+    if (c > 0) { k.stock_take = (k.stock_take || 0) + c; n += c; }
+  });
+  if (!n) { if (on) toast('Seçilenler için rafta ürün yok ya da eksikleri kalmamış'); return; }
+  OE.undo = { items: before, n, label: on ? 'raftan ayrıldı' : 'geri alındı' }; oeRender();
+  if (on) toast(`${n} adet raftan karşılanacak · kaydedince stoktan düşer`);
 }
 // path verilirse tıklanınca basılan adet elle düzeltilebilir (baskı kaydı olmadan basılan, yanlış sayılan…)
 function oeProg(done, ip, need, path) {
@@ -3953,7 +4023,7 @@ function oeRender() {
         ${parts ? `<span class="oe-pc">${kp ? `${need} parça` : '<span class="faint">parça yok</span>'}</span>` : ''}
         ${priced ? (kp ? `<span class="oe-g">${kGrams ? fmtGram(kGrams) : '—'}</span>` : `<label class="oe-n"><input class="input" type="number" min="0" step="0.1" data-oe="grams" data-path="${i}" value="${k.grams ?? ''}" placeholder="0"><span>g</span></label>`) : ''}
         ${priced ? `<label class="oe-n oe-pr"><input class="input" type="number" min="0" step="0.01" data-oe="price" data-path="${i}" value="${k.price ?? ''}" placeholder="0"><span>₺</span></label>` : ''}
-        ${kp ? oeProg(done, ip, need) : oeProg(done, ip, need, i)}
+        ${kp ? oeProg(done, ip, need) : oeStockWrap(k, i, oeProg((k.printed || 0) + (k.stock_take || 0), ip, need, i), oeSteps(k, String(i)) + oeFire(k))}
         ${color && !kp ? oeColorSel(k, i) : color ? '<span></span>' : ''}
         <span class="oe-acts"><button type="button" class="icon-btn" data-oe="dup" data-path="${i}" title="Çoğalt">${icon('copy')}</button><button type="button" class="icon-btn" data-oe="rm" data-path="${i}" title="Sil">${icon('x')}</button></span>
       </div>
@@ -3962,7 +4032,7 @@ function oeRender() {
           <input class="input" data-oe="pname" data-path="${i}.${j}" value="${esc(p.name)}" placeholder="Parça adı, ör. Kol">
           <label class="oe-n"><input class="input" type="number" min="1" data-oe="pqty" data-path="${i}.${j}" value="${p.qty}"><span>× kalem</span></label>
           ${priced ? `<label class="oe-n"><input class="input" type="number" min="0" step="0.1" data-oe="pgrams" data-path="${i}.${j}" value="${p.grams ?? ''}" placeholder="0"><span>g</span></label>` : ''}
-          ${oeProg(p.printed, p.in_print, k.qty * p.qty, `${i}.${j}`)}
+          ${oeXtra(oeProg(p.printed, p.in_print, k.qty * p.qty, `${i}.${j}`), oeSteps(p, `${i}.${j}`) + oeFire(p))}
           ${color ? oeColorSel(p, `${i}.${j}`) : ''}
           <button type="button" class="icon-btn" data-oe="prm" data-path="${i}.${j}" title="Parçayı sil">${icon('x')}</button></div>`).join('')}
         <button type="button" class="linkish oe-add" data-oe="padd" data-path="${i}">${icon('plus')} Parça ekle</button></div>` : ''}
@@ -4023,12 +4093,14 @@ function oeSelBar() {
     </div>
     ${on ? `<div class="oe-sb2">
       ${sel.some((x) => (x.t.printed || 0) > 0) ? `<button type="button" class="chip" data-oe="sa-unprint" title="Seçilenlerin basılan sayısını sıfırla">Basılmadı yap</button>` : ''}
+      ${topSel.some((k) => k.product_id && productById(k.product_id)?.stock > 0 && (k.printed || 0) + (k.in_print || 0) + (k.stock_take || 0) < k.qty) ? `<button type="button" class="chip" data-oe="sa-stk" title="Ürüne bağlı seçili kalemlerin eksiğini raftaki üründen tamamla">${icon('box')} Stoktan karşıla</button>` : ''}
       ${act('qty', null, 'Adet')}
       <span class="oe-seg2" role="group" aria-label="Baskı türü">${['FDM', 'SLA'].map((t) => `<button type="button" class="chip t-${t}" data-oe="sa-pt" data-v="${t}" title="Seçilenleri ${t} yap">${t}</button>`).join('')}</span>
       ${op.priced ? act('grams', null, 'Gram') + (topSel.length ? act('price', null, 'Fiyat') : '') : ''}
       ${op.color ? act('color', null, 'Renk') : ''}
       ${topSel.length >= 2 ? act('grp', 'layers', 'Grupla') : ''}
       ${act('split', 'grid', 'Tablalara böl')}
+      <button type="button" class="chip" data-oe="sa-label" title="Seçilen kalemler için 60×40 mm etiket">${icon('print')} Etiket</button>
       ${OE.id ? act('move', 'return', 'Başka siparişe taşı') : ''}
       <button type="button" class="chip oe-sa-del${OE.delArm ? ' arm' : ''}" data-oe="sa-del">${icon('trash')} ${OE.delArm ? `Emin misiniz? ${on} seçili silinsin` : 'Sil'}</button>
       <button type="button" class="chip" data-oe="sa-none">Temizle</button>
@@ -4567,6 +4639,163 @@ function impAdd() {
   toast(`${nNew ? `${nNew} kalem eklendi` : ''}${nNew && nBump ? ' · ' : ''}${nBump ? `${nBump} kalemin adedi arttı` : ''} · kaydetmeyi unutmayın`);
 }
 
+// ---------- özel sipariş: aşama listesi ve şablonlar (sunucuda)
+async function coMetaLoad(force) {
+  if (S.coMeta && !force && Date.now() - (S.coMetaAt || 0) < 60000) return S.coMeta;
+  try { S.coMeta = await api('GET', '/api/co/meta'); S.coMetaAt = Date.now(); } catch { S.coMeta = S.coMeta || { steps: ['Baskı', 'Zımpara', 'Astar', 'Boya', 'Vernik'], templates: [] }; }
+  return S.coMeta;
+}
+function tplClose() { $('.tpl-pop')?.remove(); $('#oe-tpl-btn')?.setAttribute('aria-expanded', 'false'); }
+async function tplToggle(saving) {
+  if ($('.tpl-pop') && !saving) return tplClose();
+  await coMetaLoad(true);
+  const wrap = $('.tpl-wrap'); if (!wrap || !OE) return;
+  $('.tpl-pop')?.remove();
+  const tl = S.coMeta.templates || [];
+  const units = (t) => (t.items || []).reduce((a, k) => a + (k.qty || 1), 0);
+  wrap.insertAdjacentHTML('beforeend', `<div class="tpl-pop" role="dialog" aria-label="Şablonlar">
+    ${tl.length ? tl.map((t) => `<div class="tpl-row"><div><b>${esc(t.name)}</b><small>${(t.items || []).length} kalem · ${units(t)} adet${t.print_type ? ` · ${t.print_type}` : ''}${t.price ? ` · ${fmtMoney(t.price)}` : ''}</small><small class="tpl-pv">${esc((t.items || []).slice(0, 4).map((k) => k.name).join(', '))}${(t.items || []).length > 4 ? '…' : ''}</small></div>
+      <button type="button" class="btn btn-sm btn-primary" data-tpl="add" data-id="${esc(t.id)}">Ekle</button><button type="button" class="icon-btn" data-tpl="del" data-id="${esc(t.id)}" title="Şablonu sil" aria-label="Şablonu sil">${icon('trash')}</button></div>`).join('')
+      : '<p class="tpl-empty">Henüz şablon yok. Sık gelen bir işin kalemlerini girip aşağıdan kaydedin.</p>'}
+    <div class="tpl-save">${saving ? `<input class="input" id="tpl-name" maxlength="60" placeholder="Şablon adı, ör. Anime figür 25 cm" value="${esc($('#o-title')?.value || '')}"><button type="button" class="btn btn-sm btn-primary" data-tpl="save">Kaydet</button>`
+      : `<button type="button" class="tpl-new" data-tpl="ask" ${OE.items.some((k) => k.name.trim()) ? '' : 'disabled'}>${icon('plus')} Bu siparişin kalemlerini şablon olarak kaydet</button>`}</div></div>`);
+  $('#oe-tpl-btn').setAttribute('aria-expanded', 'true');
+  const pop = $('.tpl-pop');
+  if (saving) { const i = $('#tpl-name'); i.focus(); i.select(); i.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); pop.querySelector('[data-tpl="save"]').click(); } if (e.key === 'Escape') { e.stopPropagation(); tplClose(); } }; }
+  pop.onclick = async (e) => {
+    e.stopPropagation();
+    const b = e.target.closest('[data-tpl]'); if (!b) return;
+    const a = b.dataset.tpl, t = tl.find((x) => x.id === b.dataset.id);
+    if (a === 'ask') return tplToggle(true);
+    if (a === 'add' && t) { tplApply(t); tplClose(); return; }
+    if (a === 'del' && t) { if (b.dataset.arm !== '1') { b.dataset.arm = '1'; b.classList.add('arm'); b.title = 'Silmek için tekrar tıklayın'; return; } try { S.coMeta.templates = (await api('DELETE', `/api/co/templates/${t.id}`)).templates; tplToggle(); tplToggle(); toast(`"${t.name}" şablonu silindi`); } catch (er) { fail(er); } return; }
+    if (a === 'save') {
+      const name = $('#tpl-name').value.trim(); if (!name) return $('#tpl-name').focus();
+      oeSync?.();
+      try { S.coMeta.templates = (await api('POST', '/api/co/templates', { name, items: OE.items.filter((k) => k.name.trim()), print_type: OE.print_type, item_opts: OE.item_opts, price: +($('#o-price')?.value || 0) || null })).templates; tplClose(); toast(`"${name}" şablonu kaydedildi`); } catch (er) { fail(er); }
+    }
+  };
+  setTimeout(() => document.addEventListener('pointerdown', function off(ev) { if (!ev.target.closest('.tpl-wrap')) { tplClose(); document.removeEventListener('pointerdown', off, true); } }, true), 0);
+}
+function tplApply(t) {
+  oeSync?.();
+  const before = structuredClone(OE.items);
+  const empty = !OE.items.some((k) => k.name.trim());
+  if (empty) OE.items = [];
+  const fresh = (t.items || []).map((k) => ({ ...structuredClone(k), id: oeId(), printed: 0, step: 0, fire: 0, parts: (k.parts || []).map((p) => ({ ...p, id: oeId(), printed: 0, step: 0, fire: 0 })) }));
+  OE.items.push(...fresh);
+  for (const [k, v] of Object.entries(t.item_opts || {})) if (v) { OE.item_opts[k] = true; const sw = $(`#oe-o-${k}`); if (sw) sw.checked = true; }
+  if (t.item_opts?.parts) fresh.forEach((k) => OE.open.add(k.id));
+  if (empty && t.print_type) { OE.print_type = t.print_type; $$('#o-type button, [data-oe-type]').forEach((x) => x.classList.toggle('on', x.dataset.v === t.print_type)); }
+  if (!$('#o-title')?.value.trim() && $('#o-title')) $('#o-title').value = t.name;
+  if (t.price && !$('#o-price')?.value && $('#o-price') && !OE.item_opts.priced) $('#o-price').value = t.price;
+  OE.undo = { items: before, n: fresh.length, label: 'şablondan eklendi' };
+  oeRender(); orderCostHint?.();
+  requestAnimationFrame(() => fresh.forEach((k) => { const i = OE.items.indexOf(k), el = $(`.oe-it[data-k="${i}"]`); if (el) { el.classList.add('imp-new'); setTimeout(() => el.classList.remove('imp-new'), 1600); } }));
+  toast(`"${t.name}" şablonundan ${fresh.length} kalem eklendi`);
+}
+// ---------- müşteri hafızası: ad yazarken önceki müşteriler, seçince üstte müşteri şeridi
+async function custList() {
+  if (S.custAll && Date.now() - (S.custAt || 0) < 60000) return S.custAll;
+  try { S.custAll = await api('GET', '/api/customers'); S.custAt = Date.now(); } catch { S.custAll = S.custAll || []; }
+  return S.custAll;
+}
+const initials = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toLocaleUpperCase('tr') || '?';
+function cuBind() {
+  const fn = $('#o-fn'); if (!fn) return;
+  const lab = fn.closest('label'); lab.classList.add('cu-box');
+  const close = () => lab.querySelector('.cu-sug')?.remove();
+  const show = async () => {
+    const q = mpNorm(`${fn.value} ${$('#o-ln')?.value || ''}`.trim()); if (q.length < 2) return close();
+    const all = await custList(); if (document.activeElement !== fn) return;
+    const words = q.split(/\s+/);
+    const list = all.filter((c) => { const h = mpNorm(c.name); return words.every((w) => h.includes(w)); }).slice(0, 6);
+    if (!list.length) return close();
+    let el = lab.querySelector('.cu-sug');
+    if (!el) { el = document.createElement('div'); el.className = 'oe-sug cu-sug'; el.setAttribute('role', 'listbox'); lab.appendChild(el); }
+    const hl = (t) => { let h = esc(t); const w = words[0]; const i = mpNorm(t).indexOf(w); if (i >= 0 && w.length > 1) h = esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + w.length)) + '</mark>' + esc(t.slice(i + w.length)); return h; };
+    el.innerHTML = list.map((c, n) => `<button type="button" role="option" class="oe-so cu-so${n === 0 ? ' on' : ''}" data-key="${esc(c.key)}" style="--i:${n}"><span class="cu-av">${esc(initials(c.name))}</span>
+      <span class="oe-snm"><b>${hl(c.name)}</b><small>${c.orders} sipariş${c.n_co ? ` · ${c.n_co} özel` : ''}${c.spent ? ` · ${fmtMoney(c.spent)}` : ''}${c.city ? ` · ${esc(c.city)}` : ''}</small></span>${c.phone ? `<small class="faint">${esc(c.phone)}</small>` : ''}</button>`).join('') + '<small class="oe-shint">↑↓ seç · Enter · Esc kapat</small>';
+    el.onpointerdown = (e) => { const b = e.target.closest('.cu-so'); if (!b) return; e.preventDefault(); pick(b.dataset.key); };
+  };
+  const pick = (key) => {
+    const c = (S.custAll || []).find((x) => x.key === key); close(); if (!c) return;
+    const parts = c.name.trim().split(/\s+/);
+    if (parts.length > 1) { fn.value = parts.slice(0, -1).join(' '); $('#o-ln').value = parts[parts.length - 1]; } else fn.value = c.name;
+    if (c.phone && $('#o-phone') && !$('#o-phone').value) $('#o-phone').value = c.phone;
+    cuStrip(key);
+  };
+  fn.addEventListener('input', () => { clearTimeout(fn._t); fn._t = setTimeout(show, 120); });
+  fn.addEventListener('blur', () => setTimeout(close, 150));
+  fn.addEventListener('keydown', (e) => {
+    const sg = lab.querySelector('.cu-sug'); if (!sg) return;
+    const o = [...sg.querySelectorAll('.cu-so')], c = o.findIndex((x) => x.classList.contains('on'));
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = (c + (e.key === 'ArrowDown' ? 1 : -1) + o.length) % o.length; o.forEach((x, k) => x.classList.toggle('on', k === n)); }
+    else if (e.key === 'Enter' && c >= 0) { e.preventDefault(); e.stopPropagation(); pick(o[c].dataset.key); }
+    else if (e.key === 'Escape') { e.stopPropagation(); close(); }
+  });
+}
+async function cuStrip(key, quiet) {
+  let d; try { d = await api('GET', `/api/customers/${encodeURIComponent(key)}`); } catch { return; }
+  const box = $('#oe-cust'); if (!box || !OE) return;
+  const others = (d.co || []).filter((r) => r.id !== OE.id).sort((a, b) => b.at - a.at);
+  if (quiet && !others.length && !d.note && !(d.tags || []).length && (d.n_ty || 0) < 1) return;
+  const last = others.find((r) => (S.orders.find((o) => o.id === r.id)?.items || []).length);
+  const stName = (r) => esc(stGet(S.orders.find((o) => o.id === r.id)?.stage)?.name || '');
+  box.innerHTML = `<div class="cu-strip"><span class="cu-av">${esc(initials(d.name))}</span>
+    <div class="cu-mid"><b>${esc(d.name)}</b><small>${[d.phone && esc(d.phone), `${d.orders} sipariş${d.n_ty ? ` (${d.n_ty} Trendyol, ${d.n_co} özel)` : ''}`, d.spent ? fmtMoney(d.spent) : '', d.returns ? `${d.returns} iade` : '', d.unpaid ? `<span class="cu-bad">${fmtMoney(d.unpaid)} ödeme bekliyor</span>` : ''].filter(Boolean).join(' · ')}</small>
+      ${d.note ? `<small class="cu-note">“${esc(d.note)}”</small>` : ''}</div>
+    <div class="cu-acts">${(d.tags || []).map((t) => `<span class="chip">${esc(t)}</span>`).join('')}
+      ${last ? `<button type="button" class="btn btn-sm btn-primary" data-cu="copy" data-id="${last.id}" title="${esc(last.title || '')}">${icon('copy')} Son siparişi kopyala</button>` : ''}
+      ${others.length ? `<button type="button" class="btn btn-sm" data-cu="hist" aria-expanded="false">Geçmiş (${others.length})</button>` : ''}
+      <button type="button" class="icon-btn" data-cu="card" title="Müşteri kartını aç" aria-label="Müşteri kartı">${icon('user')}</button></div>
+    <div class="cu-hist" hidden>${others.slice(0, 12).map((r) => { const o = S.orders.find((x) => x.id === r.id); const n = (o?.items || []).length;
+      return `<div class="cu-hr"><span>${esc(r.title || 'Özel sipariş')}</span><small class="faint">${r.at ? new Date(r.at * 1000).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' }) : ''} · ${stName(r)}${n ? ` · ${n} kalem` : ''}</small>${n ? `<button type="button" class="btn btn-sm" data-cu="copy" data-id="${r.id}">Kalemlerini ekle</button>` : '<span></span>'}</div>`; }).join('')}</div></div>`;
+  box.querySelector('.cu-strip').onclick = (e) => {
+    const b = e.target.closest('[data-cu]'); if (!b) return;
+    if (b.dataset.cu === 'hist') { const h = box.querySelector('.cu-hist'); h.hidden = !h.hidden; b.setAttribute('aria-expanded', !h.hidden); }
+    if (b.dataset.cu === 'card') ACTIONS['cust-open'](fakeEl({ key: d.key }));
+    if (b.dataset.cu === 'copy') { const o = S.orders.find((x) => x.id === +b.dataset.id); if (o) tplApply({ name: o.title || 'önceki sipariş', items: o.items, item_opts: o.item_opts, print_type: o.print_type }); }
+  };
+}
+// ---------- özel sipariş kalem etiketi (60×40 mm, atölye markalı): termal yazıcıya ZPL ya da tarayıcıdan yazdır
+async function coLabels(oid, leaves, x, y) {
+  let conf = {}; try { conf = await api('GET', '/api/label/settings'); } catch { /* */ }
+  const therm = conf.mode === 'share' || conf.mode === 'net';
+  const go = async (send, perUnit) => {
+    try {
+      const r = await api('POST', '/api/label/co', { order_id: oid, leaves: leaves && leaves.length ? leaves : null, per_unit: perUnit, send });
+      if (send) toast(`${r.printed} etiket yazıcıya gönderildi`);
+      else coLabelPrint(r.labels);
+    } catch (e) { fail(e); }
+  };
+  const n = leaves?.length ? leaves.length : 'bütün';
+  ctxMenu(x ?? innerWidth / 2, y ?? 120, [
+    ...(therm ? [{ icon: icon('print'), label: `Termal yazıcıya gönder (${n} kalem)`, run: () => go(true, false) }, { icon: icon('copy'), label: 'Termal: her adet için ayrı etiket', run: () => go(true, true) }] : []),
+    { icon: icon('external'), label: therm ? 'Tarayıcıda yazdır' : `Etiketleri yazdır (${n} kalem)`, run: () => go(false, false) },
+    { icon: icon('copy'), label: 'Tarayıcıda: her adet için ayrı', run: () => go(false, true) },
+  ], 'Kalem etiketi · 60×40 mm');
+}
+function coLabelPrint(labels) {
+  const one = (l) => `<div class="lab"><div class="hd"><b>ASTERA</b><span>${esc(l.code)}</span></div><div class="bd"><div class="cu">${esc(l.customer)}</div><div class="nm${l.name.length > 22 ? ' sm' : ''}">${esc(l.name)}</div>
+    ${l.color || l.kind ? `<div class="co">${l.color_hex ? `<i style="background:${esc(l.color_hex)}"></i>` : ''}${esc([l.color, l.kind].filter(Boolean).join(' · '))}</div>` : ''}</div><div class="ft"><span>${l.idx} / ${l.total} kalem</span>${l.due ? `<span>teslim ${esc(l.due)}</span>` : ''}</div></div>`;
+  const html = labels.flatMap((l) => Array.from({ length: Math.max(1, l.copies || 1) }, () => one(l))).join('');
+  const w = window.open('', '_blank', 'width=520,height=640');
+  if (!w) { toast('Yazdırma penceresi açılamadı (açılır pencere engelli olabilir)', { bad: true }); return; }
+  w.document.write(`<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>Kalem etiketleri</title>
+    <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+    <style>@page{size:60mm 40mm;margin:0}*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Segoe UI",sans-serif;color:#000;background:#fff}
+    .lab{width:60mm;height:40mm;display:grid;grid-template-rows:auto 1fr auto;overflow:hidden;page-break-after:always;break-after:page}
+    .hd{background:#000;color:#fff;display:flex;justify-content:space-between;align-items:center;padding:1.2mm 2.4mm;height:6.4mm}
+    .hd b{font:800 4.4mm/1 "Big Shoulders Display",Impact,sans-serif;letter-spacing:.06em}.hd span{font:500 2.6mm/1 "JetBrains Mono",monospace}
+    .bd{padding:1.4mm 2.4mm 0;min-width:0}.cu{font-size:2.7mm;color:#333;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .nm{font:800 7mm/1.02 "Big Shoulders Display",Impact,sans-serif;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.nm.sm{font-size:5.2mm}
+    .co{font-size:2.6mm;display:flex;gap:1.2mm;align-items:center;margin-top:.8mm}.co i{width:2.4mm;height:2.4mm;border-radius:50%;border:.2mm solid #000;display:inline-block}
+    .ft{border-top:.3mm dashed #555;margin:0 2.4mm;padding:1mm 0 1.4mm;display:flex;justify-content:space-between;font:500 2.5mm/1 "JetBrains Mono",monospace}
+    @media screen{body{background:#ddd;padding:8mm;display:flex;flex-wrap:wrap;gap:4mm}.lab{background:#fff;box-shadow:0 1mm 3mm rgba(0,0,0,.25)}}</style></head>
+    <body>${html}<script>document.fonts.ready.then(()=>setTimeout(()=>print(),150))<\/script></body></html>`);
+  w.document.close();
+}
 // "Reçine / renk" önerileri: ürünlerde kayıtlı filament/reçineler (marka + renk), markalar ve önceki özel siparişlerde yazılanlar
 function rsBind(inp) {
   if (!inp) return;
@@ -4692,6 +4921,10 @@ function oeBind() {
       return;
     }
     if (!a.startsWith('sa-')) OE.undo = null;   // silindikten sonra başka değişiklik yapıldıysa geri alma kalkar
+    if (a === 'step') { const t = oeAt(b.dataset.path), v = +b.dataset.v; t.step = (t.step || 0) === v ? v - 1 : v; oeRender(); return; }
+    if (a === 'stk' || a === 'stk-x') { oeStockTake([OE.items[+b.dataset.path]], a === 'stk'); return; }
+    if (a === 'sa-label') { const r = b.getBoundingClientRect(); const ids = oeLeaves().filter((x) => OE.sel.has(x.id)).map((x) => x.id); (async () => { const id = await saveOrder({ keepOpen: true }); if (id) coLabels(id, ids, r.left, r.bottom + 4); })(); return; }
+    if (a === 'sa-stk') { oeStockTake(OE.items.filter((k) => OE.sel.has(k.id)), true); return; }
     if (a === 'sa-undo') { if (OE.undo) { OE.items = OE.undo.items; OE.undo = null; oeRender(); toast('Geri alındı'); } return; }
     if (a === 'sa-unprint') { oeMarkPrinted(false); return; }
     if (a === 'pe') { OE.pe = OE.pe === b.dataset.path ? null : b.dataset.path; oeRender(); $('.oe-pe input')?.select(); return; }
@@ -4803,7 +5036,10 @@ async function saveOrder(opts = {}) {
   if (changed && !later) body.stage = OE.stage;
   try {
     const r = OE.id ? await api('PUT', `/api/orders/${OE.id}`, body) : await api('POST', '/api/orders', body);
-    if (opts.keepOpen) { OE.id = r.id; OE.stage0 = r.stage; return r.id; }
+    // raftan karşılananlar kaydedildi: stoklar değişti, bekleyen işaretler sunucudaki hâliyle yenilenir (ikinci kayıtta yeniden düşülmesin)
+    const took = OE.items.some((k) => k.stock_take);
+    if (took) { S.products = await api('GET', '/api/products').catch(() => S.products); }
+    if (opts.keepOpen) { OE.id = r.id; OE.stage0 = r.stage; if (took && Array.isArray(r.items)) { OE.items = structuredClone(r.items); OE.undo = null; oeRender(); } return r.id; }
     closeModal(true);
     toast(OE.id ? 'Sipariş kaydedildi' : 'Sipariş eklendi');
     await render();
@@ -7866,6 +8102,7 @@ function coCtxItems(o) {
     '-',
     o.phone ? { icon: icon('phone'), label: 'WhatsApp', run: () => window.open(waLink(o.phone), '_blank', 'noopener') } : null,
     { icon: icon('user'), label: 'Müşteri kartı', run: () => ACTIONS['cust-open'](fakeEl({ key: '', co: String(o.id) })) },
+    ...((o.items || []).length ? [{ icon: icon('print'), label: 'Kalem etiketleri', run: () => coLabels(o.id, null, x, y) }] : []),
     { icon: icon('note'), label: 'Yapılacak ekle', run: () => openTodoEdit(null, { link_kind: 'co', link_id: String(o.id), link_label: `Özel sipariş · ${o.first_name} ${o.last_name || ''}`, cat: 'mus' }) },
     { icon: icon('copy'), label: 'Çoğalt (aynısından bir tane daha)', run: async () => {
       const keep = ['first_name', 'last_name', 'phone', 'title', 'details', 'quantity', 'price', 'resin', 'file_name', 'print_type', 'image', 'print_minutes', 'tags'];
@@ -10015,6 +10252,8 @@ const ACTIONS = {
   'res-later': (el) => { S.dismissed[+el.dataset.id] = Date.now(); closeModal(true); S.promptOpen = false; },
   'new-order': () => openOrderEditor(),
   'edit-order': (el) => openOrderEditor(+el.dataset.id),
+  'co-view': (el) => { S.coView = el.dataset.v; try { localStorage.setItem('coView', S.coView); } catch { /* */ } render(); },
+  'cal-m': (el) => { const d = +el.dataset.v; if (!d) S.coCalM = null; else { const [y, m] = (S.coCalM || localToday().slice(0, 7)).split('-').map(Number), n = new Date(y, m - 1 + d, 1); S.coCalM = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`; } render(); },
   'save-order': saveOrder,
   'delete-order': async (el) => { if (!confirm(OE?.active_job_id ? 'Siparişin devam eden baskısı da iptal edilecek. Silinsin mi?' : 'Sipariş silinsin mi?')) return; try { await api('DELETE', `/api/orders/${el.dataset.id}`); closeModal(); toast('Sipariş silindi'); render(); } catch (e) { fail(e); } },
   'order-advance': async (el, e) => {

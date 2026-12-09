@@ -2112,7 +2112,10 @@ def _complete_job(req, jid):
             alloc = og or json.loads(j["order_items"] or "[]")
         except (ValueError, TypeError, IndexError, KeyError):
             alloc = []
+        before = _leaf_printed(j["order_id"])
         order_items_add_printed(j["order_id"], good, alloc)
+        if status != "success":
+            _order_fire(j["order_id"], json.loads(j["order_items"] or "[]") if j["order_items"] else [], before)
         order_after_job(j["order_id"])
     elif good:
         change_stock(j["product_id"], good, "print", ref=f"baskı #{jid}")
@@ -2502,16 +2505,19 @@ def _clean_color(v):
     return v if re.fullmatch(r"#[0-9a-fA-F]{6}", v) else None
 
 
-def clean_items(items, old=None, delta=None):
+def clean_items(items, old=None, delta=None, takes=None):
     """İstemciden gelen kalem listesini doğrular. Basılan sayılar sunucudakinden alınır; yalnız kullanıcı bir kalemin
     basılan adedini elle düzelttiyse (printed_edit) o kullanılır ve fark `delta` listesine eklenir."""
     if not isinstance(items, list):
         return []
-    prev = {}
+    prev, prev_st, prev_fire = {}, {}, {}
     for k in old or []:
         prev[k.get("id")] = k.get("printed") or 0
+        prev_st[k.get("id")] = k.get("stocked") or 0
+        prev_fire[k.get("id")] = k.get("fire") or 0
         for p in k.get("parts") or []:
             prev[p.get("id")] = p.get("printed") or 0
+            prev_fire[p.get("id")] = p.get("fire") or 0
     out = []
     for k in items[:500]:
         if not isinstance(k, dict):
@@ -2527,13 +2533,30 @@ def clean_items(items, old=None, delta=None):
                           "grams": _inum(p.get("grams"), 0, 99999), "color_hex": _clean_color(p.get("color_hex")),
                           "color_name": (p.get("color_name") or "").strip()[:40] or None,
                           "printed": _edited(p, pid, (_inum(k.get("qty"), 1, 9999, True) or 1) * pq, prev, delta),
-                          "ptype": p.get("ptype") if p.get("ptype") in ("FDM", "SLA") else None})
-        out.append({"id": kid, "name": (k.get("name") or "").strip()[:80] or "Kalem", "qty": _inum(k.get("qty"), 1, 9999, True) or 1,
+                          "ptype": p.get("ptype") if p.get("ptype") in ("FDM", "SLA") else None,
+                          "step": _inum(p.get("step"), 0, 20, True) or 0, "fire": prev_fire.get(pid, 0)})
+        need = _inum(k.get("qty"), 1, 9999, True) or 1
+        prod = _inum(k.get("product_id"), 1, 10**9, True)
+        printed = prev.get(kid, 0) if parts else _edited(k, kid, need, prev, delta)
+        stocked = min(prev_st.get(kid, 0), printed)
+        # "Stoktan karşıla": ürüne bağlı kalemin eksiği raftaki üründen tamamlanır (stok kaydedince düşer)
+        take = _inum(k.get("stock_take"), 0, 9999, True) or 0
+        if take and prod and not parts and takes is not None:
+            r = db().execute("SELECT stock FROM products WHERE id=?", (prod,)).fetchone()
+            used = sum(n for p_, n, _ in takes if p_ == prod)
+            take = max(0, min(take, need - printed, ((r["stock"] or 0) if r else 0) - used))
+            if take:
+                printed += take
+                stocked += take
+                takes.append((prod, take, (k.get("name") or "").strip()[:80]))
+        out.append({"id": kid, "name": (k.get("name") or "").strip()[:80] or "Kalem", "qty": need,
                     "grams": _inum(k.get("grams"), 0, 99999), "price": _inum(k.get("price"), 0, 1e7),
                     "color_hex": _clean_color(k.get("color_hex")), "color_name": (k.get("color_name") or "").strip()[:40] or None,
-                    "printed": prev.get(kid, 0) if parts else _edited(k, kid, _inum(k.get("qty"), 1, 9999, True) or 1, prev, delta),
-                    "parts": parts, "product_id": _inum(k.get("product_id"), 1, 10**9, True),   # ürün listesinden seçildiyse
-                    "ptype": k.get("ptype") if k.get("ptype") in ("FDM", "SLA") else None})
+                    "printed": printed, "stocked": stocked or 0,
+                    "parts": parts, "product_id": prod,   # ürün listesinden seçildiyse
+                    "ptype": k.get("ptype") if k.get("ptype") in ("FDM", "SLA") else None,
+                    # step: baskı sonrası aşama (0 = başlamadı); fire: sorunlu çıkan baskı adedi (sunucu tutar)
+                    "step": _inum(k.get("step"), 0, 20, True) or 0, "fire": prev_fire.get(kid, 0)})
     return out
 
 
@@ -2564,6 +2587,36 @@ def _load_items(o):
         return json.loads(o["items"] or "[]") if o["items"] else []
     except (ValueError, TypeError):
         return []
+
+
+def _leaf_printed(oid):
+    o = db().execute("SELECT items FROM custom_orders WHERE id=?", (oid,)).fetchone()
+    return {lid: ((p or k).get("printed") or 0) for lid, _, _, k, p in item_leaves(_load_items(o) if o else [])}
+
+
+def _order_fire(oid, alloc, before):
+    """Fire: baskıya ayrılan adetten sağlam çıkmayan kısmı kaleme "fire" olarak yazılır. Basılan sayı artmadığı için
+    kalem kendiliğinden yeniden basılacaklar arasına döner."""
+    try:
+        want = {str(a.get("leaf")): int(a.get("qty") or 0) for a in alloc or [] if a.get("leaf")}
+    except (TypeError, ValueError):
+        return
+    if not want:
+        return
+    o = db().execute("SELECT items FROM custom_orders WHERE id=?", (oid,)).fetchone()
+    items = _load_items(o) if o else []
+    hit = False
+    for lid, need, _, k, p in item_leaves(items):
+        if lid not in want:
+            continue
+        t = p if p is not None else k
+        room = max(0, need - before.get(lid, 0))
+        lost = max(0, min(want[lid], room) - ((t.get("printed") or 0) - before.get(lid, 0)))
+        if lost:
+            t["fire"] = (t.get("fire") or 0) + lost
+            hit = True
+    if hit:
+        db().execute("UPDATE custom_orders SET items=? WHERE id=?", (json.dumps(items, ensure_ascii=False), oid))
 
 
 def order_items_add_printed(oid, good, alloc):
@@ -2681,7 +2734,7 @@ def clean_order(b):
             out[f] = (str(out[f] or "").strip()[:60]) or None
     if "item_opts" in out:
         o = out["item_opts"] if isinstance(out["item_opts"], dict) else {}
-        out["item_opts"] = json.dumps({k: bool(o.get(k)) for k in ("parts", "priced", "color")})
+        out["item_opts"] = json.dumps({k: bool(o.get(k)) for k in ("parts", "priced", "color", "steps")})
     return out
 
 
@@ -2689,8 +2742,10 @@ def apply_items(data, old_items=None, total_grams=None):
     """Kalemler varsa siparişin adet, gram (adet başı ortalama) ve (ayrı fiyat açıksa) fiyatını kalemlerden hesaplar."""
     if "items" not in data:
         return data
-    delta = []
-    items = clean_items(data["items"], old_items, delta)
+    delta, takes = [], []
+    items = clean_items(data["items"], old_items, delta, takes)
+    if takes:
+        data["_takes"] = takes
     data["items"] = json.dumps(items, ensure_ascii=False) if items else None
     if any(delta):
         data["_pdelta"] = sum(delta)
@@ -2713,6 +2768,63 @@ def order_row(oid):
     if not r:
         raise ApiError("Sipariş bulunamadı", 404)
     return asama.decorate(decorate_order(dict(r)), asama.histories([oid]))
+
+
+# ---------------------------------------------------------------- özel sipariş: şablonlar ve baskı sonrası aşamalar
+CO_STEPS = ["Baskı", "Zımpara", "Astar", "Boya", "Vernik"]
+
+
+def _co_json(key, default):
+    try:
+        v = json.loads(get_setting(key) or "null")
+        return v if isinstance(v, type(default)) else default
+    except (ValueError, TypeError):
+        return default
+
+
+@route("GET", "/api/co/meta")
+def api_co_meta(req):
+    return {"steps": _co_json("co_steps", CO_STEPS), "templates": _co_json("co_templates", [])}
+
+
+@route("PUT", "/api/co/steps")
+def api_co_steps(req):
+    steps = [str(x).strip()[:24] for x in (req.json().get("steps") or []) if str(x).strip()][:10]
+    if not steps:
+        raise ApiError("En az bir aşama gerekli")
+    set_setting("co_steps", json.dumps(steps, ensure_ascii=False))
+    return {"steps": steps}
+
+
+@route("POST", "/api/co/templates")
+def api_co_template_save(req):
+    """Siparişi şablon olarak kaydeder (aynı ad varsa üzerine yazar). Basılan / baskı bilgileri kaydedilmez."""
+    b = req.json()
+    name = str(b.get("name") or "").strip()[:60]
+    if not name:
+        raise ApiError("Şablon adı gerekli")
+    items = clean_items(b.get("items") or [])
+    for k in items:
+        for f in ("printed", "stocked", "fire", "step"):
+            k.pop(f, None)
+        for p in k.get("parts") or []:
+            for f in ("printed", "fire", "step"):
+                p.pop(f, None)
+    if not items:
+        raise ApiError("Şablonda en az bir kalem olmalı")
+    tl = [t for t in _co_json("co_templates", []) if t.get("name", "").lower() != name.lower()]
+    t = {"id": uuid.uuid4().hex[:8], "name": name, "items": items, "print_type": b.get("print_type") if b.get("print_type") in ("FDM", "SLA") else None,
+         "item_opts": b.get("item_opts") if isinstance(b.get("item_opts"), dict) else {}, "price": _inum(b.get("price"), 0, 1e7), "at": now()}
+    tl.insert(0, t)
+    set_setting("co_templates", json.dumps(tl[:40], ensure_ascii=False))
+    return {"templates": tl[:40]}
+
+
+@route("DELETE", "/api/co/templates/{tid}")
+def api_co_template_del(req, tid):
+    tl = [t for t in _co_json("co_templates", []) if t.get("id") != tid]
+    set_setting("co_templates", json.dumps(tl, ensure_ascii=False))
+    return {"templates": tl}
 
 
 @route("GET", "/api/orders")
@@ -2855,6 +2967,49 @@ def morning_summary():
     out["title"] = "Günaydın"
     out["body"] = " · ".join(parts) or "Bugün acil bir şey yok"
     return out
+
+
+def co_labels(oid, leaves=None, per_unit=False):
+    """Özel siparişin kalem etiketleri (seçili yapraklar ya da hepsi)."""
+    o = order_row(oid)
+    lv = item_leaves(o.get("items") or [])
+    total = len(lv)
+    want = set(leaves or []) or None
+    due = ""
+    if o.get("due_date"):
+        try:
+            due = time.strftime("%d.%m", time.strptime(o["due_date"][:10], "%Y-%m-%d"))
+        except ValueError:
+            due = ""
+    out = []
+    for n, (lid, need, _, k, p) in enumerate(lv, 1):
+        if want and lid not in want:
+            continue
+        t = p or k
+        name = f"{k.get('name')} · {p.get('name')}" if p else k.get("name")
+        out.append({"leaf": lid, "customer": f"{o.get('first_name') or ''} {o.get('last_name') or ''}".strip(), "name": name or "Kalem",
+                    "code": f"O-{oid:04d}", "color": t.get("color_name") or k.get("color_name") or "", "color_hex": t.get("color_hex") or k.get("color_hex") or "",
+                    "kind": (t.get("ptype") or k.get("ptype") or o.get("print_type") or ""), "idx": n, "total": total, "due": due,
+                    "copies": need if per_unit else 1})
+    return out
+
+
+@route("POST", "/api/label/co", lock=False)
+def api_label_co(req):
+    """Özel sipariş kalem etiketleri: termal yazıcı ayarlıysa ZPL olarak gönderir; değilse etiket listesini döner
+    (tarayıcı yazdırır)."""
+    b = req.json()
+    with DB_LOCK:
+        labels = co_labels(int(b.get("order_id") or 0), b.get("leaves") or None, bool(b.get("per_unit")))
+    if not labels:
+        raise ApiError("Etiket için kalem yok")
+    if b.get("send") and etiket.conf()["mode"] in ("share", "net"):
+        dpi = 300 if int(b.get("dpi") or 203) == 300 else 203
+        err = etiket.send(etiket.co_zpl(labels, dpi=dpi))
+        if err:
+            raise ApiError(err, 502)
+        return {"printed": sum(x["copies"] for x in labels), "labels": labels}
+    return {"printed": 0, "labels": labels}
 
 
 @route("POST", "/api/label/shelf", lock=False)
@@ -3189,6 +3344,7 @@ def api_order_create(req):
     if data.get("_pdelta"):
         data["printed_adj"] = data["_pdelta"]
     data.pop("_pdelta", None)
+    takes = data.pop("_takes", None)
     data["status"] = "new" if data.get("status") in (None, "printing") else data["status"]
     m = asama.stage_map()
     stage = b.get("stage") if b.get("stage") in m else asama.target_for(asama.flow(), data["status"], None)
@@ -3200,8 +3356,15 @@ def api_order_create(req):
     cur = db().execute(f"INSERT INTO custom_orders({','.join(cols)}) VALUES({','.join('?' * len(cols))})",
                        list(data.values()) + [t, t])
     asama._log(cur.lastrowid, stage, m[stage]["name"], "Sipariş eklendi", False, t)
+    _order_takes(cur.lastrowid, takes)
     asama.apply_rules()
     return order_row(cur.lastrowid)
+
+
+def _order_takes(oid, takes):
+    """Stoktan karşılanan kalemler: ürün stoğundan düşülür (stok hareketlerinde "özel sipariş #N")."""
+    for pid, n, name in takes or []:
+        change_stock(pid, -n, "order", ref=f"özel sipariş #{oid}", note=f"Stoktan karşılandı: {name}" if name else "Stoktan karşılandı")
 
 
 # ---------------------------------------------------------------- Astera Print Manager bağlantısı
@@ -3350,6 +3513,7 @@ def api_order_update(req, oid):
     cur = order_row(oid)
     data = apply_items(clean_order(b), cur["items"], b.get("total_grams"))
     pdelta = data.pop("_pdelta", 0)
+    _order_takes(oid, data.pop("_takes", None))
     if pdelta:
         db().execute("UPDATE custom_orders SET printed_adj=COALESCE(printed_adj,0)+? WHERE id=?", (pdelta, oid))
     m = asama.stage_map()

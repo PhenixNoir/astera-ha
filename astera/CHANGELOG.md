@@ -1,5 +1,15 @@
 # Sürüm notları
 
+## 1.16.19
+
+- Özel sipariş — Stoktan karşıla: ürüne bağlı kalemin eksiği raftaki üründen tamamlanır, kaydedince stoktan düşer (tekli ve toplu).
+- Özel sipariş — müşteri hafızası: ad yazarken önceki müşteriler; seçince müşteri şeridi (geçmiş, harcama, not, son siparişi kopyala, eski siparişin kalemlerini ekle).
+- Özel sipariş — şablonlar: "Şablon" menüsünden kayıtlı şablonu ekle, siparişi şablon olarak kaydet.
+- Özel sipariş — aşamalar: Baskı · Zımpara · Astar · Boya · Vernik, kalem kalem ince çubukla.
+- Fire takibi: sorunlu / eksik çıkan sipariş baskısında sağlam çıkmayan adet kaleme fire olarak yazılır, kalem yeniden basılacaklara döner.
+- Özel siparişler — takvim görünümü (ay): terminler, geçmiş ve terminsiz siparişler, yoğun günler.
+- Kalem etiketi (60×40 mm, Astera markalı): termal yazıcıya ya da tarayıcıdan; seçili kalemler veya bütün sipariş.
+
 ## 1.16.18
 
 - Telefon görünümü (katlanan başlık):
