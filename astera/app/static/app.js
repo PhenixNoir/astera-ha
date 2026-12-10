@@ -543,7 +543,32 @@ function loadOnce(key, ms, fn) {
   LD.inf[key] = pr; return pr;
 }
 function ldStale(...keys) { if (!keys.length) LD.at = {}; else keys.forEach((k) => { if (k === 'tyo') Object.keys(LD.at).forEach((x) => { if (x.startsWith('tyo:')) delete LD.at[x]; }); else delete LD.at[k]; }); }
-async function loadJobs() { await loadOnce('jobs', 3000, async () => { S.jobs = await api('GET', '/api/jobs'); }); renderPBar(); }
+async function loadJobs() { await loadOnce('jobs', 3000, async () => { S.jobs = await api('GET', '/api/jobs'); }); renderPBar(); dueSync(); }
+// Baskı sonucu başka cihazdan girildiyse (sağlam / sorunlu / yok say / süre ekle) bu cihazdaki soru da kapanır
+const DUE_NOTES = {};
+function dueSync() {
+  const due = new Set(S.jobs.filter(jobDone).map((j) => j.id));
+  Object.keys(DUE_NOTES).forEach((k) => { if (!due.has(+k)) { try { DUE_NOTES[k].close(); } catch { /* */ } delete DUE_NOTES[k]; } });
+  const bn = $('#due-banner.show [data-id]'); if (bn && !due.has(+bn.dataset.id)) hideDueBanner();
+  const res = $('#modal-root .result-modal [data-res-job]');
+  const mine = Date.now() - LIVE.mut < 4000;   // bu cihazın kendi işlemi (yok say, süre ekle…) kendi penceresini kendisi kapatır
+  if (res && !S.resBusy && !mine && !due.has(+res.dataset.resJob)) {
+    S.promptOpen = false; closeModal(true);
+    toast('Bu baskının sonucu başka bir cihazdan girildi');
+    setTimeout(checkDue, 400);   // sırada başka biten baskı varsa o sorulur
+    return;
+  }
+  if ($('#modal-root #bulk-save') && S.bulk && !S.bulkBusy && !mine) {
+    const gone = Object.keys(S.bulk).filter((k) => !due.has(+k));
+    if (!gone.length) return;
+    gone.forEach((k) => { delete S.bulk[k]; $(`#modal-root [data-bj="${k}"]`)?.remove(); });
+    const n = Object.keys(S.bulk).length;
+    if (!n) { S.promptOpen = false; closeModal(true); toast('Biten baskıların sonucu başka bir cihazdan girildi'); return; }
+    const b = $('#bulk-save'); if (b) b.innerHTML = `${icon('check')} ${n} sonucu kaydet`;
+    const f = $('#modal-root .modal-h .faint'); if (f) f.textContent = n;
+    toast(`${gone.length} baskının sonucu başka bir cihazdan girildi`);
+  }
+}
 async function loadDash() { return loadOnce('dash', 5000, async () => { S.dash = await api('GET', '/api/dashboard'); }); }
 async function loadOrders() { return loadOnce('orders', 5000, async () => { const [o] = await Promise.all([api('GET', '/api/orders'), loadFlow()]); S.orders = o; }); }
 async function loadSettings() { S.settings = await api('GET', '/api/settings'); applyBrand(); renderPBar(); }
@@ -770,18 +795,20 @@ PAGES[''] = {
     // pano yalnız listeyi tazeler; Trendyol eşitlemesini sunucu zaten arka planda yapıyor (her açılışta 2 sn'lik eşitleme yok)
     if (S.settings?.ty_seller_id && (!S.pick || Date.now() - (S.pickAt || 0) > 120000)) loadPick('fresh');
     if (S.dashEdit) bindDashDrag();
+    if (dashMode() === 'atolye' && !S.dashEdit) atBind();
     dashNewLoad();
     todoBind();
     bindPackBar();
     loadDays().then(fillDays);
     if (!S.pack || Date.now() - (S.packAt || 0) > 60000) api('GET', '/api/pack').then((r) => { S.pack = r; S.packAt = Date.now(); fillPackBar(); }).catch(() => {});
-    if (!S.todos || Date.now() - (S.todosAt || 0) > 30000) loadTodos().then(() => { S.todosAt = Date.now(); fillTodo(); });
+    if (!S.todos || Date.now() - (S.todosAt || 0) > 30000) loadTodos().then(() => { S.todosAt = Date.now(); fillTodo(); atFill('cork'); });
   },
   html() {
     const layout = dashLayout(), editing = !!S.dashEdit;
+    if (!editing && dashMode() === 'atolye') return `${recordHTML()}${issuesHTML()}${atolyeHTML()}`;
     return `${editing ? '' : recordHTML()}<div class="dash-tools">${editing
         ? `<span class="muted">Bölümleri sürükleyin ya da oklarla taşıyın. Düzen bu cihaza kaydedilir.</span><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-act="dash-reset">Varsayılana dön</button><button class="btn btn-sm btn-primary" data-act="dash-edit">Bitti</button>`
-        : `<span class="spacer"></span><button class="btn btn-sm btn-ghost" data-act="dash-edit">${icon('edit')} Panoyu düzenle</button>`}</div>
+        : `${dashModeSeg()}<span class="spacer"></span><button class="btn btn-sm btn-ghost" data-act="dash-edit">${icon('edit')} Panoyu düzenle</button>`}</div>
       ${editing ? '' : issuesHTML()}
       <div class="dash-grid${editing ? ' editing' : ''}">${layout.map((L, i) => {
         if (L.hidden && !editing) return '';
@@ -798,6 +825,178 @@ PAGES[''] = {
       }).join('')}</div>`;
   },
 };
+
+
+// ================================================================== PANO · ATÖLYE ZEMİNİ
+// Makineler istasyon olarak, raf (eksik ürünler), kargo masası ve mantar pano (yapılacaklar) tek bakışta.
+// Raftaki eksik ürün boş makineye sürüklenince (ya da tıkla-tıkla) o makinede baskı penceresi açılır.
+function dashMode() { try { return localStorage.getItem('dashMode') || 'atolye'; } catch { return 'atolye'; } }
+function dashModeSeg() {
+  const m = dashMode();
+  return `<div class="seg dash-mode" role="group" aria-label="Pano görünümü"><button type="button" class="${m === 'atolye' ? 'on' : ''}" data-act="dash-mode" data-v="atolye">${icon('layers')} Atölye</button><button type="button" class="${m !== 'atolye' ? 'on' : ''}" data-act="dash-mode" data-v="sections">${icon('list')} Bölümler</button></div>`;
+}
+function atMachines() {
+  const t = nowS(), list = printerStates(), names = new Set(list.map((o) => o.name));
+  const out = list.map((o) => {
+    const job = (S.jobs || []).find((j) => j.status === 'printing' && j.printer === o.name && j.ends_at > t);
+    const due = (S.jobs || []).find((j) => j.printer === o.name && jobDone(j));
+    const info = printerInfo(o.name) || {};
+    let st = o.s; if (due && st !== 'err' && st !== 'run') st = 'done';
+    return { name: o.name, kind: info.kind === 'resin' ? 'SLA' : 'FDM', st, pct: o.pct, rem: o.rem, prep: o.prep, job, due, file: o.file, note: o.note, nid: o.nid, ack: o.ack };
+  });
+  // makinesi seçilmemiş (ya da artık ayarlarda olmayan) açık baskılar da zeminde görünsün
+  (S.jobs || []).filter((j) => (j.status === 'printing' && j.ends_at > t || jobDone(j)) && !names.has(j.printer)).forEach((j) => {
+    const done = jobDone(j);
+    out.push({ name: j.printer || 'Makine seçilmedi', kind: j.print_type === 'SLA' ? 'SLA' : 'FDM', st: done ? 'done' : 'run', pct: done ? 100 : Math.round(jobProgressPct(j)), rem: done ? 0 : Math.max(1, Math.round((j.ends_at - t) / 60)), job: done ? null : j, due: done ? j : null, loose: true });
+  });
+  return out;
+}
+const AT_ST = { run: ['basıyor', 'run'], done: ['baskı bitti', 'done'], err: ['hata', 'bad'], paused: ['duraklatıldı', 'warn'], idle: ['boşta', 'ok'], off: ['bağlantı yok', 'mut'] };
+function atMachineHTML(m) {
+  const held = S.atHeld && m.st === 'idle' && !m.loose;
+  const j = m.job || m.due;
+  const pct = m.st === 'run' ? (m.pct ?? (j ? Math.round(jobProgressPct(j)) : 0)) : m.st === 'done' ? 100 : m.st === 'idle' || m.st === 'off' ? 0 : (m.pct ?? 0);
+  const center = m.st === 'run' ? (m.prep ? '…' : `%${pct}`) : m.st === 'done' ? icon('check') : m.st === 'err' ? '!' : m.st === 'paused' ? 'II' : '–';
+  const what = j ? `${esc(j.product_name)}${j.quantity > 1 ? ` ×${j.quantity}` : ''}` : m.file ? esc(m.file) : m.st === 'idle' ? '<span class="faint">Sıradaki işi bekliyor</span>' : esc(m.note || '');
+  const foot = m.st === 'run' ? (m.prep ? 'hazırlanıyor' : j && !m.rem ? `bitiş ${fmtClock(j.ends_at)}` : m.rem ? `bitiş ${fmtClock(nowS() + m.rem * 60)}` : 'basıyor')
+    : m.st === 'done' ? 'Sonucu gir' : AT_ST[m.st][0];
+  const ringJob = m.st === 'run' && j && m.pct == null ? ` data-at-ring="${j.id}"` : '';
+  return `<button type="button" class="at-m s-${m.st}${held ? ' drop' : ''}${S.atSel === m.name ? ' sel' : ''}" data-act="at-m" data-n="${esc(m.name)}" data-st="${m.st}"${m.loose ? ' data-loose="1"' : ''}${j ? ` data-j="${j.id}"` : ''} aria-label="${esc(m.name)}, ${esc(AT_ST[m.st][0])}">
+    <i class="at-lamp" aria-hidden="true"></i><span class="at-kind">${m.kind}</span>
+    <span class="at-ring"${ringJob} style="--p:${pct}"><span>${center}</span></span>
+    <b class="at-mn">${esc(m.name)}</b><span class="at-job">${what}</span>
+    <span class="at-pill">${foot}</span>
+    <span class="at-bed" aria-hidden="true"><i style="width:${pct}%"${ringJob ? ` data-prog="${j.id}"` : ''}></i></span>
+  </button>`;
+}
+function atFloorHTML() {
+  const ms = atMachines();
+  if (!ms.length) return `<div class="at-empty"><p>Atölyede henüz makine yok. Makinelerinizi ekleyince burada istasyon olarak görünür.</p><a class="btn" href="#/ayarlar">${icon('gear')} Makine ekle</a></div>`;
+  const hint = S.atHeld ? `<b>${esc(productById(S.atHeld)?.name || '')}</b> elde · yeşil yanan boş makineye bırakın <button type="button" class="linkish" data-act="at-drop">bırak</button>` : 'Raftaki eksik ürünü boş makineye sürükleyin';
+  return `<div class="at-h"><h2>Baskı alanı</h2><span class="at-hint">${hint}</span></div><div class="at-grid">${ms.map(atMachineHTML).join('')}</div>${atSelHTML(ms)}`;
+}
+function atSelHTML(ms) {
+  const m = ms.find((x) => x.name === S.atSel); if (!m) return '';
+  const j = m.job || m.due, bits = [];
+  if (j) bits.push(`<b>${esc(j.product_name)}</b> · ${j.parts?.length ? `${j.quantity} parça` : `${j.quantity} adet`}`);
+  if (m.st === 'run' && j) bits.push(`başladı ${fmtClock(j.started_at)} · bitiş ${fmtClock(j.ends_at)}`);
+  if (m.st === 'run' && m.rem) bits.push(`${fmtDur(m.rem)} kaldı`);
+  if (j?.spools?.length) bits.push(j.spools.map((x) => esc(x.name || x.color_name || '')).filter(Boolean).join(', '));
+  if (!j && m.file) bits.push(esc(m.file));
+  if (m.note) bits.push(esc(m.note));
+  const acts = m.st === 'done' && m.due ? `<button class="btn btn-ok" data-act="job-result" data-id="${m.due.id}">${icon('check')} Sonucu gir</button>`
+    : m.st === 'idle' ? `<button class="btn btn-primary" data-act="at-print" data-n="${esc(m.name)}">${icon('plus')} Bu makinede bas</button>`
+    : j ? `<button class="btn" data-act="job-menu" data-id="${j.id}">Baskıyı düzenle</button>` : '';
+  return `<div class="at-sel"><div class="grow"><b>${esc(m.name)}</b> <span class="faint">· ${esc(AT_ST[m.st][0])}</span><div class="muted">${bits.join(' · ') || 'Boşta. Raftan eksik bir ürünü buraya bırakarak baskı başlatın.'}</div></div>${acts}<button class="icon-btn" data-act="at-sel" data-n="" aria-label="Kapat">${icon('x')}</button></div>`;
+}
+// raf: Yeni siparişlere yetmeyenler önce, sonra en az stoğun altına düşenler
+function atShelf() {
+  const rows = [], seen = new Set();
+  if (S.pick?.items?.length) {
+    analyzePick(S.pick).items.filter((i) => i.product_id && (i.shortage > 0)).forEach((i) => {
+      const inPrint = Math.min(i.shortage, i.p?.in_production || 0);
+      seen.add(i.product_id);
+      rows.push({ id: i.product_id, name: i.p?.name || i.name, thumb: i.thumbnail || i.p?.thumbnail, have: i.on_shelf, want: i.quantity, toPrint: i.shortage - inPrint, inPrint, why: 'sipariş', urg: URG_RANK[i.worst] ?? 9 });
+    });
+  }
+  (S.products || []).filter((p) => !seen.has(p.id) && (p.stock < 0 || (p.min_stock > 0 && p.stock <= p.min_stock))).forEach((p) => {
+    const inPrint = p.in_production || 0, want = Math.max(p.min_stock || 0, 0);
+    rows.push({ id: p.id, name: p.name, thumb: p.thumbnail, have: p.stock, want, toPrint: Math.max(0, want - p.stock - inPrint), inPrint, why: 'en az', urg: 20 });
+  });
+  return rows.sort((a, b) => (b.toPrint > 0) - (a.toPrint > 0) || a.urg - b.urg || b.toPrint - a.toPrint);
+}
+function atShelfHTML() {
+  const rows = atShelf(), shown = rows.slice(0, 15), miss = rows.filter((r) => r.toPrint > 0).length;
+  return `<div class="at-h"><h2>Raf</h2>${miss ? `<span class="at-bad">${miss} ürün eksik</span>` : ''}<a class="btn btn-ghost btn-sm" href="#/urunler">Ürünler</a></div>
+    ${shown.length ? `<div class="at-shelf">${shown.map((r) => {
+      const low = r.toPrint > 0;
+      return `<button type="button" class="at-slot${low ? ' low' : r.inPrint ? ' busy' : ''}${S.atHeld === r.id ? ' held' : ''}" data-act="at-slot" data-id="${r.id}" ${low ? 'draggable="true"' : ''} title="${esc(r.name)} · rafta ${r.have}, ${r.why === 'sipariş' ? `${r.want} sipariş adedi` : `en az ${r.want}`}${r.inPrint ? ` · ${r.inPrint} baskıda` : ''}">
+        ${r.thumb ? `<img src="${esc(r.thumb)}" alt="" loading="lazy">` : ''}<span class="nm">${esc(r.name)}</span><b>${low ? `${Math.max(0, r.have)}/${r.want}` : `${r.inPrint} baskıda`}</b></button>`; }).join('')}</div>${rows.length > 15 ? `<p class="at-more">+${rows.length - 15} ürün daha</p>` : ''}`
+    : '<p class="at-ok">Raf tam: siparişlere ve en az stoğa yetmeyen ürün yok.</p>'}`;
+}
+function atDeskHTML() {
+  const cut = todayCutoffS(), t = nowS();
+  let head = '', list = '';
+  if (S.settings?.ty_seller_id && S.pick) {
+    const a = analyzePick(S.pick), byNo = new Map();
+    a.items.forEach((i) => i.orders.forEach((o) => {
+      const x = byNo.get(o.order_number) || { no: o.order_number, ch: o.channel || 'ty', dl: o.dl, urg: o.urg, need: o.need, names: [], missing: 0 };
+      x.names.push(`${i.p?.name || i.name}${o.quantity > 1 ? ` ×${o.quantity}` : ''}`); x.missing += o.missing;
+      if (URG_RANK[o.urg] < URG_RANK[x.urg]) { x.urg = o.urg; x.need = o.need; }
+      if (o.dl && (!x.dl || o.dl < x.dl)) x.dl = o.dl;
+      byNo.set(o.order_number, x);
+    }));
+    const ords = [...byNo.values()], ch = (k) => ords.filter((o) => o.ch === k).length;
+    const ready = (S.orders || []).filter((o) => o.status === 'ready').length;
+    head = `<div class="at-ch">${ch('ty') ? `<div class="c-ty"><b>${ch('ty')}</b><span>Trendyol</span></div>` : ''}${ch('hb') ? `<div class="c-hb"><b>${ch('hb')}</b><span>Hepsiburada</span></div>` : ''}${ready ? `<div class="c-co"><b>${ready}</b><span>Özel · hazır</span></div>` : ''}${!ords.length && !ready ? '<div><b>0</b><span>bekleyen paket</span></div>' : ''}</div>`;
+    list = ords.sort((x, y) => URG_RANK[x.urg] - URG_RANK[y.urg] || (x.dl || 9e12) - (y.dl || 9e12)).slice(0, 5).map((o) => `<a class="at-pkg${o.missing ? ' miss' : ''}" href="#/hazirla"><i aria-hidden="true"></i><span class="nm">${o.ch === 'hb' ? '<em class="hb">HB</em>' : '<em class="ty">TY</em>'} ${esc(o.names.join(', '))}<small>${esc(o.no)}${o.missing ? ` · ${o.missing} adet rafta yok` : ''}</small></span>${dlChip(o.dl, o.need)}</a>`).join('');
+    if (!list) list = `<p class="at-ok">Bekleyen paket yok.${S.pick.packed_orders_today ? ` Bugün ${S.pick.packed_orders_today} sipariş paketlendi.` : ''}</p>`;
+  } else {
+    const open = (S.orders || []).filter((o) => ['new', 'printing', 'ready'].includes(o.status) && o.due_date).map((o) => ({ o, d: dueLabel(o) })).sort((a, b) => a.d.days - b.d.days).slice(0, 5);
+    list = open.length ? open.map(({ o, d }) => `<a class="at-pkg" href="#/siparisler"><i aria-hidden="true"></i><span class="nm">${esc(o.first_name)} ${esc(o.last_name || '')}<small>${esc(stOf(o).name)}${o.title ? ' · ' + esc(o.title) : ''}</small></span>${d.html}</a>`).join('') : '<p class="at-ok">Yaklaşan teslim yok.</p>';
+  }
+  const cutH = cut && cut > t ? `<div class="at-cutc"><span>kargoya</span>${dlChip(cut)}</div>` : '';
+  head = head ? head.replace('<div class="at-ch">', `<div class="at-ch">${cutH}`) : cutH ? `<div class="at-ch">${cutH}</div>` : '';
+  return `<div class="at-h"><h2>Kargo masası</h2><a class="btn btn-ghost btn-sm" href="#/hazirla">Hazırla</a></div>${head}<div class="at-pkgs">${list}</div>${packBarHTML()}`;
+}
+function atCorkHTML() {
+  if (!S.todos) return '<div class="at-h"><h2>Mantar pano</h2></div><div class="pick-item skel" style="height:90px"></div>';
+  const open = S.todos.filter((x) => !x.done_at).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || b.id - a.id).slice(0, 14);
+  const pins = ['#e0604f', '#3b82f6', '#22a06b', '#e9a23b', '#a855f7'];
+  return `<div class="at-h"><h2>Mantar pano</h2><span class="faint">${open.length ? `${S.todos.filter((x) => !x.done_at).length} iş` : ''}</span>
+      <input id="at-td-in" class="at-td-in" placeholder="Yeni not yaz, Enter…" aria-label="Yeni yapılacak" autocomplete="off"></div>
+    <div class="at-notes">${open.map((x, i) => {
+      const c = TD_CATS[x.cat] || TD_CATS.diger, d = x.due ? tdDue(x.due) : null;
+      return `<button type="button" class="at-note" data-act="at-td" data-id="${x.id}" style="--bg:${x.color || c[2]};--r:${[-3, 2, -1.5, 3, -2.5, 1.5][i % 6]}deg;--pin:${pins[i % pins.length]}" title="Tıklayınca yapıldı olur">${esc(x.text)}${d ? `<small class="${d.cls || ''}">${esc(d.t)}</small>` : ''}</button>`; }).join('') || '<p class="at-ok">Panoda iş yok. Yukarıya yazıp Enter\'a basın.</p>'}</div>`;
+}
+function atSum() {
+  const ms = atMachines(), a = S.pick?.items ? analyzePick(S.pick) : null, due = dueJobs().length;
+  const c = (k) => ms.filter((m) => m.st === k).length;
+  const chip = (cls, n, l, act) => `<${act ? `button type="button" data-act="${act}"` : 'span'} class="at-chip ${cls}"><b>${n}</b>${l}</${act ? 'button' : 'span'}>`;
+  return `<div class="at-sum">${a ? chip('hot', a.today, 'bugün çıkmalı') : ''}${a?.late ? chip('bad', a.late, 'gecikmede') : ''}${due ? chip('warn', due, 'sonuç bekliyor', 'bulk-open') : ''}${chip('run', c('run'), 'basıyor')}${chip('ok', c('idle'), 'boşta')}${c('err') ? chip('bad', c('err'), 'hatada') : ''}</div>`;
+}
+function atolyeHTML() {
+  return `<div class="dash-tools">${dashModeSeg()}<span class="spacer"></span><span id="at-sum-w">${atSum()}</span></div>
+    <div class="atolye">
+      <div class="at-row">
+        <section class="at-floor" id="at-floor" aria-label="Baskı alanı">${atFloorHTML()}</section>
+        <div class="at-side">
+          <section class="at-rack" id="at-rack" aria-label="Raf">${atShelfHTML()}</section>
+          <section class="at-desk" id="at-desk" aria-label="Kargo masası">${atDeskHTML()}</section>
+        </div>
+      </div>
+      <section class="at-cork" id="at-cork" aria-label="Mantar pano">${atCorkHTML()}</section>
+    </div>`;
+}
+// yalnız ilgili parça yeniden çizilir (canlı veriler gelince sayfa baştan çizilmesin)
+function atFill(part) {
+  if (route() !== '' || !$('#at-floor') || S.atDrag) return;
+  try {
+    if (part === 'floor' || part === 'all') { $('#at-floor').innerHTML = atFloorHTML(); const w = $('#at-sum-w'); if (w) w.innerHTML = atSum(); }
+    if (part === 'side' || part === 'all') { $('#at-rack').innerHTML = atShelfHTML(); $('#at-desk').innerHTML = atDeskHTML(); const w = $('#at-sum-w'); if (w) w.innerHTML = atSum(); }
+    if (part === 'cork' || part === 'all') { if (document.activeElement?.id === 'at-td-in') return; $('#at-cork').innerHTML = atCorkHTML(); }
+  } catch (e) { console.warn(e); }
+}
+function atHold(pid) { S.atHeld = pid || null; S.atSel = null; atFill('floor'); atFill('side'); }
+async function atStartOn(name, pid) {
+  S.atHeld = null; atFill('floor'); atFill('side');
+  await openNewPrint(pid ? { pid, printer: name } : { printer: name });
+  if (NP && name) npSetPrinter(name);
+}
+function atBind() {
+  const root = $('.atolye'); if (!root || root.dataset.b) return; root.dataset.b = '1';
+  root.addEventListener('dragstart', (e) => { const s = e.target.closest?.('.at-slot.low'); if (!s) return; e.dataTransfer.setData('text/plain', s.dataset.id); e.dataTransfer.effectAllowed = 'copy'; S.atHeld = +s.dataset.id; $$('.at-m.s-idle:not([data-loose])').forEach((m) => m.classList.add('drop')); s.classList.add('held'); S.atDrag = true; });
+  root.addEventListener('dragend', () => { S.atDrag = false; setTimeout(() => { if (!NP) atHold(null); }, 50); });
+  root.addEventListener('dragover', (e) => { const m = e.target.closest?.('.at-m.s-idle:not([data-loose])'); if (m) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  root.addEventListener('drop', (e) => { const m = e.target.closest?.('.at-m.s-idle:not([data-loose])'); if (!m) return; e.preventDefault(); S.atDrag = false; const pid = +e.dataTransfer.getData('text/plain'); if (pid) atStartOn(m.dataset.n, pid); });
+  root.addEventListener('keydown', async (e) => {
+    if (e.target.id !== 'at-td-in' || e.key !== 'Enter') return; e.preventDefault();
+    const i = e.target, p = tdParse(i.value); if (!p.text) return;
+    i.disabled = true;
+    try { const t = await api('POST', '/api/todos', { ...p, cat: p.cat || 'diger' }); S.todos = [t, ...(S.todos || [])]; i.value = ''; i.blur(); atFill('cork'); $('#at-td-in')?.focus(); }
+    catch (err) { fail(err); i.disabled = false; }
+  });
+}
 
 // ---------- pano bölümleri: sırası, genişliği ve görünürlüğü cihaz başına kaydedilir
 const DASH_SECTIONS = {
@@ -2936,6 +3135,7 @@ function tick() {
     const left = j.ends_at - t;
     $$(`[data-stack="${j.id}"]`).forEach((el) => { el.style.setProperty('--p', (p * 100).toFixed(2) + '%'); el.classList.toggle('done', left <= 0); });
     $$(`[data-prog="${j.id}"]`).forEach((el) => { el.style.width = (p * 100).toFixed(2) + '%'; });
+    $$(`[data-at-ring="${j.id}"]`).forEach((el) => { el.style.setProperty('--p', Math.round(p * 100)); const c = el.firstElementChild; if (c) setTxt(c, `%${Math.round(p * 100)}`); });
     $$(`[data-countdown="${j.id}"]`).forEach((el) => { setTxt(el, left > 0 ? countdown(left) : jobDone(j) ? 'Bitti' : 'bitiyor'); });
     $$(`[data-job="${j.id}"]`).forEach((el) => el.classList.toggle('due', left <= 0));
     $$(`[data-due-actions="${j.id}"]`).forEach((el) => {
@@ -2976,6 +3176,7 @@ function checkDue() {
     if ('Notification' in window && Notification.permission === 'granted') {
       try {
         const n = new Notification('Baskı bitti: ' + j.product_name, { body: `${j.quantity} adet${j.printer ? ' · ' + j.printer : ''}. Başarılı mı?`, tag: 'job-' + j.id, requireInteraction: true, icon: '/static/icon.svg' });
+        DUE_NOTES[j.id] = n;
         n.onclick = () => { window.focus(); n.close(); openResult(j.id); };
       } catch { /* bazı mobil tarayıcılar yalnızca service worker bildirimine izin verir */ }
     }
@@ -3029,7 +3230,7 @@ function openBulkResults() {
   if (dueJobs().some((j) => j.bambu_state === 'FAILED')) dueJobs().filter((j) => j.bambu_state === 'FAILED').forEach((j) => ACTIONS['bulk-ok']({ dataset: { id: j.id, v: '0' } }));
 }
 async function saveBulk() {
-  const btn = $('#bulk-save'); btn.disabled = true;
+  const btn = $('#bulk-save'); btn.disabled = true; S.bulkBusy = true;
   let ok = 0, bad = 0, added = 0; const errs = [];
   for (const [id, v] of Object.entries(S.bulk || {})) {
     const j = S.jobs.find((x) => x.id === +id); if (!j) continue;
@@ -3040,7 +3241,7 @@ async function saveBulk() {
       if (v.ok) { ok++; added += r.good_quantity || 0; } else bad++;
     } catch (e) { errs.push(`${j.product_name}: ${e.message}`); }
   }
-  S.promptOpen = false; closeModal(true);
+  S.bulkBusy = false; S.promptOpen = false; closeModal(true);
   toast(`${ok} sağlam${bad ? `, ${bad} sorunlu` : ''} kaydedildi${added ? ` · ${added} adet/parça eklendi` : ''}${errs.length ? ` · ${errs.length} hata` : ''}`, errs.length ? { bad: true, ms: 7000 } : {});
   errs.forEach((m) => console.warn(m));
   await Promise.all([loadJobs(), loadProducts(), loadComponents()]); render();
@@ -3111,7 +3312,7 @@ function openResult(id, again) {
     <div class="done-head">
       <span class="done-pulse"></span>
       <div><b>Baskı bitti</b><span>${due.length > 1 ? `${pos + 1} / ${due.length} · ` : ''}${fmtClock(j.started_at)}'de başladı, ${fmtDur(Math.round((j.ends_at - j.started_at) / 60))} sürdü</span>${due.length > 1 ? `<button type="button" class="linkish on-dark rh-bulk" data-act="bulk-open">${due.length} baskıyı birlikte gir →</button>` : ''}</div>
-      <button class="icon-btn" data-act="res-later" data-id="${j.id}" aria-label="Sonra sor">${icon('x')}</button>
+      <button class="icon-btn" data-act="res-later" data-id="${j.id}" data-res-job="${j.id}" aria-label="Sonra sor">${icon('x')}</button>
     </div>
     <div class="modal-b">
       <div class="result">
@@ -3185,13 +3386,15 @@ async function finishJob(id, success) {
   $$('.result .choice').forEach((b) => { b.disabled = true; });
   const job0 = S.jobs.find((x) => x.id === id), stock0 = productById(job0?.product_id)?.stock;
   if (job0) job0._stock0 = stock0;
+  S.resBusy = true;
   try {
     const r = await api('POST', `/api/jobs/${id}/complete`, { success, good_quantity: isNaN(good) ? undefined : good, parts_good: partsGood.length ? partsGood : undefined, order_good: leafGood.length ? leafGood : undefined, spool_used: spoolUsed.length ? spoolUsed : undefined }); accToast(r);
     if (success && (r.good_quantity || r.is_order)) await celebrate(r, job0);
     closeModal();
     resultToast(r, success);
+    S.resBusy = false;
     await loadJobs(); S.titleFlash = dueJobs().length > 0; render();
-  } catch (e) { fail(e); }
+  } catch (e) { fail(e); } finally { S.resBusy = false; }
 }
 function resultToast(r, success) {
     if (r.is_misc) toast(success && r.good_quantity ? `${r.product_name} ×${r.good_quantity} tamamlandı` : `${r.product_name} başarısız olarak kaydedildi`);
@@ -8715,6 +8918,7 @@ function todoHTML() {
     <div class="panel-b" id="td-body">${S.todos ? todoBody() : '<div class="pick-item skel" style="height:120px"></div>'}</div></section>`;
 }
 function fillTodo() {
+  atFill('cork');
   const b = $('#td-body'); if (!b) return;
   const keep = $('#td-in') && document.activeElement === $('#td-in') ? $('#td-in').value : null;
   b.innerHTML = todoBody();
@@ -8955,7 +9159,7 @@ function tyDashHTML() {
       <div style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" data-act="pick-refresh" id="pick-refresh" aria-label="Yenile">${icon('refresh')}</button><a class="btn btn-ghost btn-sm" href="#/hazirla">Hazırla sayfası</a></div></div>
     <div class="panel-b" id="ty-dash-body">${S.pick ? tyDashBody() : '<div class="pick-item skel" style="height:64px"></div>'}</div></section>`;
 }
-function fillTyDash() { const el = $('#ty-dash-body'); if (el && S.pick) el.innerHTML = tyDashBody(); }
+function fillTyDash() { const el = $('#ty-dash-body'); if (el && S.pick) el.innerHTML = tyDashBody(); atFill('side'); }
 function tyDashBody() {
   const d = S.pick, a = analyzePick(d), cut = todayCutoffS();
   if (!d.items.length) return `<p class="muted" style="margin:0">Trendyol'da Yeni durumunda sipariş yok.${d.packed_orders_today ? ` Bugün ${d.packed_orders_today} sipariş (${d.packed_units_today} adet) paketlendi.` : ''}</p>`;
@@ -9918,6 +10122,18 @@ const ACTIONS = {
   'pf-set': (el) => { S.pf[el.dataset.k] = el.dataset.v; pfApply(); },
   'pf-clear': () => { Object.assign(S.pf, { st: 'all', type: 'all', cat: 'all' }); pfApply(); },
   'pf-close': () => { const m = $('#pf-menu'); if (m) m.open = false; },
+  'dash-mode': (el) => { try { localStorage.setItem('dashMode', el.dataset.v); } catch { /* */ } S.atHeld = null; S.atSel = null; render(); },
+  'at-slot': (el) => { const id = +el.dataset.id; if (!el.classList.contains('low')) return openNewPrint(id); atHold(S.atHeld === id ? null : id); if (S.atHeld && !$('.at-m.s-idle:not([data-loose])')) toast('Boşta makine yok; bir makine boşalınca bırakabilirsiniz'); },
+  'at-drop': () => atHold(null),
+  'at-m': (el) => {
+    const st = el.dataset.st, n = el.dataset.n;
+    if (S.atHeld) { if (st === 'idle' && !el.dataset.loose) return atStartOn(n, S.atHeld); return toast('Bu makine dolu; yeşil yanan boş makineyi seçin'); }
+    if (st === 'done' && el.dataset.j) return openResult(+el.dataset.j);
+    S.atSel = S.atSel === n ? null : n; atFill('floor');
+  },
+  'at-sel': () => { S.atSel = null; atFill('floor'); },
+  'at-print': (el) => atStartOn(el.dataset.n),
+  'at-td': async (el) => { el.classList.add('fly'); await new Promise((r) => setTimeout(r, REDUCED() ? 0 : 380)); await tdToggle(+el.dataset.id); atFill('cork'); },
   'dash-edit': () => { S.dashEdit = !S.dashEdit; render(); },
   'dash-reset': () => { try { localStorage.removeItem('dashLayout'); } catch { /* */ } render(); },
   'dash-move': (el) => { const l = dashLayout(), i = +el.dataset.i, j = i + +el.dataset.d; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; saveDashLayout(l); },
@@ -11462,6 +11678,7 @@ function pbarSum(list) {
   sm.classList.toggle('alert', !!c('err'));
 }
 function renderPBar() {
+  atFill('floor');
   const el = $('#pbar'); if (!el || !window.pbarRender) return;
   if (!U('top.pbar')) { el.hidden = true; el.dataset.off = '1'; return; }
   el.dataset.mode = U('top.pbarScroll') ? '' : 'wrap';

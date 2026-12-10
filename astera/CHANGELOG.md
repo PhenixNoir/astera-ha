@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.16.20
+- Pano yenilendi: **Atölye zemini** görünümü. Makineler istasyon olarak (canlı halka, bitiş saati, hata/boşta ışığı), raf (siparişe ve en az stoğa yetmeyen ürünler), kargo masası (kargo saati, kanal sayıları, en acil paketler, ambalaj şeridi) ve mantar pano (yapılacaklar not kâğıdı olarak).
+- Raftaki eksik ürünü boş makineye sürükleyince (telefonda dokun-dokun) o makinede baskı penceresi açılır.
+- Eski bölümlü pano "Bölümler" düğmesiyle duruyor; seçim cihaz başına hatırlanır.
+- Baskı bitti sorusu bir cihazda cevaplanınca (sağlam, sorunlu, yok say, süre ekle) diğer cihazlarda da kendiliğinden kapanır; toplu sonuç penceresi ve masaüstü bildirimi de güncellenir.
+
 ## 1.16.19
 
 - Özel sipariş — Stoktan karşıla: ürüne bağlı kalemin eksiği raftaki üründen tamamlanır, kaydedince stoktan düşer (tekli ve toplu).

@@ -21,7 +21,7 @@ SIGS = {
     "orders": """SELECT COUNT(*), MAX(updated_at), MAX(packed_at), MAX(label_at), MAX(shipped_at), SUM(state='deducted'),
                         SUM(state='restocked'), SUM(product_id IS NULL), (SELECT COUNT(*) || ':' || COALESCE(MAX(at),0) FROM ty_back)
                  FROM ty_lines""",
-    "jobs": "SELECT COUNT(*), MAX(id), MAX(started_at), MAX(finished_at), GROUP_CONCAT(status || COALESCE(bambu_state,''), '') FROM (SELECT * FROM print_jobs ORDER BY id DESC LIMIT 60)",
+    "jobs": "SELECT COUNT(*), MAX(id), MAX(started_at), MAX(finished_at), GROUP_CONCAT(status || COALESCE(bambu_state,''), ''), SUM(CASE WHEN status='printing' THEN CAST(ends_at / 300 AS INT) END) FROM (SELECT * FROM print_jobs ORDER BY id DESC LIMIT 60)",
     "products": "SELECT COUNT(*), MAX(updated_at), SUM(stock), SUM(archived) FROM products",
     "todos": "SELECT COUNT(*), MAX(updated_at), (SELECT COUNT(*) || ':' || GROUP_CONCAT(label || color, '') FROM todo_cats) FROM todos",
     "custom": "SELECT COUNT(*), MAX(updated_at) FROM custom_orders",
