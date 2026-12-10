@@ -1,8 +1,9 @@
 """
 Bambu Lab yazıcılarını yerel ağdan izler (LAN MQTT, port 8883, kullanıcı "bblp", şifre = erişim kodu).
 
-Bulut bağlantısı ve Bambu Handy açık kalabilir; yalnızca durum okunur, yazıcıya komut gönderilmez
-(tek istisna: bağlanınca tam durum isteyen standart "pushall" isteği).
+Bulut bağlantısı ve Bambu Handy açık kalabilir; durum okunur. Yazıcıya tek komut, kullanıcı Panel'den
+"Bas" / "Tabla boşaltıldı, başlat" dediğinde gider (kuyruk.py: dosya FTPS ile yüklenir, "project_file" ile başlatılır).
+Bağlanınca tam durum isteyen standart "pushall" isteği de gönderilir.
 
 Ne yapar:
 - Yazıcıda baskı başlayınca dosya adından ürünü bulur ve Astera'da baskıyı kendisi açar (eşleşmezse uyarı bırakır).
@@ -23,6 +24,7 @@ import unicodedata
 _db = _lock = _get = _set = _now = None
 _threads = {}          # yazıcı adı -> Worker
 _status = {}           # yazıcı adı -> durum sözlüğü (istemciye gider)
+_pending_colors = {}   # yazıcı adı -> {yuva: renk}: Panel'den gönderilen dosyanın filament renkleri (yeni görev başlayınca)
 _events = []           # eşleşmeyen başlangıçlar: istemcide uyarı olarak gösterilir
 after_create = None    # sunucu verir: otomatik açılan baskıya makara atar
 _ev_lock = threading.Lock()
@@ -167,6 +169,25 @@ class Worker(threading.Thread):
         self.stop = threading.Event()
         self.state = {}
         self.sock = None
+        self.outbox = []          # gönderilecek komutlar; okuma döngüsü kendi iş parçacığında yollar (TLS soketi paylaşılmaz)
+        self.waiters = {}         # sequence_id -> {"ev": Event, "resp": dict}
+
+    def command(self, body, timeout=20):
+        """Yazıcıya istek gönderir, aynı sequence_id ile gelen yanıtı bekler. Yanıt gelmezse None."""
+        seq = str(int(time.time() * 1000) % 100000000)
+        body[next(iter(body))]["sequence_id"] = seq
+        w = {"ev": threading.Event(), "resp": None}
+        self.waiters[seq] = w
+        self.outbox.append(json.dumps(body).encode())
+        try:
+            w["ev"].wait(timeout)
+            return w["resp"]
+        finally:
+            self.waiters.pop(seq, None)
+
+    def _publish(self, payload):
+        topic = _s(f"device/{self.cfg['serial']}/request")
+        self._send(b"\x30" + _rl(len(topic) + len(payload)) + topic + payload)
 
     # --- ağ
     def _read_exact(self, n):
@@ -234,6 +255,8 @@ class Worker(threading.Thread):
                     if now - last_push > 600:    # P1/A1 değişiklikleri parça parça yollar; arada bir tam durum iste
                         self._pushall()
                         last_push = now
+                    while self.outbox:
+                        self._publish(self.outbox.pop(0))
                     try:
                         t, body = self._read_packet()
                     except socket.timeout:
@@ -269,6 +292,12 @@ class Worker(threading.Thread):
         p = msg.get("print")
         if not isinstance(p, dict):
             return
+        seq = str(p.get("sequence_id") or "")
+        if p.get("command") not in (None, "push_status") and seq in self.waiters:
+            w = self.waiters[seq]
+            w["resp"] = dict(p)
+            w["ev"].set()
+            return
         prev_state = self.state.get("gcode_state")
         prev_task = self.state.get("task_key")
         new_id = (p.get("task_id"), p.get("subtask_id"), p.get("subtask_name"))
@@ -276,7 +305,29 @@ class Worker(threading.Thread):
             # Yeni baskı: önceki işin katman/yüzde bilgisi taşınmasın
             for k in ("layer_num", "total_layer_num", "mc_percent", "mc_remaining_time", "print_error"):
                 self.state.pop(k, None)
+            # Panel'den gönderilen tablada renkler dosyadan bilinir (kuyruk.py bırakır); yoksa dosya okununca gelir
+            self._set_status(file_colors=_pending_colors.pop(self.cfg["name"], None))
         self.state.update({k: v for k, v in p.items() if not isinstance(v, (dict, list))})
+        # hata bildirimi için: HMS listesi, AMS yuva renkleri, beslenen yuva (P1/A1 yalnız değişeni yollar: son hali tutulur)
+        if isinstance(p.get("hms"), list):
+            self._set_status(hms=[{"attr": h.get("attr"), "code": h.get("code")} for h in p["hms"] if isinstance(h, dict)][:12])
+        am = p.get("ams")
+        if isinstance(am, dict):
+            if isinstance(am.get("ams"), list):
+                units = []
+                for u in am["ams"][:4]:
+                    try:
+                        trays = [{"id": int(t.get("id")), "color": ("#" + t["tray_color"][:6].upper()) if t.get("tray_color") else None,
+                                  "type": t.get("tray_type") or ""} for t in (u.get("tray") or []) if isinstance(t, dict) and t.get("id") is not None]
+                        units.append({"id": int(u.get("id") or 0), "trays": trays})
+                    except (TypeError, ValueError):
+                        pass
+                self._set_status(ams=units)
+            if am.get("tray_now") is not None:
+                try:
+                    self._set_status(tray_now=int(am["tray_now"]))
+                except (TypeError, ValueError):
+                    pass
         s = self.state
         task_key = f"{s.get('task_id') or ''}:{s.get('subtask_id') or ''}:{s.get('subtask_name') or ''}"
         s["task_key"] = task_key
@@ -285,7 +336,7 @@ class Worker(threading.Thread):
             state=gstate, file=s.get("subtask_name") or s.get("gcode_file") or "", task=task_key,
             percent=s.get("mc_percent"), remaining_min=s.get("mc_remaining_time"),
             layer=s.get("layer_num"), total_layers=s.get("total_layer_num"),
-            error_code=s.get("print_error") or 0, temps=_bambu_temps(s),
+            error_code=s.get("print_error") or 0, temps=_bambu_temps(s), stg=s.get("stg_cur"),
         )
         try:
             with _lock:
@@ -590,12 +641,21 @@ def configs():
             continue
         if it.get("bambu_ip") and it.get("bambu_serial") and it.get("bambu_code"):
             out.append({"name": it["name"], "kind": "bambu", "ip": it["bambu_ip"].strip(), "serial": it["bambu_serial"].strip().upper(),
-                        "code": it["bambu_code"].strip()})
+                        "code": it["bambu_code"].strip(), "model": (it.get("bambu_model") or "").strip() or guess_model(it["bambu_serial"]),
+                        "ams": it.get("bambu_noams") != "1"})
         elif it.get("mr_url"):
             out.append({"name": it["name"], "kind": "moonraker", "url": _mr_base(it["mr_url"]), "key": (it.get("mr_key") or "").strip()})
         elif it.get("sdcp_ip"):
             out.append({"name": it["name"], "kind": "elegoo", "ip": it["sdcp_ip"].strip()})
     return out
+
+
+# seri numarasının ilk 3 hanesi modeli verir (Ayarlar'dan da seçilebilir)
+SERIAL_MODELS = {"01P": "P1S", "01S": "P1P", "039": "A1", "030": "A1 mini", "00M": "X1C", "03W": "X1E", "094": "H2D", "22E": "P2S"}
+
+
+def guess_model(serial):
+    return SERIAL_MODELS.get((serial or "").strip().upper()[:3], "")
 
 
 def reload():
@@ -1057,6 +1117,26 @@ def plate_info_full(data, plate=1):
     return None, None, []
 
 
+def plate_colors(data, plate=1):
+    """3MF'teki tablanın kullandığı filamentlerin renkleri: {"1": "#RRGGBB", …} (yuva no = dosyadaki filament no)."""
+    with _zip.ZipFile(_io.BytesIO(data)) as z:
+        try:
+            root = _ET.fromstring(z.read("Metadata/slice_info.config"))
+        except KeyError:
+            return {}
+    plates = root.findall("plate")
+    for pl in plates:
+        meta = {m.get("key"): m.get("value") for m in pl.findall("metadata")}
+        if len(plates) == 1 or str(meta.get("index")) == str(plate):
+            out = {}
+            for f in pl.findall("filament"):
+                c = (f.get("color") or "")[:7].upper()
+                if re.fullmatch(r"#[0-9A-F]{6}", c) and f.get("id"):
+                    out[str(f.get("id"))] = c
+            return out
+    return {}
+
+
 def count_plate_objects(data, plate=1):
     """3MF içindeki slice_info.config'ten verilen tabladaki (atlanmamış) nesne sayısı."""
     return plate_info(data, plate)[0]
@@ -1094,6 +1174,13 @@ def bambu_plate_objects(cfg, subtask, gcode_file):
                         n, w, names = plate_info_full(data, _plate_no(gcode_file))
                     except _zip.BadZipFile:
                         n, w, names = None, None, []
+                    try:
+                        cols = plate_colors(data, _plate_no(gcode_file))
+                        if cols:
+                            st = _status.setdefault(cfg["name"], {"name": cfg["name"]})
+                            st["file_colors"] = cols
+                    except Exception:  # noqa
+                        pass
                     if n or w:
                         return n, w, names
                     notes.append(f"{path}: dosyada tabla/nesne bilgisi yok")

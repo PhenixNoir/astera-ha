@@ -1,0 +1,657 @@
+"""
+Bambu'ya doğrudan baskı: ürün başına dilimlenmiş tabla dosyaları (.gcode.3mf), baskı planı ve yazıcı kuyruğu.
+
+- Her ürüne yazıcı modeli (A1 / P1S / P2S …) ve tabladaki adet (1–6) başına bir dosya yüklenir. Dosyanın içinden
+  hangi yazıcı için dilimlendiği, süre, gram ve kullanılan filament slotları okunur; model tutmazsa kaydedilmez.
+- "Bas": istenen adet tabla dosyalarıyla bölünür (önce tam adet + en az tabla, olmazsa en az fazlayla yukarı),
+  seçilen yazıcılara süreye göre dengeli dağıtılır. Her yazıcının yalnız ilk tablası gönderilir, kalanı "bekliyor".
+- Sıradaki tabla kendiliğinden başlamaz: kullanıcı "Tabla boşaltıldı, başlat" deyip "tabla boş" onayını verir.
+- Gönderim: dosya yazıcının SD kartına FTPS ile yüklenir, MQTT "project_file" komutuyla başlatılır.
+  Filament / AMS uyumu denetlenmez: dosyadaki slot düzeni olduğu gibi kullanılır (ams_mapping = 0, 1, 2 …).
+- Baskı kaydı Panel'in normal baskısıdır (print_jobs): yazıcı izlemesi (bambu.py) ona bağlanır, bitince sonuç
+  penceresi "Tamamlandı — stoğa ekle" ile adet düzeltilerek girilir. Hata / iptalde stok değişmez, tabla "başarısız".
+"""
+import hashlib
+import io
+import json
+import os
+import re
+import threading
+import time
+import unicodedata
+import uuid
+import zipfile
+import xml.etree.ElementTree as ET
+
+import bambu
+
+_db = _lock = _get = _set = _now = None
+PLATE_DIR = UPLOAD_DIR = None
+on_failed = None      # sunucu verir: başarısız biten baskıyı stok değiştirmeden kapatır (job_id)
+after_create = None   # sunucu verir: açılan baskıya makara atar (job_id)
+
+MAX_QTY = 6
+MODELS = ["A1", "A1 mini", "P1S", "P1P", "P2S", "X1C", "X1E", "H2D", "H2S"]
+# slice_info.config'teki printer_model_id → model
+MODEL_IDS = {"N2S": "A1", "N1": "A1 mini", "C12": "P1S", "C11": "P1P", "N7": "P2S", "BL-P001": "X1C", "BL-P002": "X1",
+             "C13": "X1E", "O1D": "H2D", "O1S": "H2S"}
+ACTIVE = {"RUNNING", "PREPARE", "PAUSE", "SLICING"}
+LIVE = ("sending", "printing", "finished")   # yazıcıyı meşgul tutan durumlar
+PREP_MIN = 6          # ısınma / kalibrasyon: tahmini bitişe eklenir, yazıcı başlayınca kendi süresiyle düzeltir
+
+
+def init(db, lock, get_setting, set_setting, now, data_dir, upload_dir):
+    global _db, _lock, _get, _set, _now, PLATE_DIR, UPLOAD_DIR
+    _db, _lock, _get, _set, _now = db, lock, get_setting, set_setting, now
+    PLATE_DIR = os.path.join(data_dir, "plates")
+    UPLOAD_DIR = upload_dir
+    os.makedirs(PLATE_DIR, exist_ok=True)
+    c = _db()
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS product_plates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        model TEXT NOT NULL,
+        qty INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        orig_name TEXT,
+        plate INTEGER DEFAULT 1,
+        minutes INTEGER,
+        grams REAL,
+        filaments TEXT,
+        n_filaments INTEGER,
+        objects INTEGER,
+        thumb TEXT,
+        size INTEGER,
+        md5 TEXT,
+        created_at INTEGER,
+        UNIQUE(product_id, model, qty)
+    );
+    CREATE TABLE IF NOT EXISTS print_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        batch TEXT,
+        product_id INTEGER,
+        plate_id INTEGER,
+        printer TEXT NOT NULL,
+        model TEXT,
+        qty INTEGER NOT NULL,
+        minutes INTEGER,
+        grams REAL,
+        pos REAL,
+        status TEXT NOT NULL DEFAULT 'waiting',
+        job_id INTEGER,
+        error TEXT,
+        good INTEGER,
+        created_at INTEGER,
+        sent_at INTEGER,
+        finished_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS ix_pq_printer ON print_queue(printer, status);
+    """)
+    c.commit()
+    threading.Thread(target=_loop, daemon=True, name="kuyruk").start()
+
+
+# ---------------------------------------------------------------- dosya okuma
+
+def model_name(s):
+    s = re.sub(r"^\s*Bambu\s*Lab\s*", "", s or "", flags=re.I).strip()
+    for m in MODELS:
+        if s.lower() == m.lower():
+            return m
+    return s
+
+
+def parse(data):
+    """.gcode.3mf içinden: model, tabla no, süre (dk), gram, filamentler [{slot, color, type, g}], nesne sayısı, önizleme."""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ValueError("Dosya açılamadı: .gcode.3mf (dilimlenmiş proje) olmalı")
+    names = {n.lower(): n for n in z.namelist()}
+    gcodes = sorted(int(m.group(1)) for n in names if (m := re.fullmatch(r"metadata/plate_(\d+)\.gcode", n)))
+    if not gcodes:
+        raise ValueError("Dosyada G-code yok: Bambu Studio'da dilimleyip “Dışa aktar → Dilimlenmiş tabla dosyası” (.gcode.3mf) ile kaydedin")
+    plate = gcodes[0]
+    info = {"plate": plate, "plates_sliced": len(gcodes), "minutes": None, "grams": None, "filaments": [], "objects": None,
+            "model": None, "model_raw": None, "n_filaments": None, "thumb": None}
+    ps = {}
+    if "metadata/project_settings.config" in names:
+        try:
+            ps = json.loads(z.read(names["metadata/project_settings.config"]).decode("utf-8", "ignore"))
+        except ValueError:
+            ps = {}
+    raw = ps.get("printer_model") or ""
+    mid = None
+    if "metadata/slice_info.config" in names:
+        root = ET.fromstring(z.read(names["metadata/slice_info.config"]))
+        pls = root.findall("plate")
+        for pl in pls:
+            meta = {m.get("key"): m.get("value") for m in pl.findall("metadata")}
+            if len(pls) > 1 and str(meta.get("index")) != str(plate):
+                continue
+            mid = meta.get("printer_model_id")
+            try:
+                info["minutes"] = round(int(float(meta.get("prediction") or 0)) / 60) or None
+            except ValueError:
+                pass
+            try:
+                info["grams"] = round(float(meta.get("weight") or 0), 1) or None
+            except ValueError:
+                pass
+            info["objects"] = len([o for o in pl.findall("object") if (o.get("skipped") or "false").lower() != "true"]) or None
+            for f in pl.findall("filament"):
+                try:
+                    slot = int(f.get("id") or 1)
+                    g = round(float(f.get("used_g") or 0), 1)
+                except ValueError:
+                    continue
+                col = (f.get("color") or "")[:7].upper()
+                info["filaments"].append({"slot": slot, "color": col if re.fullmatch(r"#[0-9A-F]{6}", col) else None,
+                                          "type": (f.get("type") or "")[:20], "g": g})
+            break
+    if not info["grams"] and info["filaments"]:
+        info["grams"] = round(sum(f["g"] for f in info["filaments"]), 1) or None
+    cols = ps.get("filament_colour") if isinstance(ps.get("filament_colour"), list) else []
+    info["n_filaments"] = max([len(cols)] + [f["slot"] for f in info["filaments"]] + [1])
+    info["model_raw"] = raw or mid or ""
+    info["model"] = model_name(raw) if raw else MODEL_IDS.get(mid or "")
+    th = names.get(f"metadata/plate_{plate}.png")
+    if th:
+        info["thumb"] = z.read(th)
+    return info
+
+
+def _clean_plate(r):
+    d = dict(r)
+    try:
+        d["filaments"] = json.loads(d.get("filaments") or "[]")
+    except ValueError:
+        d["filaments"] = []
+    d.pop("path", None)
+    return d
+
+
+def plates(product_id):
+    return [_clean_plate(r) for r in _db().execute("SELECT * FROM product_plates WHERE product_id=? ORDER BY model, qty", (product_id,))]
+
+
+def summary():
+    """Ürün listesi için: ürün → [[model, adet], …] ve kuyrukta bekleyen adet."""
+    out, q = {}, {}
+    for r in _db().execute("SELECT product_id, model, qty FROM product_plates ORDER BY qty"):
+        out.setdefault(r["product_id"], []).append([r["model"], r["qty"]])
+    for r in _db().execute("SELECT product_id, SUM(qty) n FROM print_queue WHERE status='waiting' GROUP BY product_id"):
+        q[r["product_id"]] = r["n"]
+    return out, q
+
+
+def save_plate(product_id, model, qty, data, orig_name):
+    """Yükleneni okur, modeli doğrular, diske yazar. Aynı hücrede eski dosya varsa yerine geçer."""
+    model = model_name(model)
+    if model not in MODELS:
+        raise ValueError("Bilinmeyen yazıcı modeli")
+    if not 1 <= qty <= MAX_QTY:
+        raise ValueError(f"Tabla adedi 1–{MAX_QTY} olmalı")
+    info = parse(data)
+    if not info["model"]:
+        raise ValueError("Dosyada hangi yazıcı için dilimlendiği yazmıyor; Bambu Studio / OrcaSlicer ile dilimlenmiş .gcode.3mf yükleyin")
+    if info["model"] != model:
+        raise ValueError(f"Bu dosya {info['model']} için dilimlenmiş; {model} satırına yüklenemez")
+    name = f"{uuid.uuid4().hex}.gcode.3mf"
+    with open(os.path.join(PLATE_DIR, name), "wb") as f:
+        f.write(data)
+    thumb = None
+    if info["thumb"]:
+        tn = f"{uuid.uuid4().hex}.png"
+        with open(os.path.join(UPLOAD_DIR, tn), "wb") as f:
+            f.write(info["thumb"])
+        thumb = f"/uploads/{tn}"
+    warn = []
+    if info["plates_sliced"] > 1:
+        warn.append(f"Dosyada {info['plates_sliced']} dilimlenmiş tabla var; {info['plate']}. tabla basılacak")
+    with _lock:
+        old = _db().execute("SELECT * FROM product_plates WHERE product_id=? AND model=? AND qty=?", (product_id, model, qty)).fetchone()
+        busy = old and _db().execute("SELECT 1 FROM print_queue WHERE plate_id=? AND status IN ('waiting','sending')", (old["id"],)).fetchone()
+        if busy:
+            os.remove(os.path.join(PLATE_DIR, name))
+            raise ValueError("Bu dosya kuyrukta bekleyen bir tablada kullanılıyor; önce o tablayı iptal edin")
+        if old:
+            _db().execute("DELETE FROM product_plates WHERE id=?", (old["id"],))
+            _rm(old)
+        cur = _db().execute(
+            """INSERT INTO product_plates(product_id,model,qty,path,orig_name,plate,minutes,grams,filaments,n_filaments,objects,thumb,size,md5,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (product_id, model, qty, name, (orig_name or "")[:160], info["plate"], info["minutes"], info["grams"],
+             json.dumps(info["filaments"]), info["n_filaments"], info["objects"], thumb, len(data), hashlib.md5(data).hexdigest(), _now()))
+        _db().commit()
+        row = _db().execute("SELECT * FROM product_plates WHERE id=?", (cur.lastrowid,)).fetchone()
+    d = _clean_plate(row)
+    d["warnings"] = warn
+    return d
+
+
+def _rm(row):
+    try:
+        os.remove(os.path.join(PLATE_DIR, os.path.basename(row["path"])))
+    except OSError:
+        pass
+
+
+def delete_plate(plate_id):
+    r = _db().execute("SELECT * FROM product_plates WHERE id=?", (plate_id,)).fetchone()
+    if not r:
+        raise ValueError("Dosya bulunamadı")
+    if _db().execute("SELECT 1 FROM print_queue WHERE plate_id=? AND status IN ('waiting','sending')", (plate_id,)).fetchone():
+        raise ValueError("Bu dosya kuyrukta bekleyen bir tablada kullanılıyor; önce o tablayı iptal edin")
+    _db().execute("DELETE FROM product_plates WHERE id=?", (plate_id,))
+    _rm(r)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- yazıcılar
+
+def printers():
+    """Bambu bağlantısı olan yazıcılar: ad, model, canlı durum."""
+    live = {p["name"]: p for p in bambu.snapshot()["printers"]}
+    out = []
+    for c in bambu.configs():
+        if c.get("kind") != "bambu":
+            continue
+        st = live.get(c["name"]) or {}
+        state = (st.get("state") or "").upper()
+        busy = _db().execute("SELECT id, status FROM print_queue WHERE printer=? AND status IN ('sending','printing') LIMIT 1",
+                             (c["name"],)).fetchone()
+        # biten tablanın sonucu girilmedi: tabla büyük ihtimalle hâlâ dolu, yeni iş kendiliğinden gönderilmez
+        full = _db().execute("SELECT 1 FROM print_queue WHERE printer=? AND status='finished' LIMIT 1", (c["name"],)).fetchone()
+        out.append({"name": c["name"], "model": c.get("model") or "", "ams": c.get("ams", True), "online": bool(st.get("online")),
+                    "state": state, "percent": st.get("percent"), "remaining_min": st.get("remaining_min"), "error": st.get("error"),
+                    "file": st.get("file") or "", "bed_full": bool(full),
+                    "free": bool(st.get("online")) and state not in ACTIVE and not busy and not full})
+    return out
+
+
+def _cfg(name):
+    return next((c for c in bambu.configs() if c["name"] == name and c.get("kind") == "bambu"), None)
+
+
+# ---------------------------------------------------------------- plan
+
+def _combo(sizes, target):
+    """sizes: {adet: dakika}. Tam `target` için en az tabla; yoksa en az fazlayla. (adetler listesi, toplam) döner."""
+    if not sizes:
+        return None, 0
+    top = target + max(sizes)
+    best = [None] * (top + 1)        # n -> (tabla, dakika, [adetler])
+    best[0] = (0, 0, [])
+    for n in range(1, top + 1):
+        for s, m in sizes.items():
+            if s <= n and best[n - s] is not None:
+                c = best[n - s]
+                cand = (c[0] + 1, c[1] + m, sorted(c[2] + [s], reverse=True))
+                if best[n] is None or cand[:2] < best[n][:2]:
+                    best[n] = cand
+    for n in range(target, top + 1):
+        if best[n] is not None:
+            return best[n][2], n
+    return None, 0
+
+
+def plan(product_id, qty, names):
+    qty = max(1, min(999, int(qty or 1)))
+    pls = {}
+    for r in _db().execute("SELECT * FROM product_plates WHERE product_id=?", (product_id,)):
+        pls.setdefault(r["model"], {})[r["qty"]] = r
+    prs = {p["name"]: p for p in printers()}
+    use = [n for n in names if n in prs and pls.get(prs[n]["model"])]
+    if not use:
+        return {"ok": False, "error": "Seçili yazıcılar için bu ürünün baskı dosyası yok", "plates": [], "printers": []}
+    # birleşik adetler: her adet için en hızlı yazıcının süresi (bölmeyi belirler)
+    sizes = {}
+    for n in use:
+        for q, r in pls[prs[n]["model"]].items():
+            m = r["minutes"] or 60
+            sizes[q] = min(sizes.get(q, m), m)
+    combo, total = _combo(sizes, qty)
+    if not combo:
+        return {"ok": False, "error": "Bu adet mevcut dosyalarla bölünemedi", "plates": [], "printers": []}
+    # yazıcının şu anki yükü: basılan işin kalanı + kuyrukta bekleyenler
+    load = {}
+    for n in use:
+        p = prs[n]
+        cur = (p["remaining_min"] or 0) if p["state"] in ACTIVE else 0
+        wait = _db().execute("SELECT COALESCE(SUM(minutes),0) FROM print_queue WHERE printer=? AND status='waiting'", (n,)).fetchone()[0]
+        load[n] = cur + (wait or 0)
+    base = dict(load)
+    out = []
+    for q in sorted(combo, key=lambda x: -sizes[x]):        # uzun tablalar önce (en uzun işi en boş yazıcıya)
+        cand = [(load[n] + (pls[prs[n]["model"]][q]["minutes"] or 60), n) for n in use if q in pls[prs[n]["model"]]]
+        fin, n = min(cand)
+        r = pls[prs[n]["model"]][q]
+        load[n] = fin
+        out.append({"printer": n, "qty": q, "plate_id": r["id"], "minutes": r["minutes"], "grams": r["grams"],
+                    "filaments": json.loads(r["filaments"] or "[]"), "thumb": r["thumb"]})
+    by = []
+    for n in use:
+        mine = [x for x in out if x["printer"] == n]
+        if mine:
+            mine.sort(key=lambda x: -x["qty"])
+            by.append({"name": n, "model": prs[n]["model"], "plates": mine, "minutes": sum(x["minutes"] or 0 for x in mine),
+                       "queued_before": base[n], "ends_in": load[n]})
+    order = [x for b in by for x in b["plates"]]
+    return {"ok": True, "target": qty, "total": total, "extra": total - qty, "split": sorted(combo, reverse=True),
+            "plates": order, "printers": by, "makespan": max(b["ends_in"] for b in by),
+            "grams": round(sum(x["grams"] or 0 for x in order), 1), "minutes": sum(x["minutes"] or 0 for x in order)}
+
+
+def start(product_id, qty, names, empty_ok):
+    if not empty_ok:
+        raise ValueError("Önce tablaların boş olduğunu onaylayın")
+    pl = plan(product_id, qty, names)
+    if not pl["ok"]:
+        raise ValueError(pl["error"])
+    batch = uuid.uuid4().hex[:10]
+    t = _now()
+    sent, queued = [], []
+    with _lock:
+        first = {}
+        for b in pl["printers"]:
+            had = _db().execute("SELECT COUNT(*) FROM print_queue WHERE printer=? AND status IN ('waiting','sending','printing','finished')",
+                                (b["name"],)).fetchone()[0]
+            pos = _db().execute("SELECT COALESCE(MAX(pos),0) FROM print_queue WHERE printer=? AND status='waiting'", (b["name"],)).fetchone()[0]
+            for k, x in enumerate(b["plates"]):
+                cur = _db().execute(
+                    """INSERT INTO print_queue(batch,product_id,plate_id,printer,model,qty,minutes,grams,pos,status,created_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,'waiting',?)""",
+                    (batch, product_id, x["plate_id"], b["name"], b["model"], x["qty"], x["minutes"], x["grams"], pos + k + 1, t))
+                if k == 0 and not had:
+                    first[b["name"]] = cur.lastrowid
+                queued.append(cur.lastrowid)
+        _db().commit()
+    errors = []
+    for n, qid in first.items():
+        try:
+            send(qid, True, _locked=False)
+            sent.append(qid)
+        except ValueError as e:
+            errors.append(f"{n}: {e}")
+    return {"batch": batch, "plan": pl, "sent": sent, "queued": [q for q in queued if q not in sent], "errors": errors}
+
+
+# ---------------------------------------------------------------- gönderim
+
+def _ascii(s):
+    s = unicodedata.normalize("NFKD", (s or "").translate(str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")))
+    s = re.sub(r"[^A-Za-z0-9_-]+", "_", s.encode("ascii", "ignore").decode()).strip("_")
+    return s[:40] or "baski"
+
+
+def send(qid, empty_ok, _locked=False):
+    """Kuyruktaki tablayı yazıcıya gönderir. Tabla boş onayı olmadan gönderilmez."""
+    if not empty_ok:
+        raise ValueError("Tabla boş mu? Onay olmadan baskı gönderilmez")
+    with _lock:
+        q = _db().execute("SELECT * FROM print_queue WHERE id=?", (qid,)).fetchone()
+        if not q:
+            raise ValueError("Tabla bulunamadı")
+        if q["status"] != "waiting":
+            raise ValueError("Bu tabla beklemede değil")
+        cfg = _cfg(q["printer"])
+        if not cfg:
+            raise ValueError("Yazıcının Bambu bağlantısı yok (Ayarlar → Makineler)")
+        pr = next((p for p in printers() if p["name"] == q["printer"]), None)
+        if not pr or not pr["online"]:
+            raise ValueError("Yazıcı çevrimdışı")
+        if pr["state"] in ACTIVE:
+            raise ValueError("Yazıcı şu an basıyor")
+        if _db().execute("SELECT 1 FROM print_queue WHERE printer=? AND status IN ('sending','printing') AND id<>?", (q["printer"], qid)).fetchone():
+            raise ValueError("Bu yazıcıya gönderilmiş başka bir tabla var")
+        pl = _db().execute("SELECT * FROM product_plates WHERE id=?", (q["plate_id"],)).fetchone()
+        if not pl or not os.path.exists(os.path.join(PLATE_DIR, pl["path"])):
+            raise ValueError("Tabla dosyası bulunamadı (silinmiş olabilir)")
+        p = _db().execute("SELECT * FROM products WHERE id=?", (q["product_id"],)).fetchone()
+        t = _now()
+        cur = _db().execute(
+            """INSERT INTO print_jobs(product_id,print_type,quantity,printer,note,started_at,ends_at,status,bambu_state)
+               VALUES(?,?,?,?,?,?,?,'printing','PREPARE')""",
+            (q["product_id"], (p["print_type"] if p else None) or "FDM", q["qty"], q["printer"],
+             f"Panel → {q['printer']}: {pl['orig_name'] or 'tabla'}", t, t + ((pl["minutes"] or 60) + PREP_MIN) * 60))
+        jid = cur.lastrowid
+        _db().execute("UPDATE print_queue SET status='sending', job_id=?, sent_at=?, error=NULL WHERE id=?", (jid, t, qid))
+        _db().commit()
+        if after_create:
+            try:
+                after_create(jid)
+                _db().commit()
+            except Exception as e:  # noqa
+                print("Makara atama hatası:", e)
+    threading.Thread(target=_do_send, args=(qid, jid, dict(cfg), dict(pl), (p["name"] if p else "baski")), daemon=True,
+                     name=f"kuyruk-send-{qid}").start()
+    return {"ok": True, "job_id": jid}
+
+
+def _stor(f, path, data):
+    """STOR; Bambu'nun FTP sunucusu TLS kapanışını beklemez, unwrap takılır: veriyi yollayıp bağlantıyı kapat."""
+    conn = f.transfercmd(f"STOR {path}")
+    try:
+        conn.settimeout(60)
+        mv = memoryview(data)
+        for i in range(0, len(data), 64 * 1024):
+            conn.sendall(mv[i:i + 64 * 1024])
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    try:
+        f.voidresp()
+    except Exception:  # noqa — yanıt gelmese de dosya yazılmış olabilir; boyutla doğrulanır
+        pass
+    try:
+        got = f.size(path)
+    except Exception:  # noqa
+        got = None
+    if got is not None and got != len(data):
+        raise RuntimeError(f"dosya eksik yüklendi ({got}/{len(data)} bayt)")
+
+
+def _do_send(qid, jid, cfg, pl, pname):
+    name = f"astera_{qid}_{_ascii(pname)}_{pl['qty']}x.gcode.3mf"
+    err = None
+    try:
+        with open(os.path.join(PLATE_DIR, pl["path"]), "rb") as fh:
+            data = fh.read()
+        f = bambu._ftps(cfg["ip"], cfg["code"])
+        try:
+            _stor(f, "/" + name, data)
+            # daha önce Panel'in gönderdiği dosyaları temizle (SD kart dolmasın); olmazsa önemli değil
+            try:
+                for n in f.nlst("/"):
+                    b = n.split("/")[-1]
+                    if b.startswith("astera_") and b != name:
+                        f.delete("/" + b)
+            except Exception:  # noqa
+                pass
+        finally:
+            try:
+                f.quit()
+            except Exception:  # noqa
+                pass
+        w = bambu._threads.get(cfg["name"])
+        if not w or not hasattr(w, "command"):
+            raise RuntimeError("yazıcı bağlantısı kapalı")
+        n_fil = max(1, int(pl.get("n_filaments") or 1))
+        body = {"print": {"command": "project_file", "param": f"Metadata/plate_{pl['plate'] or 1}.gcode",
+                          "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0",
+                          "subtask_name": name[:-len(".gcode.3mf")], "file": name,
+                          "url": (_get("bambu_url_prefix", "file:///sdcard/") or "file:///sdcard/") + name,
+                          "md5": hashlib.md5(data).hexdigest().upper(), "timelapse": False, "bed_type": "auto",
+                          "bed_levelling": True, "bed_leveling": True, "flow_cali": False, "vibration_cali": False,
+                          "layer_inspect": False, "use_ams": bool(cfg.get("ams", True))}}
+        if cfg.get("ams", True):
+            body["print"]["ams_mapping"] = list(range(min(n_fil, 16)))   # dilimlendiği slot düzeni, denetim yok
+        try:   # hata penceresinde yuva renkleri dosyadakiler olsun
+            fl = json.loads(pl.get("filaments") or "[]")
+            bambu._pending_colors[cfg["name"]] = {str(f["slot"]): f["color"] for f in fl if f.get("color")}
+        except (ValueError, TypeError, KeyError):
+            pass
+        resp = w.command(body, timeout=25)
+        if resp is not None and str(resp.get("result", "success")).lower() not in ("success", "ok"):
+            raise RuntimeError(f"yazıcı reddetti: {resp.get('reason') or resp.get('result')}")
+    except Exception as e:  # noqa
+        err = str(e) or e.__class__.__name__
+        if "530" in err or "login" in err.lower():
+            err = "FTP girişi reddedildi (erişim kodu doğru mu?)"
+        elif isinstance(e, OSError) and "reddetti" not in err:
+            err = f"dosya yazıcıya yüklenemedi: {err}"
+    with _lock:
+        if err:
+            # baskı başlamadı: kaydı geri al, stok / filament değişmez
+            _db().execute("DELETE FROM job_spools WHERE job_id=?", (jid,))
+            _db().execute("DELETE FROM print_jobs WHERE id=? AND status='printing'", (jid,))
+            _db().execute("UPDATE print_queue SET status='failed', error=?, job_id=NULL, finished_at=? WHERE id=?", (err[:300], _now(), qid))
+        else:
+            _db().execute("UPDATE print_queue SET status='printing' WHERE id=? AND status='sending'", (qid,))
+        _db().commit()
+
+
+# ---------------------------------------------------------------- durum takibi
+
+def refresh():
+    """Kuyruktaki gönderilmiş tablaların durumunu bağlı baskı kaydından günceller. Kilit altında çağrılır."""
+    t = _now()
+    live = {p["name"]: p for p in bambu.snapshot()["printers"]}
+    changed = False
+    for q in _db().execute("SELECT * FROM print_queue WHERE status IN ('printing','finished')").fetchall():
+        j = _db().execute("SELECT * FROM print_jobs WHERE id=?", (q["job_id"],)).fetchone() if q["job_id"] else None
+        new, err, good = q["status"], None, None
+        if not j:
+            new, err = "failed", "Baskı kaydı silindi"
+        elif j["status"] == "printing":
+            st = (j["bambu_state"] or "").upper()
+            lst = ((live.get(q["printer"]) or {}).get("state") or "").upper()
+            if st == "FAILED":
+                new, err = "failed", "Yazıcı hata verdi ya da baskı iptal edildi"
+                if on_failed:
+                    try:
+                        on_failed(j["id"])
+                    except Exception as e:  # noqa
+                        print("Başarısız baskı kapatılamadı:", e)
+            elif j["bambu_task"] and (st == "FINISH" or (j["ends_at"] <= t and st not in ACTIVE)):
+                new = "finished"
+            elif not j["bambu_task"] and t - (q["sent_at"] or t) > 600 and lst not in ACTIVE:
+                # 10 dakikada yazıcı baskıya hiç başlamadı (dosya açılamadı, kapak / tabla uyarısı …)
+                _db().execute("DELETE FROM job_spools WHERE job_id=?", (j["id"],))
+                _db().execute("DELETE FROM print_jobs WHERE id=?", (j["id"],))
+                new, err = "failed", "Yazıcı baskıyı başlatmadı (yazıcı ekranına bakın)"
+        elif j["status"] in ("success", "partial"):
+            new, good = "done", j["good_quantity"]
+        else:
+            new, err = "failed", "Sonuç: başarısız" if j["status"] == "failed" else "İptal edildi"
+        if new != q["status"] or good is not None and good != q["good"]:
+            _db().execute("UPDATE print_queue SET status=?, error=COALESCE(?, error), good=COALESCE(?, good), finished_at=COALESCE(finished_at, ?) WHERE id=?",
+                          (new, err, good, t if new in ("done", "failed") or new == "finished" else None, q["id"]))
+            changed = True
+    if changed:
+        _db().commit()
+    return changed
+
+
+def _loop():
+    while True:
+        time.sleep(10)
+        try:
+            with _lock:
+                refresh()
+        except Exception as e:  # noqa
+            print("Kuyruk güncelleme hatası:", e)
+
+
+def _row(q, names):
+    d = dict(q)
+    d["product_name"] = names.get(q["product_id"], ("Ürün", None))[0]
+    d["thumbnail"] = names.get(q["product_id"], ("", None))[1]
+    return d
+
+
+def board():
+    """Kuyruk ekranı: yazıcı başına şu anki tabla + bekleyenler; son kayıtlar."""
+    refresh()
+    names = {r["id"]: (r["name"] + (f" — {r['variant_label']}" if r["variant_label"] else ""), r["thumbnail"])
+             for r in _db().execute("SELECT id, name, variant_label, thumbnail FROM products")}
+    pl = {r["id"]: r for r in _db().execute("SELECT id, filaments, thumb, orig_name FROM product_plates")}
+    def full(q):
+        d = _row(q, names)
+        p = pl.get(q["plate_id"])
+        d["filaments"] = json.loads(p["filaments"] or "[]") if p else []
+        d["plate_thumb"] = p["thumb"] if p else None
+        d["file"] = p["orig_name"] if p else None
+        if q["job_id"]:
+            j = _db().execute("SELECT status, ends_at, started_at, bambu_state, bambu_percent, bambu_task FROM print_jobs WHERE id=?", (q["job_id"],)).fetchone()
+            if j:
+                d["job"] = dict(j)
+        return d
+    out = []
+    for p in printers():
+        cur = _db().execute("""SELECT * FROM print_queue WHERE printer=? AND status IN ('sending','printing','finished')
+                               ORDER BY sent_at DESC LIMIT 1""", (p["name"],)).fetchone()
+        last_fail = _db().execute("""SELECT * FROM print_queue WHERE printer=? AND status='failed' AND finished_at>?
+                                     ORDER BY finished_at DESC LIMIT 1""", (p["name"], _now() - 12 * 3600)).fetchone()
+        wait = _db().execute("SELECT * FROM print_queue WHERE printer=? AND status='waiting' ORDER BY pos, id", (p["name"],)).fetchall()
+        # sıradaki tabla başlatıldı ama öncekinin sonucu (stoğa ekleme) henüz girilmedi
+        pend = _db().execute("SELECT * FROM print_queue WHERE printer=? AND status='finished' AND id<>? ORDER BY sent_at",
+                             (p["name"], cur["id"] if cur else 0)).fetchall()
+        out.append({**p, "current": full(cur) if cur else None, "failed": full(last_fail) if last_fail and not cur else None,
+                    "pending": [full(x) for x in pend], "waiting": [full(w) for w in wait]})
+    hist = [full(q) for q in _db().execute("""SELECT * FROM print_queue WHERE status IN ('done','failed','cancelled')
+                                              ORDER BY COALESCE(finished_at, created_at) DESC LIMIT 40""")]
+    return {"printers": out, "history": hist}
+
+
+def move(qid, d):
+    q = _db().execute("SELECT * FROM print_queue WHERE id=? AND status='waiting'", (qid,)).fetchone()
+    if not q:
+        raise ValueError("Tabla beklemede değil")
+    rows = _db().execute("SELECT id FROM print_queue WHERE printer=? AND status='waiting' ORDER BY pos, id", (q["printer"],)).fetchall()
+    ids = [r["id"] for r in rows]
+    i = ids.index(qid)
+    j = max(0, min(len(ids) - 1, i + (1 if d > 0 else -1)))
+    ids[i], ids[j] = ids[j], ids[i]
+    for k, x in enumerate(ids):
+        _db().execute("UPDATE print_queue SET pos=? WHERE id=?", (k + 1, x))
+    return {"ok": True}
+
+
+def cancel(qid):
+    q = _db().execute("SELECT * FROM print_queue WHERE id=?", (qid,)).fetchone()
+    if not q or q["status"] not in ("waiting", "failed"):
+        raise ValueError("Yalnız bekleyen ya da başarısız tabla kaldırılabilir")
+    if q["status"] == "waiting":
+        _db().execute("UPDATE print_queue SET status='cancelled', finished_at=? WHERE id=?", (_now(), qid))
+    else:
+        _db().execute("UPDATE print_queue SET error=COALESCE(error,'') || ' · kapatıldı', finished_at=COALESCE(finished_at, ?) WHERE id=?",
+                      (_now() - 13 * 3600, qid))    # kartta görünmesin, geçmişte kalsın
+    return {"ok": True}
+
+
+def retry(qid):
+    """Başarısız tablayı aynı yazıcının kuyruğunun başına "bekliyor" olarak koyar (gönderim yine onayla)."""
+    q = _db().execute("SELECT * FROM print_queue WHERE id=?", (qid,)).fetchone()
+    if not q or q["status"] != "failed":
+        raise ValueError("Yalnız başarısız tabla tekrar basılır")
+    if not _db().execute("SELECT 1 FROM product_plates WHERE id=?", (q["plate_id"],)).fetchone():
+        raise ValueError("Tabla dosyası silinmiş")
+    pos = _db().execute("SELECT COALESCE(MIN(pos),1) FROM print_queue WHERE printer=? AND status='waiting'", (q["printer"],)).fetchone()[0]
+    cur = _db().execute("""INSERT INTO print_queue(batch,product_id,plate_id,printer,model,qty,minutes,grams,pos,status,created_at)
+                           VALUES(?,?,?,?,?,?,?,?,?,'waiting',?)""",
+                        (q["batch"], q["product_id"], q["plate_id"], q["printer"], q["model"], q["qty"], q["minutes"], q["grams"], pos - 1, _now()))
+    _db().execute("UPDATE print_queue SET finished_at=? WHERE id=?", (_now() - 13 * 3600, qid))
+    return {"ok": True, "id": cur.lastrowid}
+
+
+def next_for(printer):
+    """Bildirim için: yazıcının sıradaki bekleyen tablası (ürün adı, adet) ya da None."""
+    r = _db().execute("""SELECT q.qty, COALESCE(p.name || COALESCE(' — ' || NULLIF(p.variant_label,''), ''), 'Ürün') name
+                         FROM print_queue q LEFT JOIN products p ON p.id=q.product_id
+                         WHERE q.printer=? AND q.status='waiting' ORDER BY q.pos, q.id LIMIT 1""", (printer,)).fetchone()
+    return (r["name"], r["qty"]) if r else None

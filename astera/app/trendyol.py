@@ -122,7 +122,7 @@ def normalize_printers(items):
         kind = it.get("kind") if it.get("kind") in PRINTER_KINDS else guess_kind(name)
         img = it.get("image") if isinstance(it.get("image"), str) and it["image"].startswith("/uploads/") else None
         d = {"name": name, "kind": kind, "image": img}
-        for f in ("bambu_ip", "bambu_serial", "bambu_code", "mr_url", "mr_key", "sdcp_ip"):
+        for f in ("bambu_ip", "bambu_serial", "bambu_code", "bambu_model", "bambu_noams", "mr_url", "mr_key", "sdcp_ip"):
             v = (it.get(f) or "").strip() if isinstance(it.get(f), str) else ""
             if v:
                 d[f] = v

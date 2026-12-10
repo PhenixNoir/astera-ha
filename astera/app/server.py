@@ -44,6 +44,8 @@ else:
 
 import trendyol
 import bambu
+import kuyruk
+import hata
 import notify
 import yedek
 import etiket
@@ -586,6 +588,10 @@ def load_products(include_archived=False, pid=None):
     ):
         prod[r["product_id"]] = r["q"]
     parts = load_parts()
+    try:
+        plate_sum, queued = kuyruk.summary()
+    except sqlite3.Error:
+        plate_sum, queued = {}, {}
     last_order = {r["product_id"]: r["m"] for r in db().execute(
         "SELECT product_id, MAX(order_date) m FROM ty_lines WHERE product_id IS NOT NULL AND state NOT IN ('cancelled') GROUP BY product_id")}
     sold30 = {r["product_id"]: -r["s"] for r in db().execute(
@@ -612,6 +618,8 @@ def load_products(include_archived=False, pid=None):
         d["sold_30"] = max(0, sold30.get(r["id"], 0) or 0)
         d["printed_90"] = printed90.get(r["id"], 0)
         d["last_sale_at"] = last_sale.get(r["id"])
+        d["plates"] = plate_sum.get(r["id"], [])     # Bambu'ya doğrudan baskı dosyaları: [[model, adet], …]
+        d["queued"] = queued.get(r["id"], 0)        # kuyrukta bekleyen tablaların adedi
         pl = parts.get(r["id"], [])
         d["parts"] = pl
         if pl:
@@ -2474,6 +2482,96 @@ def build_plan():
                    "busy": busy.get(p["name"], []), "idle": not any(not j["due"] for j in busy.get(p["name"], [])),
                    "state": st.get("state"), "online": st.get("online")})
     return {"days": days, "generated_at": t, "items": items, "printers": pl, "filament": filament, "low_spools": low}
+
+
+# --- Bambu'ya doğrudan baskı: tabla dosyaları ve kuyruk (kuyruk.py)
+
+def _kq(fn, *a):
+    try:
+        return fn(*a)
+    except ValueError as e:
+        raise ApiError(str(e))
+
+
+class _FakeReq:
+    def __init__(self, body):
+        self._b = body
+
+    def json(self):
+        return self._b
+
+
+def _queue_job_failed(jid):
+    """Yazıcı hata verdi / iptal edildi: baskı stok değiştirmeden "başarısız" kapanır."""
+    j = db().execute("SELECT status FROM print_jobs WHERE id=?", (jid,)).fetchone()
+    if j and j["status"] == "printing":
+        api_job_complete(_FakeReq({"success": False}), jid)
+
+
+@route("GET", "/api/products/{pid}/plates")
+def api_plates(req, pid):
+    return {"plates": kuyruk.plates(int(pid)), "models": kuyruk.MODELS, "max_qty": kuyruk.MAX_QTY}
+
+
+@route("POST", "/api/products/{pid}/plates", lock=False)
+def api_plate_upload(req, pid):
+    n = int(req.h.headers.get("Content-Length") or 0)
+    if n > 300 * 1024 * 1024:
+        raise ApiError("Dosya çok büyük (en fazla 300 MB)")
+    with DB_LOCK:
+        if not db().execute("SELECT 1 FROM products WHERE id=?", (int(pid),)).fetchone():
+            raise ApiError("Ürün bulunamadı", 404)
+    qty = int(req.query.get("qty") or 0)
+    return _kq(kuyruk.save_plate, int(pid), req.query.get("model") or "", qty, req.body(), unquote(req.query.get("name") or ""))
+
+
+@route("DELETE", "/api/plates/{plid}")
+def api_plate_delete(req, plid):
+    return _kq(kuyruk.delete_plate, int(plid))
+
+
+@route("GET", "/api/pq/printers")
+def api_pq_printers(req):
+    return {"printers": kuyruk.printers()}
+
+
+@route("POST", "/api/pq/plan")
+def api_pq_plan(req):
+    b = req.json()
+    return kuyruk.plan(int(b.get("product_id") or 0), b.get("qty"), [str(x) for x in (b.get("printers") or [])][:12])
+
+
+@route("POST", "/api/pq/start")
+def api_pq_start(req):
+    b = req.json()
+    r = _kq(kuyruk.start, int(b.get("product_id") or 0), b.get("qty"), [str(x) for x in (b.get("printers") or [])][:12], b.get("empty") is True)
+    return r
+
+
+@route("GET", "/api/pq")
+def api_pq(req):
+    return kuyruk.board()
+
+
+@route("POST", "/api/pq/{qid}/send")
+def api_pq_send(req, qid):
+    r = _kq(kuyruk.send, int(qid), req.json().get("empty") is True)
+    return r
+
+
+@route("POST", "/api/pq/{qid}/move")
+def api_pq_move(req, qid):
+    return _kq(kuyruk.move, int(qid), int(req.json().get("d") or 0))
+
+
+@route("DELETE", "/api/pq/{qid}")
+def api_pq_cancel(req, qid):
+    return _kq(kuyruk.cancel, int(qid))
+
+
+@route("POST", "/api/pq/{qid}/retry")
+def api_pq_retry(req, qid):
+    return _kq(kuyruk.retry, int(qid))
 
 
 @route("GET", "/api/plan")
@@ -4523,8 +4621,15 @@ def api_elegoo_test(req):
 def api_bambu(req):
     snap = bambu.snapshot()
     printers = []
+    models = {c["name"]: c.get("model") or "" for c in bambu.configs() if c.get("kind") == "bambu"}
     for p in snap["printers"]:
         p = dict(p)
+        if p.get("name") in models:
+            try:
+                p["alert"] = hata.describe(p, models[p["name"]])   # duraklama / hata penceresi (her cihazda aynı)
+            except Exception as e:  # noqa
+                print("Hata açıklama:", e)
+            p["model"] = models[p["name"]]
         if p.get("error_code") or p.get("state") == "FAILED":
             # Üst bardaki kırmızı ışık: kullanıcı bildirimi "gördüm" dediyse yanıp sönmeyi bırakır (hata sürdükçe kırmızı kalır)
             n = db().execute("SELECT id, resolved_at, resolved_by FROM notifications WHERE key=? ORDER BY id DESC LIMIT 1",
@@ -4534,6 +4639,32 @@ def api_bambu(req):
                 p["err_ack"] = n["resolved_by"] == "user"
         printers.append(p)
     return {**snap, "printers": printers}
+
+
+@route("POST", "/api/bambu/alert/dismiss")
+def api_bambu_alert_dismiss(req):
+    """"Gördüm": uyarı tüm cihazlarda kapanır (yazıcı aynı sebeple yeniden durursa yine açılır)."""
+    aid = str(req.json().get("id") or "")[:400]
+    if aid:
+        hata.dismiss(aid)
+    return {"ok": True}
+
+
+@route("POST", "/api/bambu/resume", lock=False)
+def api_bambu_resume(req):
+    """Duraklatılan baskıyı yazıcıda devam ettirir (MQTT "resume")."""
+    name = str(req.json().get("printer") or "")
+    w = bambu._threads.get(name)
+    if not w or not hasattr(w, "command"):
+        raise ApiError("Yazıcının Bambu bağlantısı yok")
+    if (bambu._status.get(name) or {}).get("state") != "PAUSE":
+        raise ApiError("Yazıcı duraklatılmış değil")
+    r = w.command({"print": {"command": "resume", "param": ""}}, timeout=12)
+    if r is None:
+        raise ApiError("Yazıcı yanıt vermedi; ekranından devam ettirin")
+    if str(r.get("result", "success")).lower() not in ("success", "ok"):
+        raise ApiError(f"Yazıcı devam komutunu reddetti: {r.get('reason') or r.get('result')}")
+    return {"ok": True}
 
 
 @route("POST", "/api/bambu/adopt")
@@ -5743,6 +5874,10 @@ def main():
     bambu.after_create = auto_assign_spools
     bambu.order_started = asama.sync
     bambu.start()
+    with DB_LOCK:
+        kuyruk.init(db, DB_LOCK, get_setting, set_setting, now, DATA_DIR, UPLOAD_DIR)
+    kuyruk.after_create = auto_assign_spools
+    kuyruk.on_failed = _queue_job_failed
     with DB_LOCK:
         notify.init(db, DB_LOCK, get_setting, set_setting, bambu)
         push.init(db, DB_LOCK, get_setting, set_setting)

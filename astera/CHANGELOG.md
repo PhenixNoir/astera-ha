@@ -1,5 +1,14 @@
 # Sürüm notları
 
+## 1.16.21
+- **Bambu'ya doğrudan baskı:** ürün sayfasında yazıcı modeli × tabladaki adet (1–6) başına dilimlenmiş .gcode.3mf dosyaları. Süre, gram ve filament renkleri dosyadan okunur; başka model için dilimlenmiş dosya kaydedilmez.
+- **"Bas" penceresi:** adet, yazıcı seçimi (canlı durum), plan önizlemesi ("14 adet → 6 + 6 + 2 = 3 tabla"), birden çok yazıcıya süreye göre dengeli dağıtım. "Tablalar boş" onayıyla ilk tabla yazıcıya gönderilir, kalanı sıraya girer.
+- **Üretim → Kuyruk:** yazıcı başına şu anki tabla ve sıradakiler. "Tabla boşaltıldı, başlat" atlanamayan "Tabla boş mu?" onayı ister. Bekleyen tabla iptal edilir, sırası değişir. Bitince "Tamamlandı — stoğa ekle"; hata / iptalde stok değişmez, "Tekrar bas" çıkar. Tüm tablaların kaydı tutulur.
+- **Ayarlar → Makineler:** Bambu bağlantısına model ve "AMS ile bas" seçenekleri eklendi.
+- **Yazıcı duraklama / hata penceresi:** sebep, hangi AMS / AMS Lite / yan makara ve hangi yuva olduğu animasyonla gösterilir. Yuva renkleri baskı dosyasından alınır. G-code'daki duraklatma "Filament değiştirme zamanı" olarak ayrı gösterilir.
+- Pencereden "Yazıcıda devam ettir" düğmesiyle baskı devam ettirilebilir. Uyarı sesi çalar; bir cihazda "Gördüm" denince her cihazda kapanır.
+- Duraklama artık "hata" sayılmıyor.
+
 ## 1.16.20
 - Pano yenilendi: **Atölye zemini** görünümü. Makineler istasyon olarak (canlı halka, bitiş saati, hata/boşta ışığı), raf (siparişe ve en az stoğa yetmeyen ürünler), kargo masası (kargo saati, kanal sayıları, en acil paketler, ambalaj şeridi) ve mantar pano (yapılacaklar not kâğıdı olarak).
 - Raftaki eksik ürünü boş makineye sürükleyince (telefonda dokun-dokun) o makinede baskı penceresi açılır.

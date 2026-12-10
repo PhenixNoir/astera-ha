@@ -231,7 +231,7 @@ def from_notification(key, kind, level, title, body):
     ev = None
     if pre == "job:":
         ev = "baski_basarisiz" if level == "bad" else "baski_bitti"
-    elif pre == "perr:":
+    elif pre in ("perr:", "pqf:"):
         ev = "baski_basarisiz"
     elif pre in ("low:", "spool:", "pack:", "sf:", "acc:"):
         ev = "stok_azaldi"

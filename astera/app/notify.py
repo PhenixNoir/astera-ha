@@ -8,6 +8,7 @@ Kullanıcının tıkladığı bildirim, şart sürse bile yeniden açılmaz; şa
 Geçmiş 7 gün tutulur; tüm cihazlarda ortaktır.
 """
 import json
+import kuyruk
 import time
 
 _db = _lock = _get = _set = None
@@ -125,7 +126,8 @@ def _printers():
         wanted[f"pe:{e['id']}"] = ("printer", "warn", title, body, {"t": "bambu", "id": e["id"]})
     for p in snap["printers"]:
         name = p.get("name")
-        if p.get("error_code") or p.get("state") == "FAILED":
+        # duraklamalar (filament bitti, G-code duraklatma, kapak …) ekranda ayrı pencereyle gösterilir; burada yalnız gerçek hata
+        if p.get("state") == "FAILED":
             wanted[f"perr:{name}:{p.get('file') or ''}"] = ("printer", "bad", f"{name}: yazıcı hata bildirdi",
                                                         f"{p.get('file') or ''}" + (f" · hata kodu {p['error_code']}" if p.get("error_code") else ""),
                                                         {"t": "go", "href": "#/baskilar"})
@@ -153,11 +155,35 @@ def _jobs():
                               WHERE j.status='printing' AND j.ends_at<=?
                                 AND COALESCE(j.bambu_state,'') NOT IN ('RUNNING','PREPARE','PAUSE','SLICING')""", (_now(),)):
         failed = j["bambu_state"] == "FAILED"
+        try:
+            queued = _db().execute("SELECT 1 FROM print_queue WHERE job_id=?", (j["id"],)).fetchone()
+        except Exception:  # noqa — tablo yoksa (eski veri)
+            queued = None
+        if queued and not failed:
+            # Panel'den gönderilen tabla: "A1 bitti: Ürün X, 6 adet." + sıradaki tabla
+            nxt = kuyruk.next_for(j["printer"])
+            wanted[f"job:{j['id']}"] = ("print_done", "ok", f"{j['printer']} bitti: {j['name']}, {j['quantity']} adet.",
+                                        (f"Sırada: {nxt[0]}, {nxt[1]} adet. Tablayı boşaltıp başlatın." if nxt else "Kuyruk boş.") + " Sonucu girin.",
+                                        {"t": "job", "id": j["id"]})
+            continue
         wanted[f"job:{j['id']}"] = ("print_done", "bad" if failed else "ok",
                                     f"Baskı {'durdu' if failed else 'bitti'}: {j['name']}",
                                     f"{j['quantity']} adet{' · ' + j['printer'] if j['printer'] else ''} · sonucu girin",
                                     {"t": "job", "id": j["id"]})
     _sync_group("job:", wanted)
+    # kuyruktan gönderilip hata veren / başlamayan tablalar (stok değişmedi)
+    fails = {}
+    try:
+        rows = _db().execute("""SELECT q.id, q.printer, q.qty, q.error, COALESCE(p.name, 'Ürün') name FROM print_queue q
+                                LEFT JOIN products p ON p.id=q.product_id WHERE q.status='failed' AND q.finished_at>?""",
+                             (_now() - 12 * 3600,)).fetchall()
+    except Exception:  # noqa
+        rows = []
+    for r in rows:
+        fails[f"pqf:{r['id']}"] = ("print_done", "bad", f"{r['printer']} başarısız: {r['name']}, {r['qty']} adet",
+                                   f"{r['error'] or 'Baskı tamamlanmadı'} · stok değişmedi · kuyruktan tekrar basabilirsiniz",
+                                   {"t": "go", "href": "#/kuyruk"})
+    _sync_group("pqf:", fails)
 
 
 def _eff_deadline(ms):

@@ -227,6 +227,7 @@ const NAV = [
   { r: 'urunler', label: 'Ürünler', icon: 'box', title: 'Ürünler' },
   { r: 'baskilar', label: 'Baskılar', icon: 'layers', title: 'Baskılar' },
   { r: 'plan', label: 'Plan', icon: 'plan', title: 'Üretim planı' },
+  { r: 'kuyruk', label: 'Kuyruk', icon: 'send', title: 'Baskı kuyruğu' },
   { r: 'hazirla', label: 'Hazırla', icon: 'pack', title: 'Hazırlanacaklar' },
   { r: 'siparisler', label: 'Siparişler', icon: 'clip', title: 'Siparişler' },
   { r: 'iadeler', label: 'İadeler', icon: 'return', title: 'İadeler' },
@@ -247,7 +248,7 @@ const NAV = [
 const NAV_GROUPS = [
   { k: 'pano', label: 'Pano', icon: 'home', tabs: [''] },
   { k: 'siparis', label: 'Siparişler', icon: 'clip', tabs: ['siparisler?ty', 'siparisler?custom', 'hazirla', 'iadeler', 'sorular', 'yorumlar', 'musteriler'] },
-  { k: 'uretim', label: 'Üretim', icon: 'layers', tabs: ['baskilar', 'plan', 'makineler', 'filament', 'ambalaj'] },
+  { k: 'uretim', label: 'Üretim', icon: 'layers', tabs: ['baskilar', 'kuyruk', 'plan', 'makineler', 'filament', 'ambalaj'] },
   { k: 'urun', label: 'Ürünler', icon: 'box', tabs: ['urunler', 'satis', 'buybox', 'termin'] },
   { k: 'para', label: 'Para', icon: 'coin', tabs: ['kar', 'finans', 'istatistik'] },
 ];
@@ -980,6 +981,8 @@ function atFill(part) {
 function atHold(pid) { S.atHeld = pid || null; S.atSel = null; atFill('floor'); atFill('side'); }
 async function atStartOn(name, pid) {
   S.atHeld = null; atFill('floor'); atFill('side');
+  const r = pid && atShelf().find((x) => x.id === pid);
+  if (pid && hasPlates(productById(pid)) && bambuModel(printerInfo(name))) return openSend(pid, { printer: name, qty: r?.toPrint || undefined });
   await openNewPrint(pid ? { pid, printer: name } : { printer: name });
   if (NP && name) npSetPrinter(name);
 }
@@ -1634,7 +1637,7 @@ function needCard(i, k) {
     <button class="thumb${p.thumbnail ? '' : ' none'}" style="${thumbStyle(p.thumbnail)}" data-initial="${esc((p.name || '?')[0].toLocaleUpperCase('tr'))}" data-act="edit-product" data-id="${p.id}" aria-label="${esc(p.name)} düzenle">
       <span class="tag tag-${p.print_type}">${p.print_type}</span><span class="need-n">${i.order_count} siparişte · ${i.quantity} adet</span>
     </button>
-    <div class="body"><a class="name" href="#/urun?id=${p.id}" title="Ürün sayfası">${esc(p.name)}</a>${p.category ? `<span class="cat-label">${esc(p.category)}</span>` : ''}${pickBar(i)}</div></article>`;
+    <div class="body"><a class="name" href="#/urun?id=${p.id}" title="Ürün sayfası">${esc(p.name)}</a>${p.category ? `<span class="cat-label">${esc(p.category)}</span>` : ''}${pickBar(i)}${i.miss > 0 && hasPlates(p) ? `<button class="btn btn-sm btn-primary nc-bas" data-act="pq-open" data-id="${p.id}" data-q="${i.miss}">${icon('send')} ${i.miss} adet bas</button>` : ''}</div></article>`;
 }
 function productSectionsHTML(list) {
   const closed = psecClosed(), out = [];
@@ -1677,7 +1680,7 @@ function variantCard(members) {
         <button class="vpill add" data-act="new-variant" data-id="${p.id}" aria-label="Renk varyantı ekle">${icon('plus')}</button></div>
       <div class="foot">
         <div><div class="stocknum ${sc}">${p.stock}</div><div class="stocklbl">${esc(p.variant_label || '')} · toplam ${total}${p.in_production ? ` · <span class="inprod">+${p.in_production}</span>` : ''}</div></div>
-        <div class="qbtns"><button class="minus" data-act="stock" data-id="${p.id}" data-d="-1" aria-label="Stoktan 1 düş">${icon('minus')}</button><button data-act="stock" data-id="${p.id}" data-d="1" aria-label="Stoğa 1 ekle">${icon('plus')}</button></div>
+        ${hasPlates(p) ? `<button class="btn btn-sm pc-bas" data-act="pq-open" data-id="${p.id}" title="Bambu'ya gönder" aria-label="${esc(p.name)} bas">${icon('send')} Bas</button>` : ''}<div class="qbtns"><button class="minus" data-act="stock" data-id="${p.id}" data-d="-1" aria-label="Stoktan 1 düş">${icon('minus')}</button><button data-act="stock" data-id="${p.id}" data-d="1" aria-label="Stoğa 1 ekle">${icon('plus')}</button></div>
       </div>
     </div></article>`;
 }
@@ -1749,7 +1752,7 @@ function productCard(p) {
       ${p.parts?.length && U('card.setmeter') ? setMeter(p) : ''}
       <div class="foot">
         <div><div class="stocknum ${sc}">${p.stock}</div><div class="stocklbl">${p.in_production ? `<span class="inprod">+${p.in_production} baskıda</span>` : p.set_size > 1 ? 'set stokta' : 'stokta'}</div></div>
-        <div class="qbtns"><button class="minus" data-act="stock" data-id="${p.id}" data-d="-1" aria-label="Stoktan 1 düş">${icon('minus')}</button><button data-act="stock" data-id="${p.id}" data-d="1" aria-label="Stoğa 1 ekle">${icon('plus')}</button></div>
+        ${hasPlates(p) ? `<button class="btn btn-sm pc-bas" data-act="pq-open" data-id="${p.id}" title="Bambu'ya gönder" aria-label="${esc(p.name)} bas">${icon('send')} Bas</button>` : ''}<div class="qbtns"><button class="minus" data-act="stock" data-id="${p.id}" data-d="-1" aria-label="Stoktan 1 düş">${icon('minus')}</button><button data-act="stock" data-id="${p.id}" data-d="1" aria-label="Stoğa 1 ekle">${icon('plus')}</button></div>
       </div>
     </div></article>`;
 }
@@ -3354,7 +3357,8 @@ function openResult(id, again) {
           return `<div class="np-slot">${spoolChip(x)}<span class="muted" style="font-size:12.5px">${esc([x.brand, x.material].filter(Boolean).join(' · '))}</span>
             <div class="input-group np-slot-g"><input class="input" type="number" min="0" data-res-spool="${x.id}" value="${planned}"><span class="suffix">g</span></div></div>`; }).join('')}</div>` : ''}
         ${j.bambu_state === 'FAILED' ? `<div class="notice" style="background:var(--bad-wash);width:100%">${icon('bell')}<div><b>${esc(j.printer)}</b> baskının yarıda kaldığını ya da başarısız olduğunu bildirdi.</div></div>` : ''}
-        ${j.bambu_task && !j.is_order && !j.parts?.length ? `<p class="faint" style="margin:-4px 0 0;font-size:12.5px">Yazıcıdan otomatik açıldı; adet bir önceki baskıdan tahmin edildi, gerekirse düzeltin.</p>` : ''}
+        ${/^Panel → /.test(j.note || '') ? `<p class="faint" style="margin:-4px 0 0;font-size:12.5px">Panel'den gönderilen tabla: kırık / hatalı çıkanları düşüp kaydedin.</p>`
+          : j.bambu_task && !j.is_order && !j.parts?.length ? `<p class="faint" style="margin:-4px 0 0;font-size:12.5px">Yazıcıdan otomatik açıldı; adet bir önceki baskıdan tahmin edildi, gerekirse düzeltin.</p>` : ''}
         <button type="button" class="linkish" data-act="job-change" data-id="${j.id}">${icon('edit')} ${j.is_order ? 'Yanlış mı? Başka ürüne ya da siparişe bağla' : 'Yanlış mı? Ürünü, adedi ya da siparişi değiştir'}</button>
         <div class="choices ${j.bambu_task ? 'two' : 'three'}">
           <button class="choice ok" data-act="res-ok" data-id="${j.id}">${icon('check')}<b>Sağlam</b><span>${okLabel}</span></button>
@@ -9993,6 +9997,9 @@ const ZF = () => parseFloat(getComputedStyle(document.documentElement).zoom) || 
 // Telefonun Chrome ayarına yazılacak adres: bilgisayarın ev ağındaki IP'si (localhost'tan açıldıysa sunucunun bildirdiği IP)
 const lanOrigin = () => { const h = location.hostname; if (h !== 'localhost' && h !== '127.0.0.1') return location.origin; const ip = (S.settings?.lan_ips || [])[0]; return ip ? `http://${ip}:${location.port || 80}` : `http://BILGISAYAR-IP:${location.port || 8080}`; };
 const hasLink = (p) => !!(p.bambu_ip || p.mr_url || p.sdcp_ip);
+const BAMBU_MODELS = ['A1', 'A1 mini', 'P1S', 'P1P', 'P2S', 'X1C', 'X1E', 'H2D', 'H2S'];
+const bambuGuess = (serial) => ({ '01P': 'P1S', '01S': 'P1P', '039': 'A1', '030': 'A1 mini', '00M': 'X1C', '03W': 'X1E', '094': 'H2D', '22E': 'P2S' })[(serial || '').trim().toUpperCase().slice(0, 3)] || '';
+const bambuModel = (p) => p?.bambu_ip ? (p.bambu_model || bambuGuess(p.bambu_serial)) : '';
 const linkType = (p) => (p.bambu_ip ? 'bambu' : p.mr_url ? 'moonraker' : p.sdcp_ip ? 'elegoo' : '');
 const LINK_NAMES = { bambu: 'Bambu Lab', moonraker: 'Moonraker (Klipper)', elegoo: 'Elegoo (SDCP · deneme)' };
 // Makine bağlantısı: Bambu (LAN MQTT), Moonraker (HTTP), Elegoo SDCP (WebSocket)
@@ -10009,7 +10016,9 @@ function bambuBlock(p, i) {
   if (type === 'bambu') {
     fields = `<label class="field"><span>IP adresi</span><input class="input" data-bambu="ip-${i}" value="${esc(p.bambu_ip || '')}" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"></label>
       <label class="field"><span>Seri numarası</span><input class="input" data-bambu="serial-${i}" value="${esc(p.bambu_serial || '')}" placeholder="01P00A..." autocomplete="off"></label>
-      <label class="field"><span>Erişim kodu</span><input class="input" data-bambu="code-${i}" type="password" placeholder="${p.bambu_code_set ? 'Kayıtlı — değiştirmek için yazın' : '8 haneli kod'}" autocomplete="new-password"></label>${btns()}`;
+      <label class="field"><span>Erişim kodu</span><input class="input" data-bambu="code-${i}" type="password" placeholder="${p.bambu_code_set ? 'Kayıtlı — değiştirmek için yazın' : '8 haneli kod'}" autocomplete="new-password"></label>
+      <label class="field"><span>Model <span class="faint">(baskı dosyaları buna göre)</span></span><select class="input" data-bambu="model-${i}"><option value="">Seri numarasından bul${bambuGuess(p.bambu_serial) ? ` (${bambuGuess(p.bambu_serial)})` : ''}</option>${BAMBU_MODELS.map((m) => `<option${p.bambu_model === m ? ' selected' : ''}>${m}</option>`).join('')}</select></label>
+      <label class="switch" style="align-self:end;min-height:40px;font-size:14px"><input type="checkbox" data-bambu="ams-${i}"${p.bambu_noams === '1' ? '' : ' checked'}> AMS ile bas</label>${btns()}`;
     note = 'Yazıcı ekranında: Ayarlar → WLAN (A1\'de Ayarlar → Ağ) bölümünde IP ve <b>Erişim Kodu</b>; seri numarası Ayarlar → Cihaz bilgisinde ya da Bambu Studio → Cihaz sekmesinde yazar.<br><b>Otomatik tanıma:</b> baskı başlayınca dosya yazıcıdan okunur; tabladaki nesnelerin adları ürünlerle eşleşirse baskı adetleriyle kendiliğinden başlar, sağda "doğru mu?" bildirimi çıkar. Kesin eşleşme için Bambu Studio\'da nesnenin adına ürün kodunu ya da barkodunu <b>#</b> ile ekleyin (ör. <i>Sakura #P-0012</i>; ürün kodu ürün düzenleme penceresinde yazar).';
   } else if (type === 'moonraker') {
     fields = `<label class="field"><span>Moonraker adresi</span><input class="input" data-mr="url-${i}" value="${esc(p.mr_url || '')}" placeholder="192.168.1.60:7125" autocomplete="off"></label>
@@ -10099,7 +10108,23 @@ const ACTIONS = {
   'demo-end': () => demoEnd(),
   'hints-reset': async () => { try { S.settings = await api('PUT', '/api/settings', { hints_reset: true, hints_off: false }); toast('İpuçları yeniden gösterilecek'); render(); } catch (e) { fail(e); } },
   'new-print': () => openNewPrint(),
-  'print-product': (el) => openNewPrint(+el.dataset.id),
+  'print-product': (el) => (hasPlates(productById(+el.dataset.id)) ? openSend(+el.dataset.id) : openNewPrint(+el.dataset.id)),
+  'pq-open': (el) => openSend(+el.dataset.id, el.dataset.q ? { qty: +el.dataset.q } : {}),
+  'sd-pr': (el) => { const n = el.dataset.n; SD.sel.has(n) ? SD.sel.delete(n) : SD.sel.add(n); SD.plan = null; sdRedraw(); },
+  'sd-q': (el) => { SD.qty = clamp(SD.qty + +el.dataset.d, 1, 999); const i = $('#sd-qty'); if (i) i.value = SD.qty; SD.plan = null; $('#sd-plan').innerHTML = sdPlanHTML(); sdBtn(); sdPlan(); },
+  'sd-go': () => sdGo(),
+  'sd-manual': () => { const pid = SD?.pid, q = SD?.qty; closeModal(true); SD = null; openNewPrint(pid).then(() => { const i = $('#np-qty'); if (i && q) { i.value = q; i.dispatchEvent(new Event('input', { bubbles: true })); } }); },
+  'pl-up': (el) => { const i = $('#pl-file'); i.onchange = () => { const f = i.files[0]; i.value = ''; if (f) plUpload(el.dataset.m, +el.dataset.q, f); }; i.click(); },
+  'pl-del': async (el) => { if (!el.dataset.arm) { el.dataset.arm = '1'; el.classList.add('arm'); el.title = 'Silmek için tekrar basın'; toast('Silmek için tekrar basın'); return; } try { await api('DELETE', `/api/plates/${el.dataset.id}`); const pid = S.pd.product.id; await loadPlates(pid); const p = productById(pid); if (p) p.plates = S.pdPlates.map((x) => [x.model, x.qty]); fillPlates(); toast('Dosya silindi'); } catch (e) { fail(e); } },
+  'pq-next': (el) => pqConfirm(+el.dataset.id),
+  'pa-seen': async (el) => { const id = el.dataset.id; S.paMine = true; (S.paSeen ||= new Set()).add(id); closeModal(true); S.paOpen = null; try { await api('POST', '/api/bambu/alert/dismiss', { id }); } catch (e) { fail(e); } },
+  'pa-resume': async (el) => { el.disabled = true; try { await api('POST', '/api/bambu/resume', { printer: el.dataset.n }); S.paMine = true; (S.paSeen ||= new Set()).add(el.dataset.id); closeModal(true); toast(`${el.dataset.n}: devam ettiriliyor`); setTimeout(loadBambu, 1500); } catch (e) { el.disabled = false; fail(e); } },
+  'pa-open': (el) => { const x = paAlerts().find((y) => y.name === el.dataset.n); if (x) paOpen(x.name, x.a); else toast('Uyarı artık yok'); },
+  'pq-go': async (el) => { el.disabled = true; try { await api('POST', `/api/pq/${el.dataset.id}/send`, { empty: true }); closeModal(true); toast('Gönderiliyor'); await pqRefresh(); loadJobs(); } catch (e) { el.disabled = false; fail(e); } },
+  'pq-mv': async (el) => { try { await api('POST', `/api/pq/${el.dataset.id}/move`, { d: +el.dataset.d }); await pqRefresh(); } catch (e) { fail(e); } },
+  'pq-cancel': async (el) => { if (!el.dataset.arm) { el.dataset.arm = '1'; el.classList.add('arm'); toast('Tablayı kuyruktan çıkarmak için tekrar basın'); return; } try { await api('DELETE', `/api/pq/${el.dataset.id}`); await pqRefresh(); loadProducts(); } catch (e) { fail(e); } },
+  'pq-retry': async (el) => { try { await api('POST', `/api/pq/${el.dataset.id}/retry`); toast('Kuyruğun başına eklendi; tabla boşsa başlatın'); await pqRefresh(); } catch (e) { fail(e); } },
+  'pq-dismiss': async (el) => { try { await api('DELETE', `/api/pq/${el.dataset.id}`); await pqRefresh(); } catch (e) { fail(e); } },
   'new-product': () => openProductEditor(),
   'edit-product': (el) => openProductEditor(+el.dataset.id),
   'save-product': saveProduct,
@@ -10425,6 +10450,8 @@ const ACTIONS = {
     if (type === 'bambu') {
       Object.assign(list[i], { bambu_ip: val(`[data-bambu="ip-${i}"]`), bambu_serial: val(`[data-bambu="serial-${i}"]`) });
       if (val(`[data-bambu="code-${i}"]`)) list[i].bambu_code = val(`[data-bambu="code-${i}"]`);
+      list[i].bambu_model = val(`[data-bambu="model-${i}"]`);
+      list[i].bambu_noams = $(`[data-bambu="ams-${i}"]`)?.checked === false ? '1' : '';
       if (!list[i].bambu_ip || !list[i].bambu_serial || (!list[i].bambu_code && !S.settings.printers[i].bambu_code_set)) return toast('IP, seri numarası ve erişim kodu gerekli', { bad: true });
     } else if (type === 'moonraker') {
       list[i].mr_url = val(`[data-mr="url-${i}"]`); if (val(`[data-mr="key-${i}"]`)) list[i].mr_key = val(`[data-mr="key-${i}"]`);
@@ -10903,8 +10930,9 @@ PAGES.urun = {
   async load() {
     const id = +hashQ().get('id');
     await Promise.all([S.products.length ? null : loadProducts(), loadProfit().catch(() => null), loadCategories(), S.components ? null : loadComponents(),
-      api('GET', `/api/products/${id}/detail`).then((d) => { S.pd = d; })]);
+      api('GET', `/api/products/${id}/detail`).then((d) => { S.pd = d; }), loadPlates(id).catch(() => { S.pdPlates = []; S.pdPlatesFor = id; })]);
   },
+  after() { bindPlateDrop(); },
   html() {
     const d = S.pd; if (!d) return '<p class="muted">Ürün bulunamadı.</p>';
     const p = productById(d.product.id) || d.product, st = d.stats;
@@ -10933,6 +10961,7 @@ PAGES.urun = {
         ${tile(st.good_90, '90 günde basılan (sağlam)')}${tile(fire == null ? '–' : fmtPct(fire), `fire · ${st.jobs_90} baskı`, fire > 0.1 ? 'neg' : '')}
         ${tile(pr?.r ? fmtTL(pr.r.profit) : '–', pr?.r ? `adet başı kâr · ${fmtPct(pr.r.margin)}` : 'fiyat girilmemiş')}
       </div>
+      ${platesPanelHTML(p)}
       <section class="panel" data-uisec="sec.urun.chart"><div class="panel-h"><h2>Son 12 hafta</h2><div class="pd-legend"><span><i class="lg-sold"></i>Satılan</span><span><i class="lg-printed"></i>Basılan</span></div></div>
         <div class="panel-b">${pdChart(d.weeks)}</div></section>
       <div class="two-col">
@@ -10973,6 +11002,350 @@ function pdChart(weeks) {
     </div></div>
     <details class="pd-table"><summary>Tablo olarak göster</summary><table class="tbl"><thead><tr><th>Hafta</th><th class="num">Satılan</th><th class="num">Basılan</th></tr></thead><tbody>
       ${weeks.map((w) => `<tr><td>${w.label}</td><td class="num">${w.sold}</td><td class="num">${w.printed}</td></tr>`).join('')}</tbody></table></details>`;
+}
+
+// ================================================================== BAMBU'YA DOĞRUDAN BASKI
+// Ürüne yazıcı modeli × tabla adedi başına dilimlenmiş .gcode.3mf; "Bas" penceresi planı gösterir, ilk tablayı gönderir,
+// kalanı yazıcının kuyruğuna "bekliyor" olarak girer. Sıradaki tabla yalnız "Tabla boş" onayıyla başlar.
+const PL_MAX = 6;
+const hasPlates = (p) => !!(p?.plates?.length) && (S.settings?.printers || []).some((x) => x.bambu_ip);
+const plModels = () => {
+  const m = [...new Set((S.settings?.printers || []).map(bambuModel).filter(Boolean))];
+  (S.pdPlates || []).forEach((x) => { if (!m.includes(x.model)) m.push(x.model); });
+  return m;
+};
+const filDots = (fs, sz = '') => (fs || []).length ? `<span class="fil-dots ${sz}">${fs.map((f) => `<i style="--c:${esc(f.color || '#888')}" title="Slot ${f.slot}${f.type ? ' · ' + esc(f.type) : ''}${f.g ? ` · ${f.g} g` : ''}"></i>`).join('')}</span>` : '';
+const minTxt = (m) => (m ? fmtDur(m) : '–');
+
+async function loadPlates(pid) { const r = await api('GET', `/api/products/${pid}/plates`); S.pdPlates = r.plates; S.pdPlatesFor = pid; return r.plates; }
+function platesPanelHTML(p) {
+  const models = plModels();
+  if (!(S.settings?.printers || []).some((x) => x.bambu_ip)) return `<section class="panel" id="pd-plates"><div class="panel-h"><h2>Baskı dosyaları</h2></div><div class="panel-b"><p class="muted" style="margin:0">Bambu yazıcıya Panel'den doğrudan baskı göndermek için önce <a href="#/makineler">Makineler</a>'de yazıcı bağlantısını (IP, seri no, erişim kodu) girin.</p></div></section>`;
+  const pl = S.pdPlatesFor === p.id ? S.pdPlates || [] : null;
+  const cell = (m, q) => {
+    const x = pl?.find((y) => y.model === m && y.qty === q);
+    if (S.plUp === `${m}|${q}`) return `<td><div class="plc busy"><span class="spin-sm"></span><span>okunuyor…</span></div></td>`;
+    if (!x) return `<td><button type="button" class="plc add" data-act="pl-up" data-m="${esc(m)}" data-q="${q}" data-drop-pl="${esc(m)}|${q}" aria-label="${esc(m)} · ${q} adet dosyası yükle">${icon('upload')}<span>Yükle</span></button></td>`;
+    return `<td><div class="plc on" data-drop-pl="${esc(m)}|${q}" title="${esc(x.orig_name || '')}${x.objects ? ` · tablada ${x.objects} nesne` : ''}">
+      <b>${minTxt(x.minutes)}</b><span>${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}
+      <small>${esc((x.orig_name || '').replace(/\.gcode\.3mf$/i, ''))}</small>
+      <button type="button" class="icon-btn plc-x" data-act="pl-del" data-id="${x.id}" aria-label="Dosyayı sil">${icon('x')}</button></div></td>`;
+  };
+  return `<section class="panel" id="pd-plates" data-uisec="sec.urun.plates"><div class="panel-h"><h2>Baskı dosyaları</h2><span class="muted" style="font-size:13px">yazıcı modeli × tabladaki adet · .gcode.3mf</span>${p.plates?.length ? `<span class="spacer"></span><button class="btn btn-sm btn-primary" data-act="pq-open" data-id="${p.id}">${icon('send')} Bas</button>` : ''}</div>
+    <div class="panel-b">${pl == null ? '<div class="pick-item skel" style="height:120px"></div>' : `<div class="pl-wrap"><table class="pl-grid"><thead><tr><th>Yazıcı</th>${Array.from({ length: PL_MAX }, (_, i) => `<th>${i + 1} adet</th>`).join('')}</tr></thead>
+      <tbody>${models.map((m) => `<tr><th>${esc(m)}</th>${Array.from({ length: PL_MAX }, (_, i) => cell(m, i + 1)).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="side-note" style="margin:8px 0 0">Her hücreyi doldurmak gerekmez. Dosya, seçtiğiniz satırın yazıcısı için dilimlenmiş olmalı; süre, gram ve renkler dosyadan okunur. Renkler yalnız hatırlatma: yazıcıdaki filamentle karşılaştırılmaz.</p>`}
+      <input type="file" id="pl-file" accept=".3mf" hidden></div></section>`;
+}
+function fillPlates() { const el = $('#pd-plates'); const p = productById(S.pd?.product?.id); if (el && p) el.outerHTML = platesPanelHTML(p); bindPlateDrop(); }
+function bindPlateDrop() {
+  $$('[data-drop-pl]').forEach((el) => {
+    if (el.dataset.b) return; el.dataset.b = '1';
+    el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('over'); });
+    el.addEventListener('dragleave', () => el.classList.remove('over'));
+    el.addEventListener('drop', (e) => { e.preventDefault(); el.classList.remove('over'); const f = e.dataTransfer.files?.[0]; const [m, q] = el.dataset.dropPl.split('|'); if (f) plUpload(m, +q, f); });
+  });
+}
+async function plUpload(model, qty, file) {
+  const pid = S.pd?.product?.id; if (!pid) return;
+  if (!/\.3mf$/i.test(file.name)) return toast('Dilimlenmiş .gcode.3mf dosyası seçin', { bad: true });
+  S.plUp = `${model}|${qty}`; fillPlates();
+  try {
+    const r = await api('POST', `/api/products/${pid}/plates?model=${encodeURIComponent(model)}&qty=${qty}&name=${encodeURIComponent(file.name)}`, undefined, await file.arrayBuffer());
+    const p = productById(pid), ss = Math.max(1, p?.set_size || 1);
+    const warn = [...(r.warnings || [])];
+    if (r.objects && Math.round(r.objects / ss) !== qty) warn.push(`dosyada ${r.objects} nesne var, ${qty} adetlik hücreye yüklendi`);
+    toast(`${model} · ${qty} adet dosyası eklendi${warn.length ? ' — ' + warn.join('; ') : ''}`, warn.length ? { ms: 7000 } : {});
+    await loadPlates(pid);
+    if (p) p.plates = S.pdPlates.map((x) => [x.model, x.qty]);
+  } catch (e) { toast(e.message, { bad: true, ms: 8000 }); }
+  finally { S.plUp = null; fillPlates(); }
+}
+
+// ---------- "Bas" penceresi
+let SD = null;
+async function openSend(pid, opts = {}) {
+  const p = productById(pid); if (!p) return;
+  try {
+    const [pr, pl] = await Promise.all([api('GET', '/api/pq/printers'), api('GET', `/api/products/${pid}/plates`)]);
+    const models = new Set(pl.plates.map((x) => x.model));
+    const can = pr.printers.filter((x) => models.has(x.model));
+    if (!can.length) { toast('Bu ürünün yazıcılarınız için baskı dosyası yok; ürün sayfasından ekleyin'); return openNewPrint(pid); }
+    const short = Math.max(0, (p.min_stock || 0) - Math.max(0, p.stock) - (p.in_production || 0) - (p.queued || 0));
+    const big = Math.max(...pl.plates.map((x) => x.qty));
+    const sel = opts.printer && can.some((x) => x.name === opts.printer) ? [opts.printer] : can.filter((x) => x.free).map((x) => x.name);
+    SD = { pid, qty: opts.qty || short || big, printers: pr.printers, can: new Set(can.map((x) => x.name)), sel: new Set(sel.length ? sel : [can[0].name]), plates: pl.plates, plan: null, empty: false };
+  } catch (e) { return fail(e); }
+  openModal(`<div class="modal-h"><h2>${icon('send')} Bas</h2><button class="icon-btn" data-act="close-modal" aria-label="Kapat">${icon('x')}</button></div>
+    <div class="modal-b sd" id="sd-body">${sdBody()}</div>
+    <div class="modal-f sd-f"><label class="switch sd-empty"><input type="checkbox" id="sd-empty"> <span>Tablalar boş</span></label><span class="spacer"></span>
+      <button class="btn btn-ghost" data-act="sd-manual">Elle kayıt</button><button class="btn btn-primary btn-lg" id="sd-go" data-act="sd-go" disabled>${icon('send')} Başlat</button></div>`, 'sd-modal');
+  $('#sd-empty').addEventListener('change', (e) => { SD.empty = e.target.checked; sdBtn(); });
+  sdBindQty(); sdPlan();
+}
+function sdBody() {
+  const p = productById(SD.pid);
+  const prs = SD.printers.map((x) => {
+    const has = SD.can.has(x.name), on = SD.sel.has(x.name);
+    const st = !x.online ? ['çevrimdışı', 'off'] : ['RUNNING', 'PREPARE', 'SLICING'].includes(x.state) ? [`basıyor${x.percent != null ? ` %${x.percent}` : ''}${x.remaining_min ? ` · ${fmtDur(x.remaining_min)}` : ''}`, 'run']
+      : x.state === 'PAUSE' ? ['duraklatıldı', 'run'] : x.free ? ['boşta', 'ok'] : x.bed_full ? ['tablada baskı var', 'run'] : ['meşgul', 'run'];
+    return `<button type="button" class="sd-pr${on ? ' on' : ''}${has ? '' : ' no'}" data-act="sd-pr" data-n="${esc(x.name)}" ${has ? '' : 'disabled'} aria-pressed="${on}">
+      ${printerThumb(x.name)}<span class="t"><b>${esc(x.name)}</b><small>${esc(x.model || '?')}${has ? '' : ' · dosya yok'}</small></span><span class="st st-${st[1]}">${st[0]}</span><i class="ck">${icon('check')}</i></button>`;
+  }).join('');
+  return `<div class="sd-prod">${miniThumb(p.thumbnail)}<div><b>${esc(p.name)}</b><div class="muted">rafta ${p.stock}${p.min_stock ? ` · en az ${p.min_stock}` : ''}${p.in_production ? ` · ${p.in_production} baskıda` : ''}${p.queued ? ` · ${p.queued} kuyrukta` : ''}</div></div></div>
+    <div class="sd-qty"><span>Adet</span><div class="stepper big"><button type="button" data-act="sd-q" data-d="-1" aria-label="Azalt">${icon('minus')}</button><input id="sd-qty" type="number" inputmode="numeric" min="1" max="999" value="${SD.qty}"><button type="button" data-act="sd-q" data-d="1" aria-label="Artır">${icon('plus')}</button></div></div>
+    <div class="sd-lbl">Yazıcı</div><div class="sd-prs">${prs}</div>
+    <div class="sd-lbl">Plan</div><div id="sd-plan">${sdPlanHTML()}</div>`;
+}
+function sdPlanHTML() {
+  const pl = SD.plan;
+  if (!pl) return '<div class="pick-item skel" style="height:80px"></div>';
+  if (!pl.ok) return `<p class="bad-text">${esc(pl.error)}</p>`;
+  const n = pl.plates.length;
+  return `<div class="sd-sum"><b>${pl.target} adet → ${pl.split.join(' + ')}</b> = ${n} tabla · ~${fmtDur(pl.makespan)}${pl.printers.length > 1 ? ' (paralel)' : ''} · ${fmtGram(pl.grams)}${pl.extra ? ` <span class="tag tag-warn">+${pl.extra} fazla basılacak</span>` : ''}</div>
+    ${pl.printers.map((b) => { const pr = SD.printers.find((x) => x.name === b.name); return `<div class="sd-pp"><div class="sd-pp-h"><b>${esc(b.name)}</b><span class="muted">${b.plates.length} tabla · ${fmtDur(b.minutes)}${b.queued_before ? ` · önce ${fmtDur(b.queued_before)} iş var` : ''}</span></div>
+      <ol>${b.plates.map((x, k) => `<li><span class="q">${x.qty} adet</span><span class="muted">${minTxt(x.minutes)} · ${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}<span class="tag ${k === 0 && pr?.free && !b.queued_before ? 'tag-ok' : 'tag-mute'}">${k === 0 && pr?.free && !b.queued_before ? 'hemen başlar' : 'sırada'}</span></li>`).join('')}</ol></div>`; }).join('')}`;
+}
+let sdT = 0;
+function sdPlan() {
+  clearTimeout(sdT);
+  sdT = setTimeout(async () => {
+    const want = JSON.stringify([SD.qty, [...SD.sel]]);
+    try { const r = await api('POST', '/api/pq/plan', { product_id: SD.pid, qty: SD.qty, printers: [...SD.sel] }); if (SD && want === JSON.stringify([SD.qty, [...SD.sel]])) SD.plan = r; }
+    catch (e) { if (SD) SD.plan = { ok: false, error: e.message }; }
+    const el = $('#sd-plan'); if (el) el.innerHTML = sdPlanHTML(); sdBtn();
+  }, 150);
+}
+function sdBtn() { const b = $('#sd-go'); if (b) b.disabled = !(SD?.plan?.ok && SD.empty && SD.sel.size); }
+function sdRedraw() { const el = $('#sd-body'); if (!el) return; el.innerHTML = sdBody(); sdBindQty(); sdPlan(); }
+function sdBindQty() {
+  const i = $('#sd-qty'); if (!i || i.dataset.b) return; i.dataset.b = '1';
+  i.addEventListener('input', () => { SD.qty = clamp(Math.round(+i.value || 1), 1, 999); SD.plan = null; $('#sd-plan').innerHTML = sdPlanHTML(); sdBtn(); sdPlan(); });
+}
+async function sdGo() {
+  const b = $('#sd-go'); if (!SD?.empty) return; b.disabled = true;
+  try {
+    const r = await api('POST', '/api/pq/start', { product_id: SD.pid, qty: SD.qty, printers: [...SD.sel], empty: true });
+    closeModal(true); SD = null;
+    const msg = [`${r.plan.plates.length} tabla planlandı`, r.sent.length ? `${r.sent.length} yazıcıya gönderiliyor` : 'yazıcılar meşgul, sıraya girdi', r.queued.length ? `${r.queued.length} tabla bekliyor` : ''].filter(Boolean).join(' · ');
+    toast(r.errors.length ? `${msg}. ${r.errors.join('; ')}` : msg, { action: 'Kuyruk', onAction: () => { location.hash = '#/kuyruk'; }, bad: !!r.errors.length, ms: 8000 });
+    await Promise.all([loadJobs(), loadProducts()]); render();
+  } catch (e) { b.disabled = false; fail(e); }
+}
+
+// ---------- Kuyruk ekranı
+async function pqLoad() { S.pq = await api('GET', '/api/pq'); }
+function pqCurHTML(pr, c) {
+  const live = ['RUNNING', 'PREPARE', 'PAUSE', 'SLICING'].includes(pr.state);
+  const head = `<div class="pq-prod">${miniThumb(c.plate_thumb || c.thumbnail)}<div class="grow"><b>${esc(c.product_name)}</b><span>${c.qty} adet</span></div>${filDots(c.filaments, 'lg')}</div>`;
+  if (c.status === 'sending') return `<div class="pq-cur st-send">${head}<div class="pq-state"><span class="spin-sm"></span> Gönderiliyor…</div></div>`;
+  const al = pr.state === 'PAUSE' || pr.state === 'FAILED' ? (S.bambu?.printers || []).find((x) => x.name === pr.name)?.alert : null;
+  if (c.status === 'printing' && al) {
+    return `<div class="pq-cur st-pause">${head}<div class="pq-alert"><div class="pq-mini">${paMini(al)}</div><div class="grow"><b>${esc(PA_HEAD[al.level] || 'Duraklatıldı')}${al.slot ? ` · ${al.unit === 'lite' ? 'AMS Lite' : al.unit === 'box' ? `AMS ${al.ams || 1}` : 'Yan makara'} yuva ${al.slot}` : ''}</b><span>${esc(al.text)}</span></div></div>
+      <button class="btn btn-xl" data-act="pa-open" data-n="${esc(pr.name)}">Ayrıntı</button></div>`;
+  }
+  if (c.status === 'printing') {
+    const prep = pr.state === 'PREPARE' || !c.job?.bambu_task;
+    const pct = prep ? 0 : (pr.percent ?? c.job?.bambu_percent ?? 0);
+    return `<div class="pq-cur st-run">${head}<div class="pq-bar"><i style="width:${pct}%"></i></div>
+      <div class="pq-state"><b class="pq-pct">${prep ? 'Hazırlanıyor' : `%${pct}`}</b><span>${prep ? 'ısınma · kalibrasyon' : pr.state === 'PAUSE' ? 'duraklatıldı' : pr.remaining_min ? `${fmtDur(pr.remaining_min)} kaldı · bitiş ${fmtClock(nowS() + pr.remaining_min * 60)}` : ''}</span></div></div>`;
+  }
+  // bitti: sonuç (stoğa ekle) bekliyor
+  return `<div class="pq-cur st-done">${head}<div class="pq-state"><b class="pq-pct">${icon('check')} Bitti</b><span>${live ? 'yazıcı başka işe geçti' : 'tablayı alın'}</span></div>
+    ${c.job_id ? `<button class="btn btn-ok btn-xl" data-act="job-result" data-id="${c.job_id}">${icon('check')} Tamamlandı — stoğa ekle</button>` : ''}</div>`;
+}
+function pqCardHTML(pr) {
+  const c = pr.current, w = pr.waiting, live = ['RUNNING', 'PREPARE', 'PAUSE', 'SLICING'].includes(pr.state);
+  const canStart = w.length && pr.online && !live && (!c || c.status === 'finished');
+  const startBtn = !w.length ? '' : canStart ? `<button class="btn btn-primary btn-xl" data-act="pq-next" data-id="${w[0].id}">${icon('play')} Tabla boşaltıldı, başlat</button>`
+    : `<button class="btn btn-xl" disabled>${!pr.online ? 'Yazıcı çevrimdışı' : 'Yazıcı basıyor — bitince başlatın'}</button>`;
+  const st = !pr.online ? ['çevrimdışı', 'off'] : pr.state === 'PAUSE' ? ['duraklatıldı', 'run'] : pr.state === 'FAILED' ? ['hata', 'off'] : live ? ['basıyor', 'run'] : ['boşta', 'ok'];
+  return `<article class="pq-card">
+    <header class="pq-h">${printerThumb(pr.name)}<div class="grow"><b>${esc(pr.name)}</b><small>${esc(pr.model || '')}</small></div><span class="pq-st st-${st[1]}">${st[0]}</span></header>
+    ${c ? pqCurHTML(pr, c) : pr.failed ? `<div class="pq-cur st-fail"><div class="pq-prod">${miniThumb(pr.failed.plate_thumb || pr.failed.thumbnail)}<div class="grow"><b>${esc(pr.failed.product_name)}</b><span>${pr.failed.qty} adet · başarısız</span></div></div>
+        <p class="pq-err">${esc(pr.failed.error || 'Baskı tamamlanmadı')} · stok değişmedi</p>
+        <div class="pq-row2"><button class="btn btn-xl" data-act="pq-retry" data-id="${pr.failed.id}">${icon('refresh')} Tekrar bas</button><button class="btn btn-ghost btn-xl" data-act="pq-dismiss" data-id="${pr.failed.id}">Kapat</button></div></div>`
+      : `<div class="pq-cur st-idle"><span class="muted">${pr.online ? (live ? `Yazıcıda Panel dışından bir baskı var${pr.file ? `: ${esc(pr.file)}` : ''}` : 'Boşta') : 'Bağlantı yok'}</span></div>`}
+    ${pr.pending.map((x) => `<div class="pq-pend">${icon('check')}<span class="grow">${esc(x.product_name)} · ${x.qty} adet bitti</span><button class="btn btn-sm btn-ok" data-act="job-result" data-id="${x.job_id}">Stoğa ekle</button></div>`).join('')}
+    ${startBtn}
+    ${w.length ? `<div class="pq-wl"><div class="pq-lbl">Sırada · ${w.length} tabla · ${fmtDur(w.reduce((a, x) => a + (x.minutes || 0), 0))}</div><ol>${w.map((x, k) => `<li>
+        <span class="n">${k + 1}</span><span class="grow"><b>${esc(x.product_name)}</b><small>${x.qty} adet · ${minTxt(x.minutes)}</small></span>${filDots(x.filaments)}
+        <span class="pq-ord"><button class="icon-btn" data-act="pq-mv" data-id="${x.id}" data-d="-1" ${k ? '' : 'disabled'} aria-label="Yukarı">${icon('chevron-down')}</button><button class="icon-btn" data-act="pq-mv" data-id="${x.id}" data-d="1" ${k < w.length - 1 ? '' : 'disabled'} aria-label="Aşağı">${icon('chevron-down')}</button><button class="icon-btn" data-act="pq-cancel" data-id="${x.id}" aria-label="İptal">${icon('x')}</button></span></li>`).join('')}</ol></div>` : ''}
+  </article>`;
+}
+function pqHTML() {
+  const d = S.pq;
+  if (!d) return '<div class="pick-item skel" style="height:240px"></div>';
+  if (!d.printers.length) return `<div class="empty"><p>Bambu bağlantısı olan yazıcı yok.</p><a class="btn" href="#/makineler">${icon('gear')} Yazıcı bağla</a></div>`;
+  const RS = { done: ['Tamamlandı', 'ok'], failed: ['Başarısız', 'bad'], cancelled: ['İptal', 'mute'] };
+  return `<div class="pq-grid">${d.printers.map(pqCardHTML).join('')}</div>
+    ${d.history.length ? `<section class="panel pq-hist"><div class="panel-h"><h2>Kayıt</h2><span class="muted" style="font-size:13px">son ${d.history.length} tabla</span></div><div class="panel-b"><ul class="lst">${d.history.map((h) => `<li>${miniThumb(h.plate_thumb || h.thumbnail)}<div class="grow"><div class="t">${esc(h.product_name)} · ${h.qty} adet${h.status === 'done' && h.good != null && h.good !== h.qty ? ` → ${h.good} sağlam` : ''}</div>
+      <div class="s">${esc(h.printer)}${h.sent_at ? ` · ${fmtWhen(h.sent_at)}` : ''}${h.sent_at && h.finished_at && h.finished_at > h.sent_at ? ` → ${fmtClock(h.finished_at)}` : ''}${h.error ? ` · ${esc(h.error)}` : ''}</div></div>
+      <span class="tag tag-${RS[h.status]?.[1] || 'mute'}">${RS[h.status]?.[0] || h.status}</span></li>`).join('')}</ul></div></section>` : ''}`;
+}
+async function pqRefresh() { try { await pqLoad(); const el = $('#pq-root'); if (el) el.innerHTML = pqHTML(); } catch { /* sessiz */ } }
+function pqConfirm(qid) {
+  const x = S.pq?.printers.flatMap((p) => p.waiting.map((w) => ({ ...w, printer: p.name }))).find((w) => w.id === qid); if (!x) return;
+  openModal(`<div class="modal-b pq-ask"><div class="pq-ask-ic">${icon('alert')}</div><h2>Tabla boş mu?</h2>
+      <p><b>${esc(x.printer)}</b> · ${esc(x.product_name)}, ${x.qty} adet</p><p class="muted">Tablada baskı varken başlatmak nozulu çarptırır.</p>
+      <button class="btn btn-primary btn-xl" data-act="pq-go" data-id="${qid}">${icon('check')} Evet, tabla boş — başlat</button>
+      <button class="btn btn-ghost btn-xl" data-act="close-modal">Vazgeç</button></div>`, 'narrow');
+}
+PAGES.kuyruk = {
+  title: () => 'Baskı kuyruğu',
+  async load() { await Promise.all([pqLoad(), S.products.length ? null : loadProducts()]); },
+  html() { return `<div id="pq-root">${pqHTML()}</div>`; },
+  after() {
+    clearInterval(S.pqT);
+    S.pqT = setInterval(() => { if (route() !== 'kuyruk') return clearInterval(S.pqT); if (!document.hidden && !$('#modal-root .modal')) pqRefresh(); }, 4000);
+  },
+};
+
+// ================================================================== YAZICI DURAKLAMA / HATA PENCERESİ
+// Sunucu (hata.py) yazıcının raporundan sebebi çıkarır: hangi AMS / AMS Lite / yan makara, hangi yuva, ne oldu.
+// Pencere "Baskı bitti" gibi açılır; bir cihazda "Gördüm" ya da "Devam ettir" denince hepsinde kapanır.
+const PA_GRAY = ['#b0b5bd', '#8d939b', '#c9cdd3', '#6f757e'];
+const PA_RED = '#FF6B5E';
+const paCol = (a, i) => (a.colors?.[i] || PA_GRAY[i]);
+const paRot = (k) => ({ spin: '<animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="5s" repeatCount="indefinite"/>',
+  fast: '<animateTransform attributeName="transform" type="rotate" from="0" to="360" dur=".8s" repeatCount="indefinite"/>',
+  jam: '<animateTransform attributeName="transform" type="rotate" values="-7;7;-7" dur=".3s" repeatCount="indefinite"/>',
+  rev: '<animateTransform attributeName="transform" type="rotate" values="0;-30;-22;-30;0" dur="1.5s" repeatCount="indefinite"/>' })[k] || '';
+const paAnim = (a, hit) => (!hit ? '' : a.scene.mode === 'empty' ? 'fast' : a.scene.mode === 'tangle' || a.scene.mode === 'jam' ? 'jam' : a.scene.mode === 'back' ? 'rev' : 'spin');
+function paTangle(x, y) { return `<g class="pa-shake"><path d="M${x - 22} ${y} q7 -12 14 0 t14 0 t14 0" fill="none" stroke="${PA_RED}" stroke-width="3.5"/><path d="M${x - 15} ${y + 9} q7 -12 14 0 t14 0" fill="none" stroke="${PA_RED}" stroke-width="3.5"/></g>`; }
+// AMS Lite (A1): fotoğraftaki gibi; 1 sol üst, 2 sol alt, 3 sağ alt, 4 sağ üst. 400×400 çizim
+const PA_LITE = { 1: { x: 96, y: 112, r: 58, side: -1, back: true }, 4: { x: 304, y: 108, r: 57, side: 1, back: true }, 2: { x: 106, y: 272, r: 70, side: -1 }, 3: { x: 294, y: 274, r: 70, side: 1 } };
+function paHoles(R) {
+  let h = '';
+  for (let ring = 0; ring < 4; ring++) { const rr = R * (0.42 + ring * 0.15), n = 10 + ring * 5; for (let k = 0; k < n; k++) { const t = (k / n) * Math.PI * 2 + ring * 0.3; h += `<circle cx="${(Math.cos(t) * rr).toFixed(1)}" cy="${(Math.sin(t) * rr).toFixed(1)}" r="${(R * 0.035).toFixed(1)}" fill="#5d636c"/>`; } }
+  return h;
+}
+function paLite(a) {
+  const hub = { x: 200, y: 196 }, order = [1, 4, 2, 3];
+  const st = (i) => { const hit = a.slot === i && !!a.scene.mode; return { hit, empty: hit && a.scene.mode === 'empty', back: hit && a.scene.mode === 'back', anim: paAnim(a, hit) }; };
+  const spool = (i) => {
+    const p = PA_LITE[i], s = st(i), R = p.r, rx = R * 0.48, depth = R * 0.78, dir = -p.side, far = p.x + dir * depth;
+    const fil = s.empty ? '#3a3e46' : paCol(a, i - 1), fr = s.empty ? R * 0.4 : R * 0.86, x0 = Math.min(p.x, far), w = Math.abs(far - p.x);
+    return `<ellipse cx="${far}" cy="${p.y}" rx="${rx}" ry="${R}" fill="#7a8089"/><ellipse cx="${far}" cy="${p.y}" rx="${rx * fr / R}" ry="${fr}" fill="${fil}"/>
+      <rect x="${x0}" y="${p.y - fr}" width="${w}" height="${fr * 2}" fill="${fil}"/>${s.empty ? '' : `<rect x="${x0}" y="${p.y - fr}" width="${w}" height="${fr * 2}" fill="url(#pa-sh${dir > 0 ? 'R' : 'L'})"/>`}
+      <g transform="translate(${p.x} ${p.y}) scale(${rx / R} 1)"><circle r="${R}" fill="#9aa0a8"/><circle r="${R}" fill="none" stroke="#7a8089" stroke-width="4"/><g>${paHoles(R)}${paRot(s.anim)}</g><circle r="${R * 0.22}" fill="#c4c8ce"/><circle r="${R * 0.12}" fill="#5d636c"/></g>
+      ${s.hit ? `<ellipse class="pa-pulse" cx="${(p.x + far) / 2}" cy="${p.y}" rx="${rx + depth / 2 + 10}" ry="${R + 10}" fill="none" stroke="${PA_RED}" stroke-width="4"/>` : ''}`;
+  };
+  const feeder = (i) => {
+    const p = PA_LITE[i], s = st(i), fx = hub.x + (p.x - hub.x) * 0.42, fy = hub.y + (p.y - hub.y) * 0.42, tx = fx + (p.side < 0 ? -10 : 10);
+    const tube = `M${fx} ${fy - 10} C ${fx} ${fy - 70}, ${200 + p.side * 30} 48, ${200 + p.side * 14} 8`;
+    const act = a.slot === i;
+    return `<path d="${tube}" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="9" stroke-linecap="round"/><path d="${tube}" fill="none" stroke="#4a4f58" stroke-width="2"/>
+      ${act && !s.empty ? `<path d="${tube}" fill="none" stroke="${paCol(a, i - 1)}" stroke-width="3.5" class="${s.back ? 'pa-back' : ''}"/>` : ''}
+      <g class="${s.back ? 'pa-tug' : ''}"><rect x="${fx - 15}" y="${fy - 13}" width="30" height="26" rx="7" fill="#5b616c"/><circle cx="${tx}" cy="${fy}" r="7" fill="#F28C28" stroke="#b5601a" stroke-width="2"/></g>
+      <circle cx="${fx - p.side * 9}" cy="${fy + 8}" r="3.5" fill="${s.hit ? PA_RED : '#4FBF80'}" class="${s.hit ? 'pa-blink' : ''}"/>
+      <text x="${p.x + p.side * (p.r * 0.75 + 8)}" y="${p.y + p.r + 2}" class="pa-lbl" text-anchor="middle">${i}</text>`;
+  };
+  const arms = [1, 2, 3, 4].map((i) => `<path d="M${hub.x} ${hub.y} L${PA_LITE[i].x} ${PA_LITE[i].y}" stroke="#6b717a" stroke-width="20" stroke-linecap="round"/>`).join('');
+  const tag = a.slot && a.scene.mode ? (() => { const t = `yuva ${a.slot} · ${{ empty: 'boş', tangle: 'dolanmış', back: 'geri çekilemedi', jam: 'takıldı' }[a.scene.mode] || 'sorun'}`, w = t.length * 7.6 + 20, p = PA_LITE[a.slot]; const x = Math.max(8, Math.min(392 - w, p.x - w / 2)); return `<rect x="${x}" y="${p.back ? 6 : 364}" width="${w}" height="26" rx="13" fill="${PA_RED}"/><text x="${x + w / 2}" y="${(p.back ? 6 : 364) + 17.5}" class="pa-tag" text-anchor="middle">${t}</text>`; })() : '';
+  return `<defs><linearGradient id="pa-shL" x1="0" x2="1"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset=".5" stop-color="#fff" stop-opacity=".12"/><stop offset="1" stop-color="#000" stop-opacity=".1"/></linearGradient><linearGradient id="pa-shR" x1="1" x2="0"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset=".5" stop-color="#fff" stop-opacity=".12"/><stop offset="1" stop-color="#000" stop-opacity=".1"/></linearGradient></defs>
+    <ellipse cx="200" cy="384" rx="110" ry="10" fill="rgba(0,0,0,.25)"/><path d="M182 200 L170 380 L230 380 L218 200 Z" fill="#50555d"/>${arms}<circle cx="200" cy="196" r="30" fill="#6b717a" stroke="#50555d" stroke-width="5"/><circle cx="200" cy="196" r="11" fill="#50555d"/>
+    ${order.map(spool).join('')}${order.map(feeder).join('')}${a.scene.mode === 'tangle' && a.slot ? paTangle(PA_LITE[a.slot].x + PA_LITE[a.slot].side * 12, PA_LITE[a.slot].y - PA_LITE[a.slot].r - 16) : ''}${tag}`;
+}
+function paSpool(cx, cy, r, c, anim) {
+  return `<g transform="translate(${cx} ${cy})"><g><circle r="${r}" fill="${c}" stroke="#3a3e46" stroke-width="5"/><circle r="${r * .34}" fill="#15171b" stroke="#3a3e46" stroke-width="3"/><rect x="-2" y="${-r + 3}" width="4" height="${r * .45}" fill="rgba(0,0,0,.28)"/>${paRot(anim)}</g></g>`;
+}
+// kutu AMS (P1S / P2S / X1): dört yuva yan yana
+function paBox(a) {
+  return `<rect x="14" y="112" width="210" height="102" rx="14" fill="#2b2f36" stroke="#3a3e46"/><rect x="14" y="104" width="210" height="16" rx="8" fill="#353a42"/><text x="24" y="234" class="pa-lbl">AMS ${a.ams || 1}</text>
+    ${[0, 1, 2, 3].map((i) => { const hit = a.slot === i + 1 && !!a.scene.mode, x = 40 + i * 50;
+      return `${paSpool(x, 152, 20, hit && a.scene.mode === 'empty' ? 'none' : paCol(a, i), paAnim(a, hit) || 'spin')}${hit ? `<circle class="pa-pulse" cx="${x}" cy="152" r="27" fill="none" stroke="${PA_RED}" stroke-width="3"/>` : ''}<rect x="${x - 10}" y="186" width="20" height="4" rx="2" fill="${hit ? PA_RED : '#4FBF80'}" class="${hit ? 'pa-blink' : ''}"/><text x="${x}" y="206" class="pa-lbl" text-anchor="middle">${i + 1}</text>${hit && a.scene.mode === 'tangle' ? paTangle(x, 120) : ''}`; }).join('')}`;
+}
+function paExt(a) {
+  return `<rect x="58" y="80" width="10" height="140" rx="4" fill="#3a3e46"/>${paSpool(96, 122, 34, a.scene.mode === 'empty' ? 'none' : paCol(a, 0), paAnim(a, true) || 'spin')}<circle class="pa-pulse" cx="96" cy="122" r="42" fill="none" stroke="${PA_RED}" stroke-width="3"/><text x="40" y="246" class="pa-lbl">yan makara</text>`;
+}
+function paHead(x, y, st) {
+  return `<rect x="${x - 30}" y="${y - 26}" width="60" height="46" rx="9" fill="#3a3e46"/>
+    ${st === 'cover' ? `<rect x="${x - 26}" y="${y - 22}" width="52" height="38" rx="6" fill="#1d2025" stroke="${PA_RED}" stroke-width="2" class="pa-blink"/><g class="pa-fall"><rect x="${x - 30}" y="${y - 26}" width="60" height="46" rx="9" fill="#5b616c"/></g>` : ''}
+    <path d="M${x - 8} ${y + 20} h16 l-8 14z" fill="${st === 'clog' ? PA_RED : '#8c919a'}"/>
+    ${st === 'clog' ? `<circle class="pa-pulse" cx="${x}" cy="${y + 30}" r="12" fill="none" stroke="${PA_RED}" stroke-width="3"/><circle cx="${x}" cy="${y + 40}" r="3" fill="${PA_RED}" class="pa-drop"/>` : ''}
+    ${st === 'cut' ? `<g class="pa-shake"><path d="M${x + 30} ${y - 18} l18 -8 v16z" fill="${PA_RED}"/></g><circle class="pa-pulse" cx="${x + 36}" cy="${y - 14}" r="16" fill="none" stroke="${PA_RED}" stroke-width="3"/>` : ''}
+    ${st === 'stuck' ? `<circle class="pa-pulse" cx="${x}" cy="${y - 4}" r="36" fill="none" stroke="${PA_RED}" stroke-width="3"/>` : ''}`;
+}
+function paBed(y, st) {
+  return `<rect x="230" y="${y}" width="190" height="10" rx="3" fill="${st === 'none' ? 'none' : '#8c919a'}" stroke="${st === 'none' ? PA_RED : 'none'}" ${st === 'none' ? 'stroke-dasharray="6 5"' : ''} stroke-width="2"/>
+    ${st === 'spag' ? `<g class="pa-shake"><path d="M260 ${y} c10 -30 20 10 30 -20 s20 25 30 -10 s15 20 25 -15 s20 10 30 -5" fill="none" stroke="#FFD27A" stroke-width="3"/></g>` : ''}
+    ${st === 'layer' ? `<rect x="240" y="${y - 4}" width="170" height="4" fill="#FFD27A" opacity=".5"/><g class="pa-scan"><rect x="236" y="${y - 30}" width="4" height="28" fill="#9EC3FF"/></g>` : ''}
+    ${st === 'hot' ? `<rect class="pa-pulse" x="230" y="${y}" width="190" height="10" rx="3" fill="${PA_RED}"/><path d="M280 ${y - 8} q5 -10 0 -20 M325 ${y - 8} q5 -10 0 -20 M370 ${y - 8} q5 -10 0 -20" stroke="${PA_RED}" stroke-width="3" fill="none" class="pa-blink"/>` : ''}
+    ${st === 'none' ? `<text x="325" y="${y + 32}" class="pa-tagr" text-anchor="middle">plaka yok</text>` : ''}`;
+}
+function paScene(a) {
+  const sc = a.scene || {};
+  if (a.unit === 'lite' && !sc.at && !sc.bed) return `<svg viewBox="0 0 400 400" role="img" aria-label="${esc(a.text)}">${paLite(a)}</svg>`;
+  if (sc.at === 'gcode') {
+    const c = paCol(a, 0);
+    return `<svg viewBox="0 0 480 220" role="img" aria-label="Filament değiştirme"><g class="pa-swap"><circle cx="110" cy="110" r="52" fill="${c}" stroke="#3a3e46" stroke-width="7"/><circle cx="110" cy="110" r="17" fill="#15171b"/></g>
+      <path d="M180 110 h150" stroke="#9EC3FF" stroke-width="4" class="pa-flow"/><path d="M322 98 l14 12 -14 12" fill="none" stroke="#9EC3FF" stroke-width="4"/>
+      ${paHead(400, 96, '')}<text x="400" y="170" class="pa-lblb" text-anchor="middle">${a.layer ? `katman ${a.layer}${a.total_layers ? ` / ${a.total_layers}` : ''}` : 'dosyadaki duraklatma'}</text></svg>`;
+  }
+  const unit = a.unit === 'lite' ? `<g transform="translate(4 16) scale(.6)">${paLite(a)}</g>` : a.unit === 'box' ? paBox(a) : a.unit === 'ext' ? paExt(a) : '';
+  const from = a.unit === 'lite' ? [124, 21] : a.unit === 'ext' ? [96, 86] : [40 + ((a.slot || 1) - 1) * 50, 112];
+  const tc = a.slot ? paCol(a, a.slot - 1) : paCol(a, 0);
+  const tube = unit ? `<path d="M${from[0]} ${from[1]} C ${from[0] + 60} 30, 250 30, 322 52" fill="none" stroke="${tc}" stroke-width="5" stroke-linecap="round" class="${sc.mode === 'back' ? 'pa-back' : 'pa-dim'}"/>` : '';
+  const door = sc.at === 'door' ? `<rect x="440" y="30" width="6" height="200" fill="#3a3e46"/><g class="pa-door"><rect x="446" y="30" width="30" height="200" fill="#5b616c" opacity=".6"/></g>` : '';
+  return `<svg viewBox="0 0 480 270" role="img" aria-label="${esc(a.text)}">${unit}${tube}${paHead(322, 78, sc.at)}${paBed(214, sc.bed)}${door}</svg>`;
+}
+function paMini(a) { // kuyruk kartı: küçük çizim
+  if (a.unit === 'lite') {
+    const pos = { 1: [26, 26], 4: [66, 24], 2: [28, 66], 3: [64, 68] };
+    return `<svg viewBox="0 0 92 92" aria-hidden="true"><path d="M46 46 L26 26 M46 46 L66 24 M46 46 L28 66 M46 46 L64 68" stroke="#7a8089" stroke-width="6" stroke-linecap="round"/>${[1, 4, 2, 3].map((i) => { const [x, y] = pos[i], hit = a.slot === i && a.scene?.mode; return `<circle cx="${x}" cy="${y}" r="15" fill="${hit && a.scene.mode === 'empty' ? 'none' : paCol(a, i - 1)}" stroke="${hit ? PA_RED : '#9aa0a8'}" stroke-width="${hit ? 4 : 3}" class="${hit ? 'pa-blink' : ''}"/><circle cx="${x}" cy="${y}" r="4" fill="#5d636c"/>`; }).join('')}<circle cx="46" cy="46" r="7" fill="#6b717a"/></svg>`;
+  }
+  if (a.unit === 'box') return `<svg viewBox="0 0 92 92" aria-hidden="true"><rect x="2" y="24" width="88" height="48" rx="9" fill="#2b2f36"/>${[0, 1, 2, 3].map((i) => { const hit = a.slot === i + 1; return `<circle cx="${14 + i * 21}" cy="48" r="9" fill="${hit && a.scene?.mode === 'empty' ? 'none' : paCol(a, i)}" stroke="${hit ? PA_RED : '#5d636c'}" stroke-width="${hit ? 3.5 : 2.5}" class="${hit ? 'pa-blink' : ''}"/>`; }).join('')}</svg>`;
+  return `<span class="pa-mini-ic">${icon(a.kind === 'gcode' ? 'spool' : 'alert')}</span>`;
+}
+const PA_HEAD = { warn: 'Duraklatıldı', bad: 'Hata', info: 'Duraklatıldı', gc: 'Filament değiştirme zamanı' };
+function paWhere(a) {
+  const w = [];
+  if (a.unit === 'lite') w.push(`AMS Lite${a.ams > 1 ? ' ' + a.ams : ''}`); else if (a.unit === 'box') w.push(`AMS ${a.ams || 1}`); else if (a.unit === 'ext') w.push('Yan makara');
+  if (a.slot) w.push(`Yuva ${a.slot}`);
+  const at = { clog: 'Nozul', stuck: 'Kafa', cut: 'Kesici', cover: 'Kafa kapağı', door: 'Kapı' }[a.scene?.at]; if (at) w.push(at);
+  if (a.scene?.bed) w.push('Tabla');
+  if (a.kind === 'gcode' && a.layer) w.push(`Katman ${a.layer}${a.total_layers ? ' / ' + a.total_layers : ''}`);
+  return w;
+}
+function paHTML(pr, a) {
+  const can = a.state === 'PAUSE' && a.level !== 'bad';
+  return `<div class="pa" data-alert="${esc(a.id)}"><div class="pa-h pa-${a.level}"><span class="pa-lamp"></span><div><b>${esc(pr)} · ${PA_HEAD[a.level] || 'Duraklatıldı'}</b><small>${esc(a.code || (a.kind === 'user' ? 'kod yok' : ''))}</small></div><button class="icon-btn pa-x" data-act="pa-seen" data-id="${esc(a.id)}" aria-label="Kapat">${icon('x')}</button></div>
+    <div class="pa-b">${a.unit || a.scene?.at || a.scene?.bed ? `<div class="pa-art">${paScene(a)}</div>` : ''}
+      <div class="pa-msg">${a.slot && a.unit ? `${a.unit === 'lite' ? 'AMS Lite' : a.unit === 'box' ? `AMS ${a.ams || 1}` : 'Yan makara'} · Yuva ${a.slot}: ` : ''}${esc(a.text)}</div>
+      ${paWhere(a).length ? `<div class="pa-where">${paWhere(a).map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : ''}
+      ${a.steps?.length ? `<ol class="pa-steps">${a.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+      ${/[0-9A-F]{4}-/.test(a.code || '') ? `<p class="pa-code">${esc(a.code)} · <a href="https://wiki.bambulab.com/en/hms/home" target="_blank" rel="noopener">Bambu'da ayrıntı</a></p>` : ''}</div>
+    <div class="pa-f">${can ? `<button class="btn btn-primary btn-xl" data-act="pa-resume" data-n="${esc(pr)}" data-id="${esc(a.id)}">${icon('play')} Yazıcıda devam ettir</button><button class="btn btn-xl" data-act="pa-seen" data-id="${esc(a.id)}">Gördüm</button>`
+      : `<button class="btn btn-primary btn-xl pa-full" data-act="pa-seen" data-id="${esc(a.id)}">Gördüm</button>`}</div></div>`;
+}
+function soundAlarm() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); const t = audioCtx.currentTime + 0.02;
+    [0, 0.5].forEach((r) => { tone(t + r, 880, 0.18, 'square', 0.08); tone(t + r + 0.2, 622, 0.24, 'square', 0.08); });
+  } catch { /* ses yok */ }
+}
+const paAlerts = () => (S.bambu?.printers || []).filter((p) => p.alert).map((p) => ({ name: p.name, a: p.alert }));
+function paOpen(name, a) {
+  S.paOpen = a.id;
+  openModal(paHTML(name, a), 'pa-modal', () => { S.paOpen = null; });
+}
+function paSync() {
+  const list = paAlerts().filter((x) => !x.a.seen), ids = new Set(list.map((x) => x.a.id));
+  const open = $('#modal-root [data-alert]');
+  if (open && !ids.has(open.dataset.alert)) {
+    S.paOpen = null; closeModal(true);
+    if (!S.paMine) toast('Yazıcı devam etti ya da uyarı başka bir cihazda kapatıldı');
+    S.paMine = false; return;
+  }
+  if (open) {   // aynı uyarı: kod / yuva aynı; yalnız katman gibi bilgiler değişebilir
+    return;
+  }
+  if ($('#modal-root .modal') || S.promptOpen) return;
+  const x = list.find((y) => !(S.paSeen ||= new Set()).has(y.a.id)); if (!x) return;
+  S.paSeen.add(x.a.id);
+  if (!(S.paSound ||= new Set()).has(x.a.id)) { S.paSound.add(x.a.id); soundAlarm(); }
+  paOpen(x.name, x.a);
 }
 
 // ================================================================== BUYBOX
@@ -11498,7 +11871,7 @@ document.addEventListener('click', (e) => {
 // ================================================================== polling
 async function loadBambu() {
   try { S.bambu = await api('GET', '/api/bambu'); } catch { S.bambu = null; }
-  renderBambuEvents(); renderPBar(); fillHeat(); npBambuSync();
+  renderBambuEvents(); renderPBar(); fillHeat(); npBambuSync(); paSync();
 }
 // Pencere açıkken yazıcıdaki dosya okunursa: nesneler tanınıp baskı kendiliğinden başladıysa pencere kapanır; tanınmadıysa
 // tabladaki nesne adları pencereye eklenir (dosya okuması baskının ilk dakikasında biter, pencere ondan önce açılmış olabilir)
@@ -11653,8 +12026,8 @@ function printerStates() {
     if (hasLink(p)) {
       if (!st || st.online === false) { o.s = 'off'; o.note = st?.connecting ? 'bağlanıyor' : (st?.error || 'bağlantı yok'); return o; }
       o.file = st.file || '';
-      if (st.error_code || st.state === 'FAILED') { o.s = 'err'; o.ack = !!st.err_ack; o.nid = st.err_nid || null; }
-      else if (st.state === 'PAUSE') o.s = 'paused';
+      if (st.state === 'FAILED') { o.s = 'err'; o.ack = !!st.err_ack; o.nid = st.err_nid || null; }
+      else if (st.state === 'PAUSE') { o.s = 'paused'; o.note = st.alert?.text || ''; o.alert = st.alert || null; }
       else if (BB_ACTIVE.has(st.state)) { o.s = 'run'; o.pct = st.percent ?? null; o.rem = st.remaining_min ?? null; o.prep = st.state === 'PREPARE' || st.state === 'SLICING'; }
       o.heat = heatLevel(st.temps); o.temps = st.temps || null;
       return o;
