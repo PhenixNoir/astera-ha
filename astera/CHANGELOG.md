@@ -1,5 +1,12 @@
 # Sürüm notları
 
+## 1.16.23
+- Renk eşleme: Bas penceresinde ve Yeni baskı'da AMS / AMS Lite çizimi; dosyadaki renkleri makaralara sürükle-bırak ya da dokun-dokun ile eşle, en yakın renk otomatik eşlenir. Renk adları ürünün Renkler kaydından, yuvalar makara kaydından gelir.
+- Yeni Yazıcılar sayfası: ürün resmiyle alttan yukarı dolan ilerleme, canlı sıcaklıklar, AMS yuvaları, duraklat/devam/ışık/hız/durdur, 20 sn'lik kamera düğmesi.
+- Yeni baskı penceresine "Yazıcıya gönder" kutusu.
+- Ürünlerde ve Hazırla'da sağ tık → "Hemen baskı ver".
+- Yazıcı dosyaları (plates) artık HA yedeğine girmiyor.
+
 ## 1.16.22
 - Makineler → "Bakım ekle" penceresi bozuk görünüyordu (alanlar dar bir şeride sıkışıyordu); düzeltildi.
 

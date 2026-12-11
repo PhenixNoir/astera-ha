@@ -289,6 +289,14 @@ class Worker(threading.Thread):
         st["updated_at"] = int(time.time())
 
     def _on_report(self, msg):
+        # komut yanıtı ("system": ışık, "print": baskı komutları) bekleyen isteğe teslim edilir
+        for key in ("system", "print"):
+            d = msg.get(key)
+            if isinstance(d, dict) and d.get("command") not in (None, "push_status") and str(d.get("sequence_id") or "") in self.waiters:
+                w = self.waiters[str(d["sequence_id"])]
+                w["resp"] = dict(d)
+                w["ev"].set()
+                return
         p = msg.get("print")
         if not isinstance(p, dict):
             return
@@ -309,6 +317,15 @@ class Worker(threading.Thread):
             self._set_status(file_colors=_pending_colors.pop(self.cfg["name"], None))
         self.state.update({k: v for k, v in p.items() if not isinstance(v, (dict, list))})
         # hata bildirimi için: HMS listesi, AMS yuva renkleri, beslenen yuva (P1/A1 yalnız değişeni yollar: son hali tutulur)
+        if isinstance(p.get("lights_report"), list):
+            for L in p["lights_report"]:
+                if isinstance(L, dict) and L.get("node") == "chamber_light":
+                    self._set_status(light=L.get("mode"))
+        if p.get("spd_lvl") is not None:
+            try:
+                self._set_status(speed=int(p["spd_lvl"]))
+            except (TypeError, ValueError):
+                pass
         if isinstance(p.get("hms"), list):
             self._set_status(hms=[{"attr": h.get("attr"), "code": h.get("code")} for h in p["hms"] if isinstance(h, dict)][:12])
         am = p.get("ams")
@@ -1115,6 +1132,62 @@ def plate_info_full(data, plate=1):
                     w = None
             return (len(objs) or None), (round(w, 1) if w else None), [o.get("name") or "" for o in objs]
     return None, None, []
+
+
+# ---------------------------------------------------------------- kamera (P1 / A1: 6000 portunda TLS üstünde JPEG kareleri)
+_cams = {}     # yazıcı adı -> {"jpg": bytes, "at": zaman, "until": zaman, "err": str, "th": Thread}
+
+
+def camera(name, start=False, seconds=20):
+    """Kamerayı yalnız istenince açar; `seconds` sonra kendiliğinden kapanır. Son kareyi döndürür."""
+    cfg = next((c for c in configs() if c["name"] == name and c.get("kind") == "bambu"), None)
+    if not cfg:
+        return {"error": "Yazıcının Bambu bağlantısı yok"}
+    c = _cams.setdefault(name, {"jpg": None, "at": 0, "until": 0, "err": None, "th": None})
+    now = time.time()
+    if start:
+        c["until"] = now + seconds
+        c["err"] = None
+        if not (c["th"] and c["th"].is_alive()):
+            c["jpg"] = None
+            c["th"] = threading.Thread(target=_cam_loop, args=(cfg, c), daemon=True, name=f"kamera-{name}")
+            c["th"].start()
+    return {"jpg": c["jpg"], "age": round(now - c["at"], 1) if c["at"] else None, "left": max(0, round(c["until"] - now)),
+            "error": c["err"], "running": bool(c["th"] and c["th"].is_alive())}
+
+
+def _cam_loop(cfg, c):
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        raw = socket.create_connection((cfg["ip"], 6000), timeout=8)
+        s = ctx.wrap_socket(raw, server_hostname=cfg["ip"])
+        s.settimeout(8)
+        s.sendall(struct.pack("<IIII", 0x40, 0x3000, 0, 0) + b"bblp".ljust(32, b"\0") + cfg["code"].encode().ljust(32, b"\0"))
+
+        def rd(n):
+            b = b""
+            while len(b) < n:
+                ch = s.recv(n - len(b))
+                if not ch:
+                    raise ConnectionError("kamera bağlantısı kapandı")
+                b += ch
+            return b
+        while time.time() < c["until"]:
+            head = rd(16)
+            n = int.from_bytes(head[0:4], "little")
+            if not 0 < n < 5_000_000:
+                raise ConnectionError("kamera beklenmeyen veri yolladı")
+            img = rd(n)
+            if img[:2] == b"\xff\xd8":
+                c["jpg"], c["at"] = img, time.time()
+        try:
+            s.close()
+        except Exception:  # noqa
+            pass
+    except Exception as e:  # noqa
+        c["err"] = ("Kameraya bağlanılamadı (bu modelde LAN kamerası farklı olabilir)" if isinstance(e, (OSError, socket.timeout)) else str(e))[:200]
 
 
 def plate_colors(data, plate=1):

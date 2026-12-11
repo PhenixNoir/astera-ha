@@ -2544,7 +2544,8 @@ def api_pq_plan(req):
 @route("POST", "/api/pq/start")
 def api_pq_start(req):
     b = req.json()
-    r = _kq(kuyruk.start, int(b.get("product_id") or 0), b.get("qty"), [str(x) for x in (b.get("printers") or [])][:12], b.get("empty") is True)
+    maps = b.get("maps") if isinstance(b.get("maps"), dict) else None
+    r = _kq(kuyruk.start, int(b.get("product_id") or 0), b.get("qty"), [str(x) for x in (b.get("printers") or [])][:12], b.get("empty") is True, maps)
     return r
 
 
@@ -4648,6 +4649,87 @@ def api_bambu_alert_dismiss(req):
     if aid:
         hata.dismiss(aid)
     return {"ok": True}
+
+
+@route("GET", "/api/bambu/slots")
+def api_bambu_slots(req):
+    """AMS yuvalarında hangi makara takılı (kullanıcı girer): {yazıcı: {"0": makara_id, …}}."""
+    try:
+        return {"slots": json.loads(get_setting("ams_slots", "{}") or "{}")}
+    except ValueError:
+        return {"slots": {}}
+
+
+@route("PUT", "/api/bambu/slots")
+def api_bambu_slots_put(req):
+    b = req.json()
+    name, tray = str(b.get("printer") or "")[:80], b.get("tray")
+    try:
+        tray = int(tray)
+    except (TypeError, ValueError):
+        raise ApiError("Yuva geçersiz")
+    if not name or not 0 <= tray <= 15:
+        raise ApiError("Yuva geçersiz")
+    try:
+        cur = json.loads(get_setting("ams_slots", "{}") or "{}")
+    except ValueError:
+        cur = {}
+    m = cur.setdefault(name, {})
+    sid = b.get("spool_id")
+    if sid in (None, "", 0):
+        m.pop(str(tray), None)
+    else:
+        if not db().execute("SELECT 1 FROM spools WHERE id=?", (int(sid),)).fetchone():
+            raise ApiError("Makara bulunamadı")
+        for k in [k for k, v in m.items() if v == int(sid)]:   # bir makara aynı anda tek yuvada
+            m.pop(k, None)
+        m[str(tray)] = int(sid)
+    set_setting("ams_slots", json.dumps(cur))
+    return {"slots": cur}
+
+
+BAMBU_CMDS = {
+    "pause": lambda v: {"print": {"command": "pause", "param": ""}},
+    "resume": lambda v: {"print": {"command": "resume", "param": ""}},
+    "stop": lambda v: {"print": {"command": "stop", "param": ""}},
+    "light": lambda v: {"system": {"command": "ledctrl", "led_node": "chamber_light", "led_mode": "on" if v else "off",
+                                   "led_on_time": 500, "led_off_time": 500, "loop_times": 0, "interval_time": 0}},
+    "speed": lambda v: {"print": {"command": "print_speed", "param": str(max(1, min(4, int(v or 2))))}},
+}
+
+
+@route("POST", "/api/bambu/cmd", lock=False)
+def api_bambu_cmd(req):
+    """Yazıcıya tek komut: duraklat / devam / iptal / ışık / hız. Yanıtı beklenir."""
+    b = req.json()
+    name, cmd = str(b.get("printer") or ""), str(b.get("cmd") or "")
+    if cmd not in BAMBU_CMDS:
+        raise ApiError("Bilinmeyen komut")
+    w = bambu._threads.get(name)
+    if not w or not hasattr(w, "command"):
+        raise ApiError("Yazıcının Bambu bağlantısı yok")
+    if cmd == "stop" and b.get("confirm") is not True:
+        raise ApiError("İptal için onay gerekli")
+    r = w.command(BAMBU_CMDS[cmd](b.get("value")), timeout=12)
+    if r is None:
+        raise ApiError("Yazıcı yanıt vermedi")
+    if str(r.get("result", "success")).lower() not in ("success", "ok"):
+        raise ApiError(f"Yazıcı reddetti: {r.get('reason') or r.get('result')}")
+    st = bambu._status.get(name)
+    if st is not None and cmd == "light":
+        st["light"] = "on" if b.get("value") else "off"
+    if st is not None and cmd == "speed":
+        st["speed"] = max(1, min(4, int(b.get("value") or 2)))
+    return {"ok": True}
+
+
+@route("GET", "/api/bambu/camera", lock=False)
+def api_bambu_camera(req):
+    """Kamera yalnız istenince açılır (start=1), 20 sn sonra kendiliğinden kapanır. Son kare base64."""
+    r = bambu.camera(req.query.get("printer") or "", start=req.query.get("start") == "1", seconds=20)
+    if r.get("jpg"):
+        r["jpg"] = base64.b64encode(r["jpg"]).decode()
+    return r
 
 
 @route("POST", "/api/bambu/resume", lock=False)

@@ -88,6 +88,9 @@ def init(db, lock, get_setting, set_setting, now, data_dir, upload_dir):
     );
     CREATE INDEX IF NOT EXISTS ix_pq_printer ON print_queue(printer, status);
     """)
+    cols = {r[1] for r in c.execute("PRAGMA table_info(print_queue)")}
+    if "ams_map" not in cols:   # dosyadaki filament no → yazıcıdaki yuva (0'dan; 4 = 2. AMS'nin 1. yuvası)
+        c.execute("ALTER TABLE print_queue ADD COLUMN ams_map TEXT")
     c.commit()
     threading.Thread(target=_loop, daemon=True, name="kuyruk").start()
 
@@ -344,7 +347,20 @@ def plan(product_id, qty, names):
             "grams": round(sum(x["grams"] or 0 for x in order), 1), "minutes": sum(x["minutes"] or 0 for x in order)}
 
 
-def start(product_id, qty, names, empty_ok):
+def _clean_map(m):
+    """{"1": 2, "2": 0, …}: dosyadaki filament no → yuva (0–15). Geçersizler atılır."""
+    out = {}
+    for k, v in (m or {}).items():
+        try:
+            k, v = int(k), int(v)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= k <= 32 and 0 <= v <= 15:
+            out[str(k)] = v
+    return out
+
+
+def start(product_id, qty, names, empty_ok, maps=None):
     if not empty_ok:
         raise ValueError("Önce tablaların boş olduğunu onaylayın")
     pl = plan(product_id, qty, names)
@@ -360,10 +376,12 @@ def start(product_id, qty, names, empty_ok):
                                 (b["name"],)).fetchone()[0]
             pos = _db().execute("SELECT COALESCE(MAX(pos),0) FROM print_queue WHERE printer=? AND status='waiting'", (b["name"],)).fetchone()[0]
             for k, x in enumerate(b["plates"]):
+                am = _clean_map((maps or {}).get(b["name"]))
                 cur = _db().execute(
-                    """INSERT INTO print_queue(batch,product_id,plate_id,printer,model,qty,minutes,grams,pos,status,created_at)
-                       VALUES(?,?,?,?,?,?,?,?,?,'waiting',?)""",
-                    (batch, product_id, x["plate_id"], b["name"], b["model"], x["qty"], x["minutes"], x["grams"], pos + k + 1, t))
+                    """INSERT INTO print_queue(batch,product_id,plate_id,printer,model,qty,minutes,grams,pos,status,created_at,ams_map)
+                       VALUES(?,?,?,?,?,?,?,?,?,'waiting',?,?)""",
+                    (batch, product_id, x["plate_id"], b["name"], b["model"], x["qty"], x["minutes"], x["grams"], pos + k + 1, t,
+                     json.dumps(am) if am else None))
                 if k == 0 and not had:
                     first[b["name"]] = cur.lastrowid
                 queued.append(cur.lastrowid)
@@ -425,7 +443,11 @@ def send(qid, empty_ok, _locked=False):
                 _db().commit()
             except Exception as e:  # noqa
                 print("Makara atama hatası:", e)
-    threading.Thread(target=_do_send, args=(qid, jid, dict(cfg), dict(pl), (p["name"] if p else "baski")), daemon=True,
+    try:
+        amap = json.loads(q["ams_map"] or "{}")
+    except ValueError:
+        amap = {}
+    threading.Thread(target=_do_send, args=(qid, jid, dict(cfg), dict(pl), (p["name"] if p else "baski"), amap), daemon=True,
                      name=f"kuyruk-send-{qid}").start()
     return {"ok": True, "job_id": jid}
 
@@ -455,7 +477,7 @@ def _stor(f, path, data):
         raise RuntimeError(f"dosya eksik yüklendi ({got}/{len(data)} bayt)")
 
 
-def _do_send(qid, jid, cfg, pl, pname):
+def _do_send(qid, jid, cfg, pl, pname, amap=None):
     name = f"astera_{qid}_{_ascii(pname)}_{pl['qty']}x.gcode.3mf"
     err = None
     try:
@@ -489,10 +511,19 @@ def _do_send(qid, jid, cfg, pl, pname):
                           "bed_levelling": True, "bed_leveling": True, "flow_cali": False, "vibration_cali": False,
                           "layer_inspect": False, "use_ams": bool(cfg.get("ams", True))}}
         if cfg.get("ams", True):
-            body["print"]["ams_mapping"] = list(range(min(n_fil, 16)))   # dilimlendiği slot düzeni, denetim yok
+            # dosyadaki filament i → yuva: kullanıcının eşlemesi, yoksa dilimlendiği sıra
+            # (eşleme varken tablada kullanılmayan filamentler -1: Bambu Studio da böyle yollar)
+            used = set()
+            try:
+                used = {int(f["slot"]) for f in json.loads(pl.get("filaments") or "[]")}
+            except (ValueError, TypeError, KeyError):
+                pass
+            body["print"]["ams_mapping"] = [int(amap[str(i + 1)]) if str(i + 1) in (amap or {}) else (i if not amap or (i + 1) in used else -1)
+                                            for i in range(min(n_fil, 16))]
         try:   # hata penceresinde yuva renkleri dosyadakiler olsun
             fl = json.loads(pl.get("filaments") or "[]")
-            bambu._pending_colors[cfg["name"]] = {str(f["slot"]): f["color"] for f in fl if f.get("color")}
+            # hata penceresindeki yuva renkleri: dosya rengi, eşlendiği yuvaya
+            bambu._pending_colors[cfg["name"]] = {str(int((amap or {}).get(str(f["slot"]), f["slot"] - 1)) % 4 + 1): f["color"] for f in fl if f.get("color")}
         except (ValueError, TypeError, KeyError):
             pass
         resp = w.command(body, timeout=25)
@@ -642,9 +673,9 @@ def retry(qid):
     if not _db().execute("SELECT 1 FROM product_plates WHERE id=?", (q["plate_id"],)).fetchone():
         raise ValueError("Tabla dosyası silinmiş")
     pos = _db().execute("SELECT COALESCE(MIN(pos),1) FROM print_queue WHERE printer=? AND status='waiting'", (q["printer"],)).fetchone()[0]
-    cur = _db().execute("""INSERT INTO print_queue(batch,product_id,plate_id,printer,model,qty,minutes,grams,pos,status,created_at)
-                           VALUES(?,?,?,?,?,?,?,?,?,'waiting',?)""",
-                        (q["batch"], q["product_id"], q["plate_id"], q["printer"], q["model"], q["qty"], q["minutes"], q["grams"], pos - 1, _now()))
+    cur = _db().execute("""INSERT INTO print_queue(batch,product_id,plate_id,printer,model,qty,minutes,grams,pos,status,created_at,ams_map)
+                           VALUES(?,?,?,?,?,?,?,?,?,'waiting',?,?)""",
+                        (q["batch"], q["product_id"], q["plate_id"], q["printer"], q["model"], q["qty"], q["minutes"], q["grams"], pos - 1, _now(), q["ams_map"]))
     _db().execute("UPDATE print_queue SET finished_at=? WHERE id=?", (_now() - 13 * 3600, qid))
     return {"ok": True, "id": cur.lastrowid}
 

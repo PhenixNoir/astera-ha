@@ -1,5 +1,5 @@
 name: Astera Management
-version: "1.16.22"
+version: "1.16.23"
 slug: astera
 description: 3D baskı stok, üretim, yazıcı ve Trendyol yönetimi
 url: https://github.com/PhenixNoir/astera-ha
@@ -26,6 +26,8 @@ backup_exclude:
   - "eski_surum"
   - "eski_surum/*"
   - "_backup.db"
+  - "plates"
+  - "plates/*"
 watchdog: "http://[HOST]:[PORT:8080]/api/version"
 options:
   port: 8080

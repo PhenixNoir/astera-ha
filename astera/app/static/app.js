@@ -228,6 +228,7 @@ const NAV = [
   { r: 'baskilar', label: 'Baskılar', icon: 'layers', title: 'Baskılar' },
   { r: 'plan', label: 'Plan', icon: 'plan', title: 'Üretim planı' },
   { r: 'kuyruk', label: 'Kuyruk', icon: 'send', title: 'Baskı kuyruğu' },
+  { r: 'yazicilar', label: 'Yazıcılar', icon: 'print', title: 'Yazıcılar' },
   { r: 'hazirla', label: 'Hazırla', icon: 'pack', title: 'Hazırlanacaklar' },
   { r: 'siparisler', label: 'Siparişler', icon: 'clip', title: 'Siparişler' },
   { r: 'iadeler', label: 'İadeler', icon: 'return', title: 'İadeler' },
@@ -248,7 +249,8 @@ const NAV = [
 const NAV_GROUPS = [
   { k: 'pano', label: 'Pano', icon: 'home', tabs: [''] },
   { k: 'siparis', label: 'Siparişler', icon: 'clip', tabs: ['siparisler?ty', 'siparisler?custom', 'hazirla', 'iadeler', 'sorular', 'yorumlar', 'musteriler'] },
-  { k: 'uretim', label: 'Üretim', icon: 'layers', tabs: ['baskilar', 'kuyruk', 'plan', 'makineler', 'filament', 'ambalaj'] },
+  { k: 'uretim', label: 'Üretim', icon: 'layers', tabs: ['baskilar', 'plan', 'makineler', 'filament', 'ambalaj'] },
+  { k: 'yazici', label: 'Yazıcılar', icon: 'print', tabs: ['yazicilar', 'kuyruk'] },
   { k: 'urun', label: 'Ürünler', icon: 'box', tabs: ['urunler', 'satis', 'buybox', 'termin'] },
   { k: 'para', label: 'Para', icon: 'coin', tabs: ['kar', 'finans', 'istatistik'] },
 ];
@@ -2314,6 +2316,7 @@ async function openNewPrint(arg) {
         <div class="field" id="np-time-field"><span>Süre</span><div class="input-group"><input class="input" id="np-h" type="number" inputmode="numeric" min="0" value="0" style="border-radius:8px 0 0 8px"><span class="suffix" style="border-radius:0">sa</span><input class="input" id="np-m" type="number" inputmode="numeric" min="0" max="59" value="0" style="border-radius:0;border-left:0"><span class="suffix">dk</span></div></div>
       </div>
       <div class="np-live hidden" id="np-live"></div>
+      <div class="np-send hidden" id="np-send"></div>
       <div class="field" id="np-type-field" style="display:none"><span>Baskı türü</span>
         <div class="seg type" id="np-type">${['SLA', 'FDM'].map((t) => `<button type="button" data-v="${t}" class="${t === 'SLA' ? 'on' : ''}">${t}</button>`).join('')}</div></div>
       <div class="field hidden" id="np-spools-field"><span>Makara <span class="faint">(isteğe bağlı · bitince gramı buradan düşer)</span></span><div id="np-spools"></div></div>
@@ -2336,6 +2339,7 @@ async function openNewPrint(arg) {
   ['#np-h', '#np-m', '#np-qty'].forEach((s) => $(s).addEventListener('input', npEnds));
   ['#np-h', '#np-m'].forEach((s) => $(s).addEventListener('input', (e) => { if (e.isTrusted) NP.timeTouched = true; }));
   $('#np-qty').addEventListener('input', npAutoTime);
+  $('#np-qty').addEventListener('input', () => npSendUI());
   $('#np-printers')?.addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (!b) return; npSetPrinter(NP.printer === b.dataset.v ? '' : b.dataset.v); });
   $('#np-mode').onclick = (e) => { const b = e.target.closest('button'); if (b) npSetMode(b.dataset.v); };
   $('#np-type').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; NP.ptype = b.dataset.v; $$('#np-type button').forEach((x) => x.classList.toggle('on', x === b)); if (NP.oside && !NP.otouched) npSideDefault(); npSide(); };
@@ -2395,7 +2399,7 @@ function npRememberUI() {
 function npSetModeLabel() { const l = $('#np-qty-label'); if (l) l.textContent = 'Kaç adet?'; }
 function npSetMode(mode, initial) {
   npSetModeLabel();
-  NP.mode = mode; NP.pid = null; NP.oid = null; NP.cid = null; NP.q = ''; NP.parts = null; NP.slots = []; setTimeout(npInfo);
+  NP.mode = mode; NP.pid = null; NP.oid = null; NP.cid = null; NP.q = ''; NP.parts = null; NP.slots = []; setTimeout(npInfo); setTimeout(npSendUI);
   $('#np-parts-field').classList.add('hidden'); $('#np-qty-field').classList.remove('hidden');
   if (!initial) $('#np-q').value = '';
   $$('#np-mode button').forEach((b) => b.classList.toggle('on', b.dataset.v === mode));
@@ -2432,6 +2436,7 @@ function npSetPrinter(v) {
   npLive();
   npMachHead();
   npFootSum();
+  npSendUI();
 }
 // Başlıkta seçili makine büyükçe: hangi cihazda başlatıldığı karışmasın
 function npMachHead() {
@@ -2541,7 +2546,7 @@ function npPickProduct(id) {
     const ss = Math.max(1, p.set_size || 1), objs = NP.objects || 0;
     npFill(objs ? (ss > 1 && objs % ss === 0 ? objs / ss : objs) : 1, p.print_minutes);
   }
-  npRenderList(); npEnds();
+  npRenderList(); npEnds(); npSendUI();
 }
 // Parça ön ayarları: eksikler (sonraki seti tamamlayan), tam set, temizle
 function npPartsPreset(kind) {
@@ -8322,8 +8327,9 @@ function coCtxItems(o) {
 function prodCtxItems(p) {
   const stk = (d) => async () => { try { const r = await api('POST', `/api/products/${p.id}/stock`, { delta: d, reason: 'manual' }); p.stock = r.stock; toast(`${p.name}: stok ${r.stock}`); render(); } catch (e) { fail(e); } };
   return { title: `<b>${esc(p.name)}</b> · stok ${p.stock ?? 0}`, items: [
+    hasPlates(p) ? { icon: icon('send'), label: 'Hemen baskı ver', hint: 'Bambu', run: () => openSend(p.id) } : null,
     { icon: icon('edit'), label: 'Düzenle', run: () => openProductEditor(p.id) },
-    { icon: icon('print'), label: 'Yeni baskı ver', run: () => openNewPrint(p.id) },
+    { icon: icon('print'), label: hasPlates(p) ? 'Elle baskı kaydı' : 'Yeni baskı ver', run: () => openNewPrint(p.id) },
     '-',
     { icon: '➕', label: 'Stok +1', run: stk(1) },
     { icon: '➖', label: 'Stok −1', off: !(p.stock > 0), run: stk(-1) },
@@ -8449,7 +8455,8 @@ function pickCtxItems(it) {
     (S.pick?.items || []).forEach((i) => { if (i.product_id === id) { i.on_shelf = (i.on_shelf ?? 0) + d; i.shortage = Math.max(0, i.quantity - i.on_shelf); } });
     if (p) p.stock = r.stock; toast(`${p?.name || 'Ürün'}: stok ${r.stock}`); fillPick(id); } catch (e) { fail(e); } };
   return { title: `<b>${esc(p?.name || it.name || 'Ürün')}</b> · ${it.quantity} adet isteniyor`, items: [
-    { icon: icon('print'), label: 'Baskı ver', hint: it.shortage > 0 ? `${it.shortage} eksik` : '', run: () => openNewPrint(id) },
+    hasPlates(p) ? { icon: icon('send'), label: 'Hemen baskı ver', hint: it.shortage > 0 ? `${it.shortage} eksik` : 'Bambu', run: () => openSend(id, it.shortage > 0 ? { qty: it.shortage } : {}) } : null,
+    { icon: icon('print'), label: hasPlates(p) ? 'Elle baskı kaydı' : 'Baskı ver', hint: !hasPlates(p) && it.shortage > 0 ? `${it.shortage} eksik` : '', run: () => openNewPrint(id) },
     { icon: '➕', label: 'Stoğa 1 ekle', run: () => stk(1) },
     { input: true, icon: '🔢', label: 'Stoğa ekle', placeholder: 'adet', run: (v) => stk(Math.round(v)) },
     '-',
@@ -10117,6 +10124,12 @@ const ACTIONS = {
   'pl-up': (el) => { const i = $('#pl-file'); i.onchange = () => { const f = i.files[0]; i.value = ''; if (f) plUpload(el.dataset.m, +el.dataset.q, f); }; i.click(); },
   'pl-del': async (el) => { if (!el.dataset.arm) { el.dataset.arm = '1'; el.classList.add('arm'); el.title = 'Silmek için tekrar basın'; toast('Silmek için tekrar basın'); return; } try { await api('DELETE', `/api/plates/${el.dataset.id}`); const pid = S.pd.product.id; await loadPlates(pid); const p = productById(pid); if (p) p.plates = S.pdPlates.map((x) => [x.model, x.qty]); fillPlates(); toast('Dosya silindi'); } catch (e) { fail(e); } },
   'pq-next': (el) => pqConfirm(+el.dataset.id),
+  'yz-print': (el) => openNewPrint({ printer: el.dataset.n }),
+  'yz-cam': (el) => yzCamera(el.dataset.n, +el.dataset.i),
+  'yz-cmd': (el) => yzCmd(el.dataset.n, el.dataset.c, el.dataset.c === 'light' ? !!el.dataset.v : undefined),
+  'yz-tray': (el, e) => { const r = el.getBoundingClientRect(); cmPickSpool(el.dataset.n, +el.dataset.t, r.left, r.bottom); },
+  'yz-speed': (el) => { const r = el.getBoundingClientRect(); ctxMenu(r.left, r.bottom, Object.entries(YZ_SPEED).map(([k, v]) => ({ label: v, run: () => yzCmd(el.dataset.n, 'speed', +k) })), `<b>${esc(el.dataset.n)}</b> · baskı hızı`); },
+  'yz-stop': (el) => { const r = el.getBoundingClientRect(); ctxMenu(r.left, r.bottom, [{ icon: '■', label: 'Evet, baskıyı iptal et', run: () => yzCmd(el.dataset.n, 'stop', undefined, { confirm: true }) }, { label: 'Vazgeç', run: () => {} }], `<b>${esc(el.dataset.n)}</b> · baskı iptal edilsin mi?`); },
   'pa-seen': async (el) => { const id = el.dataset.id; S.paMine = true; (S.paSeen ||= new Set()).add(id); closeModal(true); S.paOpen = null; try { await api('POST', '/api/bambu/alert/dismiss', { id }); } catch (e) { fail(e); } },
   'pa-resume': async (el) => { el.disabled = true; try { await api('POST', '/api/bambu/resume', { printer: el.dataset.n }); S.paMine = true; (S.paSeen ||= new Set()).add(el.dataset.id); closeModal(true); toast(`${el.dataset.n}: devam ettiriliyor`); setTimeout(loadBambu, 1500); } catch (e) { el.disabled = false; fail(e); } },
   'pa-open': (el) => { const x = paAlerts().find((y) => y.name === el.dataset.n); if (x) paOpen(x.name, x.a); else toast('Uyarı artık yok'); },
@@ -10418,7 +10431,9 @@ const ACTIONS = {
   'np-preset': (el) => npPartsPreset(el.dataset.k),
   'np-part': (el) => { const id = +el.dataset.id; NP.parts[id] = Math.max(0, (NP.parts[id] || 0) + +el.dataset.d); npRenderParts(); },
   'np-qty': (el) => stepInput('#np-qty', +el.dataset.d),
-  'np-start': () => startPrint(),
+  'np-start': () => (NP?.send?.on ? npSendGo() : startPrint()),
+  'np-send-q': (el) => { const i = $('#np-qty'); i.value = el.dataset.q; i.dispatchEvent(new Event('input', { bubbles: true })); },
+  'np-send-plan': () => { const pid = NP.pid, pr = NP.printer, q = parseInt($('#np-qty')?.value) || 1; closeModal(true); openSend(pid, { printer: pr, qty: q }); },
   'np-res': (el) => npResult(el.dataset.ok === '1'),
   'np-good': (el) => { const i = $('#np-good'); if (!i) return; i.value = Math.max(0, Math.min(999, (parseInt(i.value) || 0) + +el.dataset.d)); NP.goodTouched = true; npResSync(); },
   'job-result': (el) => openResult(+el.dataset.id),
@@ -11062,6 +11077,209 @@ async function plUpload(model, qty, file) {
   finally { S.plUp = null; fillPlates(); }
 }
 
+// ---------- Renk eşleme: dosyadaki filament → AMS / AMS Lite yuvası (C: çizim üstünde, sürükle-bırak ya da dokun-dokun)
+// Dosya renklerinin adı / markası ürünün "Renkler" kaydından, yuvadakiler "bu yuvada ne takılı" makara kaydından gelir.
+// Yuvaya makara atanmamışsa yazıcının AMS'te bildirdiği renk kullanılır. Panel en yakın rengi kendisi eşler.
+const CM = {};   // yazıcı adı -> { map: {fileSlot: tray}, fil: [...], sel: fileSlot|null, touched }
+const hexRGB = (h) => { const m = /^#?([0-9a-f]{6})/i.exec(h || ''); if (!m) return null; const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+function colDist(a, b) {
+  const x = hexRGB(a), y = hexRGB(b); if (!x || !y) return 999;
+  const rm = (x[0] + y[0]) / 2, dr = x[0] - y[0], dg = x[1] - y[1], db = x[2] - y[2];
+  return Math.sqrt((2 + rm / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rm) / 256) * db * db) / 3;
+}
+async function cmLoad() {
+  await Promise.all([S.spools ? null : loadSpools().catch(() => null), loadBambu().catch(() => null),
+    api('GET', '/api/bambu/slots').then((r) => { S.amsSlots = r.slots || {}; }).catch(() => { S.amsSlots = {}; })]);
+}
+const cmLite = (printer) => ['A1', 'A1 mini'].includes(bambuModel(printerInfo(printer)));
+// yazıcının yuvaları: [{tray, color, spool, label}] (ilk AMS; birden çok AMS varsa hepsi)
+function cmTrays(printer) {
+  const st = (S.bambu?.printers || []).find((x) => x.name === printer) || {};
+  const units = Math.max(1, Math.min(4, (st.ams || []).length || 1)), assign = S.amsSlots?.[printer] || {};
+  const out = [];
+  for (let u = 0; u < (cmLite(printer) ? 1 : units); u++) for (let k = 0; k < 4; k++) {
+    const tray = u * 4 + k, sid = assign[String(tray)], sp = sid ? (S.spools || []).find((x) => x.id === sid) : null;
+    const amsCol = ((st.ams || []).find((a) => a.id === u)?.trays || []).find((t) => t.id === k)?.color || null;
+    out.push({ tray, unit: u, k, spool: sp, color: sp?.color_hex || amsCol, label: sp ? [sp.color_name, [sp.brand, sp.material].filter(Boolean).join(' ')].filter(Boolean).join(' · ') : amsCol ? 'yazıcının bildirdiği renk' : '' });
+  }
+  return out;
+}
+// dosya filamentlerine ürünün Renkler kaydından ad / marka
+function cmFil(pid, filaments) {
+  const mats = productById(pid)?.materials || [];
+  return (filaments || []).map((f) => {
+    let best = null, d = 999; mats.forEach((m) => { const x = colDist(f.color, m.color_hex); if (x < d) { d = x; best = m; } });
+    if (!(best && d < 40)) (S.colors || []).forEach((m) => { const x = colDist(f.color, m.color_hex); if (x < d) { d = x; best = m; } });
+    const named = best && d < 40 ? best : null;
+    return { ...f, name: named?.color_name || cmColorName(f.color) || `Renk ${f.slot}`, brand: named?.brand || f.type || '' };
+  });
+}
+function cmColorName(hex) {   // kayıt yoksa kaba Türkçe ad
+  const c = hexRGB(hex); if (!c) return '';
+  const [r, g, b] = c, mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  if (mx < 50) return 'Siyah'; if (mn > 215) return 'Beyaz'; if (mx - mn < 25) return mx > 150 ? 'Açık gri' : 'Gri';
+  const h = (() => { const d = mx - mn; let x = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (x * 60 + 360) % 360; })();
+  return h < 15 || h >= 345 ? 'Kırmızı' : h < 40 ? 'Turuncu' : h < 65 ? 'Sarı' : h < 160 ? 'Yeşil' : h < 200 ? 'Turkuaz' : h < 255 ? 'Mavi' : h < 290 ? 'Mor' : 'Pembe';
+}
+function cmAuto(printer) {
+  const c = CM[printer], trays = cmTrays(printer), used = new Set(), map = {};
+  [...c.fil].sort((a, b) => (b.g || 0) - (a.g || 0)).forEach((f) => {
+    let best = null, d = 999; trays.forEach((t) => { if (used.has(t.tray) || !t.color) return; const x = colDist(f.color, t.color); if (x < d) { d = x; best = t; } });
+    if (best && d < 45) { map[f.slot] = best.tray; used.add(best.tray); }
+  });
+  c.map = map;
+}
+function cmInit(printer, pid, filaments) {
+  const old = CM[printer];
+  CM[printer] = { pid, fil: cmFil(pid, filaments), map: {}, sel: null };
+  if (old?.touched && old.pid === pid) { CM[printer].map = old.map; CM[printer].touched = true; } else cmAuto(printer);
+}
+const cmMissing = (printer) => { const c = CM[printer]; return c ? c.fil.filter((f) => c.map[f.slot] == null) : []; };
+const cmKnown = (printer) => cmTrays(printer).some((t) => t.color);
+function cmMapOut(printer) { const c = CM[printer]; if (!c || !cmKnown(printer)) return null; const o = {}; Object.entries(c.map).forEach(([k, v]) => { o[k] = v; }); return o; }
+function cmArt(printer) {
+  const c = CM[printer], trays = cmTrays(printer), byTray = {};
+  Object.entries(c.map).forEach(([f, t]) => { byTray[t] = c.fil.find((x) => String(x.slot) === String(f)); });
+  const badge = (x, y, f) => f ? `<g class="cm-bdg"><rect x="${x - 30}" y="${y - 22}" width="60" height="42" rx="11" fill="#ECE8E1" stroke="${f.color || '#888'}" stroke-width="3"/><circle cx="${x - 11}" cy="${y - 1}" r="10" fill="${f.color || '#888'}" stroke="#17181B" stroke-width="1.5"/><text x="${x + 12}" y="${y + 7}" font-size="22" font-weight="800" text-anchor="middle" fill="#17181B" font-family="sans-serif">${f.slot}</text></g>` : '';
+  if (cmLite(printer)) {
+    const a = { colors: trays.map((t) => t.color), scene: {}, slot: null };
+    const hit = [1, 2, 3, 4].map((i) => { const p = PA_LITE[i], t = trays[i - 1]; return `<g class="cm-tray${c.sel != null ? ' tgt' : ''}" data-tray="${t.tray}"><ellipse cx="${p.x}" cy="${p.y}" rx="${p.r * .95}" ry="${p.r + 6}" fill="transparent" stroke="${c.sel != null ? '#E9A23B' : 'transparent'}" stroke-width="4" stroke-dasharray="8 6"/>${badge(p.x, p.back ? p.y - p.r - 8 : p.y + p.r + 18, byTray[t.tray])}${t.color ? '' : `<text x="${p.x}" y="${p.y + 5}" class="pa-lbl" text-anchor="middle">?</text>`}</g>`; }).join('');
+    return `<svg viewBox="0 -36 400 470" role="img" aria-label="AMS Lite yuvaları">${paLite(a)}${hit}</svg>`;
+  }
+  const units = [...new Set(trays.map((t) => t.unit))];
+  const h = 150 * units.length + 20;
+  return `<svg viewBox="0 0 400 ${h}" role="img" aria-label="AMS yuvaları">${units.map((u, ui) => { const y0 = 20 + ui * 150;
+    return `<rect x="14" y="${y0 + 60}" width="372" height="78" rx="14" fill="#2b2f36"/><text x="24" y="${y0 + 152}" class="pa-lbl">AMS ${u + 1}</text>${trays.filter((t) => t.unit === u).map((t) => { const x = 62 + t.k * 92, y = y0 + 98;
+      return `<g class="cm-tray${c.sel != null ? ' tgt' : ''}" data-tray="${t.tray}">${paSpool(x, y, 34, t.color || 'none', 'spin')}<circle cx="${x}" cy="${y}" r="44" fill="transparent" stroke="${c.sel != null ? '#E9A23B' : 'transparent'}" stroke-width="4" stroke-dasharray="8 6"/>
+        ${t.color ? '' : `<text x="${x}" y="${y + 5}" class="pa-lbl" text-anchor="middle">?</text>`}<text x="${x}" y="${y0 + 152}" class="pa-lbl" text-anchor="middle">${t.k + 1}</text>${badge(x, y0 + 30, byTray[t.tray])}</g>`; }).join('')}`; }).join('')}</svg>`;
+}
+function cmHTML(printer) {
+  const c = CM[printer]; if (!c || !c.fil.length) return '';
+  const trays = cmTrays(printer), miss = cmMissing(printer), known = cmKnown(printer);
+  return `<div class="cm" data-cm="${esc(printer)}">
+    <div class="cm-art">${cmArt(printer)}</div>
+    <div class="cm-side"><div class="cm-lbl">Dosyadaki renkler <small>sürükleyip makaraya bırakın ya da dokunun</small></div>
+      ${c.fil.map((f) => { const t = c.map[f.slot] != null ? trays.find((x) => x.tray === c.map[f.slot]) : null;
+        return `<button type="button" class="cm-f${c.sel === f.slot ? ' sel' : ''}${t ? '' : ' miss'}" data-cmf="${f.slot}"><span class="cdot" style="--c:${esc(f.color || '#888')}"></span><span class="t"><b>${f.slot}. ${esc(f.name)}</b><small>${esc(f.brand)}${f.g ? ` · ${f.g} g` : ''}</small></span><span class="cm-b">${t ? `${cmLite(printer) ? '' : t.unit ? `${t.unit + 1}·` : ''}${t.k + 1}` : '!'}</span></button>`; }).join('')}
+      ${!known ? '<p class="cm-warn">Yuvalarda ne takılı bilinmiyor: makaraya dokunup kayıtlı makaralardan seçin. Seçilmezse dosyadaki sırayla basılır.</p>'
+        : miss.length ? `<p class="cm-warn">${miss.map((f) => esc(f.name)).join(', ')} takılı değil: makaraya sürükleyin ya da takıp seçin. Eşlenmezse dosyadaki sırayla basılır.</p>` : '<p class="cm-ok">Tüm renkler eşlendi</p>'}
+    </div></div>`;
+}
+function cmRedraw(printer) { const el = $(`[data-cm="${CSS.escape(printer)}"]`); if (el) el.outerHTML = cmHTML(printer); cmChanged(printer); }
+function cmChanged(printer) { if (typeof sdBtn === 'function' && SD) sdBtn(); if (NP?.send) npSendBtn(); }
+function cmAssign(printer, fslot, tray) {
+  const c = CM[printer]; if (!c) return;
+  const other = Object.keys(c.map).find((k) => c.map[k] === tray && String(k) !== String(fslot));
+  if (other != null) { if (c.map[fslot] != null) c.map[other] = c.map[fslot]; else delete c.map[other]; }
+  c.map[fslot] = tray; c.sel = null; c.touched = true; cmRedraw(printer);
+}
+async function cmPickSpool(printer, tray, x, y) {
+  const list = (S.spools || []).filter((s) => !s.archived && s.material !== 'Reçine' && s.material !== 'Resin').sort((a, b) => (a.color_name || '').localeCompare(b.color_name || '', 'tr'));
+  const set = async (sid) => { try { const r = await api('PUT', '/api/bambu/slots', { printer, tray, spool_id: sid }); S.amsSlots = r.slots; if (CM[printer] && !CM[printer].touched) cmAuto(printer); cmRedraw(printer); if (route() === 'yazicilar') yzFill(); } catch (e) { fail(e); } };
+  ctxMenu(x, y, [...list.map((s) => ({ icon: `<span class="cdot" style="--c:${esc(s.color_hex || '#888')}"></span>`, label: `${s.color_name || s.code} · ${[s.brand, s.material].filter(Boolean).join(' ')}`, hint: s.remaining != null ? `${Math.round(s.remaining)} g` : '', run: () => set(s.id) })),
+    '-', { icon: icon('x'), label: 'Boş / bilinmiyor', run: () => set(null) }], `<b>${esc(printer)}</b> · yuva ${tray % 4 + 1}${tray >= 4 ? ` (AMS ${Math.floor(tray / 4) + 1})` : ''}`);
+}
+// tıklama + sürükle-bırak (fare ve dokunmatik aynı yoldan: pointer olayları)
+function cmBind(root) {
+  if (!root || root.dataset.cmb) return; root.dataset.cmb = '1';
+  let drag = null;
+  root.addEventListener('pointerdown', (e) => {
+    const f = e.target.closest('[data-cmf]'); if (!f || e.button > 0) return;
+    const pr = f.closest('[data-cm]').dataset.cm;
+    drag = { pr, slot: f.dataset.cmf, x: e.clientX, y: e.clientY, el: f, ghost: null, moved: false };
+  });
+  root.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return;
+    if (!drag.moved) {
+      drag.moved = true; drag.el.setPointerCapture?.(e.pointerId);
+      const g = drag.el.cloneNode(true); g.classList.add('cm-ghost'); g.style.width = `${drag.el.offsetWidth}px`; document.body.appendChild(g); drag.ghost = g;
+      CM[drag.pr].sel = drag.slot; $$(`[data-cm="${CSS.escape(drag.pr)}"] .cm-tray`).forEach((t) => t.classList.add('tgt'));
+    }
+    drag.ghost.style.transform = `translate(${e.clientX - 30}px, ${e.clientY - 24}px)`;
+    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-tray]');
+    $$('.cm-tray.over').forEach((t) => t !== over && t.classList.remove('over')); over?.classList.add('over');
+    e.preventDefault();
+  });
+  const end = (e) => {
+    if (!drag) return; const d = drag; drag = null;
+    if (!d.moved) return;
+    d.ghost?.remove();
+    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-tray]');
+    if (over && over.closest('[data-cm]')?.dataset.cm === d.pr) cmAssign(d.pr, d.slot, +over.dataset.tray);
+    else { CM[d.pr].sel = null; cmRedraw(d.pr); }
+    d.el.dataset.noclick = '1'; setTimeout(() => { delete d.el.dataset.noclick; }, 50);
+  };
+  root.addEventListener('pointerup', end); root.addEventListener('pointercancel', end);
+  root.addEventListener('click', (e) => {
+    const f = e.target.closest('[data-cmf]'), t = e.target.closest('[data-tray]');
+    if (f) { if (f.dataset.noclick) return; const pr = f.closest('[data-cm]').dataset.cm, c = CM[pr]; c.sel = c.sel === f.dataset.cmf ? null : f.dataset.cmf; cmRedraw(pr); return; }
+    if (t) { const pr = t.closest('[data-cm]').dataset.cm, c = CM[pr]; if (c.sel != null) cmAssign(pr, c.sel, +t.dataset.tray); else cmPickSpool(pr, +t.dataset.tray, e.clientX, e.clientY); }
+  });
+}
+
+// ---------- Yeni baskı penceresinden doğrudan Bambu'ya gönderme
+// Seçili ürünün, seçili yazıcının modeli için o adette tabla dosyası varsa: "Yazıcıya gönder" (tabla boş onayıyla).
+// Adet tutmuyorsa dosyası olan adetler önerilir; birden çok tabla gerekiyorsa "Bas" penceresine geçilir.
+async function npSendUI() {
+  const box = $('#np-send'); if (!box || !NP) return;
+  const p = NP.mode === 'product' && NP.pid ? productById(NP.pid) : null;
+  const pr = NP.printer ? printerInfo(NP.printer) : null, model = bambuModel(pr);
+  if (!p || !model || p.parts?.length) { NP.send = null; box.classList.add('hidden'); box.innerHTML = ''; npSendBtn(); return; }
+  if (!S.npPl || S.npPl.pid !== p.id) {
+    S.npPl = { pid: p.id, list: null };
+    if ((p.plates || []).length) { try { S.npPl.list = (await api('GET', `/api/products/${p.id}/plates`)).plates; } catch { S.npPl.list = []; } } else S.npPl.list = [];
+    if (!NP || NP.pid !== p.id) return;
+  }
+  const qty = parseInt($('#np-qty')?.value) || 1, mine = (S.npPl.list || []).filter((x) => x.model === model).sort((a, b) => a.qty - b.qty);
+  const x = mine.find((y) => y.qty === qty);
+  const was = NP.send?.pid === p.id && NP.send?.model === model ? NP.send : null;
+  NP.send = x ? { pid: p.id, model, plate: x, on: was ? was.on : true, empty: was?.empty || false } : null;
+  box.classList.remove('hidden');
+  if (!mine.length) {
+    box.className = 'np-send off';
+    box.innerHTML = `${icon('send')}<span>Bu ürünün <b>${esc(model)}</b> için baskı dosyası yok; elle kayıt açılır. <a href="#/urun?id=${p.id}" data-act="close">Dosya ekle</a></span>`;
+  } else if (!x) {
+    box.className = 'np-send off';
+    box.innerHTML = `${icon('send')}<span><b>${esc(model)}</b> dosyası olan adetler: ${mine.map((y) => `<button type="button" class="np-sq" data-act="np-send-q" data-q="${y.qty}">${y.qty}</button>`).join('')}
+      <br><small>Seçince yazıcıya gönderilebilir. ${qty} adet birkaç tablaya bölünecekse <button type="button" class="linkish" data-act="np-send-plan">Bas penceresi</button>.</small></span>`;
+  } else {
+    const live = (S.bambu?.printers || []).find((y) => y.name === NP.printer), busy = live && ['RUNNING', 'PREPARE', 'PAUSE', 'SLICING'].includes((live.state || '').toUpperCase());
+    box.className = `np-send${NP.send.on ? ' on' : ''}`;
+    box.innerHTML = `<label class="switch np-send-sw"><input type="checkbox" id="np-send-on"${NP.send.on ? ' checked' : ''}><span><b>Yazıcıya gönder</b> <small>${esc(model)} · ${x.qty} adet · ${minTxt(x.minutes)}${x.grams ? ` · ${fmtGram(x.grams)}` : ''}</small></span></label>${filDots(x.filaments)}
+      ${NP.send.on ? `<small class="np-send-f">${esc((x.orig_name || '').replace(/\.gcode\.3mf$/i, ''))}${busy ? ' · <b>yazıcı şu an basıyor: tabla kuyruğa girer</b>' : ''}</small>
+        <label class="switch np-send-empty"><input type="checkbox" id="np-send-empty"${NP.send.empty ? ' checked' : ''}><span>Tabla boş</span></label>` : ''}`;
+    if (NP.send.on) {
+      if (!S.amsSlots) { await cmLoad(); if (!NP?.send) return; }
+      if (!CM[NP.printer] || CM[NP.printer].pid !== p.id || CM[NP.printer].plateId !== x.id) { cmInit(NP.printer, p.id, x.filaments); CM[NP.printer].plateId = x.id; }
+      box.insertAdjacentHTML('beforeend', cmHTML(NP.printer)); cmBind(box);
+    }
+    $('#np-send-on').onchange = (e) => { NP.send.on = e.target.checked; npSendUI(); };
+    const em = $('#np-send-empty'); if (em) em.onchange = (e) => { NP.send.empty = e.target.checked; npSendBtn(); };
+  }
+  npSendBtn();
+}
+function npSendBtn() {
+  const b = $('#np-start'); if (!b) return;
+  const on = !!NP?.send?.on;
+  b.innerHTML = on ? `${icon('send')} Yazıcıya gönder` : 'Baskıyı başlat';
+  b.classList.toggle('np-go-send', on);
+  b.disabled = on && !NP.send.empty;
+  b.title = on && !NP.send.empty ? '“Tabla boş” işaretlenmeden gönderilmez' : '';
+}
+async function npSendGo() {
+  const s = NP.send, b = $('#np-start'); if (!s?.on || !s.empty) return;
+  b.disabled = true;
+  try {
+    const m = cmMapOut(NP.printer);
+    const r = await api('POST', '/api/pq/start', { product_id: s.pid, qty: s.plate.qty, printers: [NP.printer], empty: true, maps: m ? { [NP.printer]: m } : {} });
+    const pr = NP.printer; try { localStorage.setItem('lastPrinter', pr); } catch { /* */ }
+    closeModal(true);
+    toast(r.errors?.length ? r.errors.join('; ') : r.sent.length ? `${pr}: dosya gönderiliyor` : `${pr} meşgul: tabla kuyruğa girdi`, { action: 'Kuyruk', onAction: () => { location.hash = '#/kuyruk'; }, bad: !!r.errors?.length, ms: 7000 });
+    await Promise.all([loadJobs(), loadProducts()]); render();
+  } catch (e) { b.disabled = false; fail(e); }
+}
+
 // ---------- "Bas" penceresi
 let SD = null;
 async function openSend(pid, opts = {}) {
@@ -11075,13 +11293,15 @@ async function openSend(pid, opts = {}) {
     const big = Math.max(...pl.plates.map((x) => x.qty));
     const sel = opts.printer && can.some((x) => x.name === opts.printer) ? [opts.printer] : can.filter((x) => x.free).map((x) => x.name);
     SD = { pid, qty: opts.qty || short || big, printers: pr.printers, can: new Set(can.map((x) => x.name)), sel: new Set(sel.length ? sel : [can[0].name]), plates: pl.plates, plan: null, empty: false };
+    await cmLoad();
+    can.forEach((x) => { const fp = pl.plates.filter((y) => y.model === x.model).sort((a, b) => (b.filaments?.length || 0) - (a.filaments?.length || 0) || b.qty - a.qty)[0]; if (fp) cmInit(x.name, pid, fp.filaments); });
   } catch (e) { return fail(e); }
   openModal(`<div class="modal-h"><h2>${icon('send')} Bas</h2><button class="icon-btn" data-act="close-modal" aria-label="Kapat">${icon('x')}</button></div>
     <div class="modal-b sd" id="sd-body">${sdBody()}</div>
     <div class="modal-f sd-f"><label class="switch sd-empty"><input type="checkbox" id="sd-empty"> <span>Tablalar boş</span></label><span class="spacer"></span>
       <button class="btn btn-ghost" data-act="sd-manual">Elle kayıt</button><button class="btn btn-primary btn-lg" id="sd-go" data-act="sd-go" disabled>${icon('send')} Başlat</button></div>`, 'sd-modal');
   $('#sd-empty').addEventListener('change', (e) => { SD.empty = e.target.checked; sdBtn(); });
-  sdBindQty(); sdPlan();
+  sdBindQty(); sdPlan(); cmBind($('#sd-body'));
 }
 function sdBody() {
   const p = productById(SD.pid);
@@ -11104,7 +11324,7 @@ function sdPlanHTML() {
   const n = pl.plates.length;
   return `<div class="sd-sum"><b>${pl.target} adet → ${pl.split.join(' + ')}</b> = ${n} tabla · ~${fmtDur(pl.makespan)}${pl.printers.length > 1 ? ' (paralel)' : ''} · ${fmtGram(pl.grams)}${pl.extra ? ` <span class="tag tag-warn">+${pl.extra} fazla basılacak</span>` : ''}</div>
     ${pl.printers.map((b) => { const pr = SD.printers.find((x) => x.name === b.name); return `<div class="sd-pp"><div class="sd-pp-h"><b>${esc(b.name)}</b><span class="muted">${b.plates.length} tabla · ${fmtDur(b.minutes)}${b.queued_before ? ` · önce ${fmtDur(b.queued_before)} iş var` : ''}</span></div>
-      <ol>${b.plates.map((x, k) => `<li><span class="q">${x.qty} adet</span><span class="muted">${minTxt(x.minutes)} · ${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}<span class="tag ${k === 0 && pr?.free && !b.queued_before ? 'tag-ok' : 'tag-mute'}">${k === 0 && pr?.free && !b.queued_before ? 'hemen başlar' : 'sırada'}</span></li>`).join('')}</ol></div>`; }).join('')}`;
+      <ol>${b.plates.map((x, k) => `<li><span class="q">${x.qty} adet</span><span class="muted">${minTxt(x.minutes)} · ${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}<span class="tag ${k === 0 && pr?.free && !b.queued_before ? 'tag-ok' : 'tag-mute'}">${k === 0 && pr?.free && !b.queued_before ? 'hemen başlar' : 'sırada'}</span></li>`).join('')}</ol>${cmHTML(b.name)}</div>`; }).join('')}`;
 }
 let sdT = 0;
 function sdPlan() {
@@ -11125,7 +11345,8 @@ function sdBindQty() {
 async function sdGo() {
   const b = $('#sd-go'); if (!SD?.empty) return; b.disabled = true;
   try {
-    const r = await api('POST', '/api/pq/start', { product_id: SD.pid, qty: SD.qty, printers: [...SD.sel], empty: true });
+    const maps = {}; [...SD.sel].forEach((n) => { const m = cmMapOut(n); if (m) maps[n] = m; });
+    const r = await api('POST', '/api/pq/start', { product_id: SD.pid, qty: SD.qty, printers: [...SD.sel], empty: true, maps });
     closeModal(true); SD = null;
     const msg = [`${r.plan.plates.length} tabla planlandı`, r.sent.length ? `${r.sent.length} yazıcıya gönderiliyor` : 'yazıcılar meşgul, sıraya girdi', r.queued.length ? `${r.queued.length} tabla bekliyor` : ''].filter(Boolean).join(' · ');
     toast(r.errors.length ? `${msg}. ${r.errors.join('; ')}` : msg, { action: 'Kuyruk', onAction: () => { location.hash = '#/kuyruk'; }, bad: !!r.errors.length, ms: 8000 });
@@ -11347,6 +11568,109 @@ function paSync() {
   if (!(S.paSound ||= new Set()).has(x.a.id)) { S.paSound.add(x.a.id); soundAlarm(); }
   paOpen(x.name, x.a);
 }
+
+// ================================================================== YAZICILAR (kart duvarı)
+// Her makine bir kart: basılan ürünün resmi (alttan dolan renk = ilerleme), durum, üç sıcaklık ve son dakikaların çizgisi,
+// AMS'de ne takılı (yuvaya dokun → makara seç), hızlı düğmeler. Kamera yalnız düğmeye basınca 20 sn açılır.
+const YZ_SPEED = { 1: 'Sessiz', 2: 'Standart', 3: 'Sport', 4: 'Ludicrous' };
+const YZ_HIST = {};
+function yzHistPush() {
+  (S.bambu?.printers || []).forEach((p) => {
+    const t = p.temps || {}, h = (YZ_HIST[p.name] ||= { n: [], b: [], c: [] });
+    [['n', t.nozzle], ['b', t.bed], ['c', t.chamber]].forEach(([k, v]) => { h[k].push(v ?? null); if (h[k].length > 40) h[k].shift(); });
+  });
+}
+function yzSpark(arr) {
+  const v = (arr || []).filter((x) => x != null); if (v.length < 2) return '';
+  const mn = Math.min(...v) - 2, mx = Math.max(...v) + 2;
+  return `<svg viewBox="0 0 100 18" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.6" points="${arr.map((x, i) => x == null ? '' : `${(i / (arr.length - 1)) * 100},${(18 - ((x - mn) / (mx - mn)) * 16 - 1).toFixed(1)}`).filter(Boolean).join(' ')}"/></svg>`;
+}
+const yzT = (lab, v, tg, h, cls) => `<div class="yz-t ${cls}"><small>${lab}</small><b>${v == null ? '–' : Math.round(v)}<i>°C</i></b>${tg ? `<em>→ ${Math.round(tg)}°</em>` : ''}${yzSpark(h)}</div>`;
+function yzState(st, job) {
+  const s = (st?.state || '').toUpperCase();
+  if (st && st.online === false) return ['çevrimdışı', 'off'];
+  if (s === 'PAUSE') return ['duraklatıldı', 'pause'];
+  if (s === 'FAILED') return ['hata', 'bad'];
+  if (['RUNNING', 'PREPARE', 'SLICING'].includes(s)) return [s === 'PREPARE' ? 'hazırlanıyor' : 'basıyor', 'run'];
+  if (job) return ['basıyor', 'run'];
+  return ['boşta', 'ok'];
+}
+function yzCard(pr, i) {
+  const name = pr.name, st = (S.bambu?.printers || []).find((x) => x.name === name) || null;
+  const job = (S.jobs || []).find((j) => j.status === 'printing' && j.printer === name && (j.ends_at > nowS() || st?.state === 'RUNNING' || st?.state === 'PAUSE'));
+  const [stx, scls] = yzState(st, job), bam = !!pr.bambu_ip;
+  const p = job ? productById(job.product_id) : null, img = p?.thumbnail || job?.thumbnail || null;
+  const pct = st?.percent != null && ['run', 'pause'].includes(scls) ? st.percent : job ? Math.round(jobProgressPct(job)) : 0;
+  const t = st?.temps || {}, h = YZ_HIST[name] || {};
+  const cam = S.yzCam?.[name];
+  const art = cam ? `<div class="yz-cam"><img id="yz-cam-${i}" alt="${esc(name)} kamera" ${cam.src ? `src="${cam.src}"` : ''}>${cam.err ? `<p class="yz-cam-err">${esc(cam.err)}</p>` : !cam.src ? '<span class="spin-sm"></span>' : ''}<span class="yz-live">CANLI · <b id="yz-cam-left-${i}">${Math.max(0, Math.ceil((cam.until - Date.now()) / 1000))}</b> sn</span></div>`
+    : img ? `<div class="yz-img" style="--p:${pct}"><img class="g" src="${esc(img)}" alt=""><img class="c" src="${esc(img)}" alt=""><i class="edge"></i></div>`
+    : `<div class="yz-img none">${printerThumb(name)}</div>`;
+  const al = st?.alert;
+  const prog = job || ['run', 'pause'].includes(scls) ? `<div class="yz-prog"><div class="ring" style="--p:${pct}"><span>%${pct}</span></div><div class="f"><b>${esc(job ? `${job.product_name || ''}${job.quantity > 1 ? ` ×${job.quantity}` : ''}` : st?.file || 'Baskı')}</b>
+      <small>${scls === 'pause' && al ? `<span class="w">${esc(al.text)}</span>` : st?.remaining_min ? `${fmtDur(st.remaining_min)} kaldı · bitiş ${fmtClock(nowS() + st.remaining_min * 60)}` : job ? `bitiş ${fmtClock(job.ends_at)}` : ''}</small></div></div>` : '';
+  const trays = bam ? cmTrays(name) : [];
+  const ams = trays.length ? `<div class="yz-ams" data-n="${esc(name)}">${trays.map((x) => `<button type="button" class="${x.color ? '' : 'nil'}${st?.tray_now === x.tray && scls === 'run' ? ' now' : ''}" style="--c:${esc(x.color || 'transparent')}" data-act="yz-tray" data-n="${esc(name)}" data-t="${x.tray}" title="Yuva ${x.k + 1}${x.label ? ` · ${esc(x.label)}` : ' · boş / bilinmiyor'}"><span>${x.k + 1}</span></button>`).join('')}</div>` : '';
+  const sp = st?.speed ? YZ_SPEED[st.speed] : null;
+  const acts = !bam ? `<div class="yz-acts"><button class="yb" data-act="yz-print" data-n="${esc(name)}">${icon('plus')} Bas</button></div>`
+    : st?.online === false ? '<div class="yz-acts"><span class="muted">Bağlantı bekleniyor…</span></div>'
+    : `<div class="yz-acts">${scls === 'pause' ? `<button class="yb on" data-act="yz-cmd" data-c="resume" data-n="${esc(name)}">${icon('play')} Devam</button>`
+      : scls === 'run' ? `<button class="yb" data-act="yz-cmd" data-c="pause" data-n="${esc(name)}">❚❚ Duraklat</button>` : `<button class="yb on" data-act="yz-print" data-n="${esc(name)}">${icon('plus')} Bas</button>`}
+      <button class="yb${st?.light === 'on' ? ' on' : ''}" data-act="yz-cmd" data-c="light" data-v="${st?.light === 'on' ? '' : '1'}" data-n="${esc(name)}" aria-pressed="${st?.light === 'on'}">💡 Işık</button>
+      ${scls === 'run' || scls === 'pause' ? `<button class="yb" data-act="yz-speed" data-n="${esc(name)}">Hız: ${sp || '?'}</button><button class="yb" data-act="yz-stop" data-n="${esc(name)}" title="Baskıyı iptal et">■</button>` : ''}</div>`;
+  return `<article class="yz-c s-${scls}" style="--i:${i}">
+    <header class="yz-h">${printerThumb(name, 'sm')}<div class="grow"><b>${esc(name)}</b><small>${esc(bambuModel(pr) || ({ resin: 'Reçine', open: 'FDM', enclosed: 'FDM' })[pr.kind] || '')}</small></div><span class="yz-st">${stx}</span></header>
+    <div class="yz-art">${art}${bam && st?.online !== false ? `<button type="button" class="yz-cbtn${cam ? ' on' : ''}" data-act="yz-cam" data-n="${esc(name)}" data-i="${i}" aria-label="Kamerayı ${cam ? 'kapat' : 'aç'}" title="Kamera (20 sn)">${cam ? icon('x') : '📷'}</button>` : ''}</div>
+    ${prog}
+    ${st?.temps ? `<div class="yz-temps">${yzT('Nozul', t.nozzle, t.nozzle_t, h.n, 'n')}${yzT('Tabla', t.bed, t.bed_t, h.b, 'b')}${t.chamber != null ? yzT('Kabin', t.chamber, null, h.c, 'c') : ''}</div>` : ''}
+    ${ams}${acts}
+    ${scls === 'pause' && al ? `<button class="yz-al" data-act="pa-open" data-n="${esc(name)}">${icon('alert')} ${esc(al.text)} · ayrıntı</button>` : ''}
+  </article>`;
+}
+function yzHTML() {
+  const P = S.settings?.printers || [];
+  if (!P.length) return `<div class="empty panel"><p class="muted">Henüz makine yok.</p><a class="btn" href="#/makineler?edit">${icon('plus')} Makine ekle</a></div>`;
+  const run = P.filter((p) => yzState((S.bambu?.printers || []).find((x) => x.name === p.name), (S.jobs || []).find((j) => j.status === 'printing' && j.printer === p.name && j.ends_at > nowS()))[1] === 'run').length;
+  return `<div class="yz-sum"><span><b>${P.length}</b> makine</span><span><b>${run}</b> basıyor</span><span class="muted">sıcaklıklar ve durum 3 sn'de bir yenilenir</span></div><div class="yz-grid" id="yz-grid">${P.map(yzCard).join('')}</div>`;
+}
+function yzFill() { const g = $('#yz-root'); if (g && route() === 'yazicilar') g.innerHTML = yzHTML(); }
+async function yzCamera(name, i) {
+  S.yzCam ||= {};
+  if (S.yzCam[name]) { S.yzCam[name].until = 0; return; }
+  const c = S.yzCam[name] = { until: Date.now() + 20000, src: null, err: null };
+  yzFill();
+  let first = true;
+  while (Date.now() < c.until && route() === 'yazicilar') {
+    try {
+      const r = await api('GET', `/api/bambu/camera?printer=${encodeURIComponent(name)}${first ? '&start=1' : ''}`); first = false;
+      if (r.error) { c.err = r.error; yzFill(); break; }
+      if (r.jpg) { c.src = `data:image/jpeg;base64,${r.jpg}`; const im = $(`#yz-cam-${i}`); if (im) { im.src = c.src; im.parentElement.querySelector('.spin-sm')?.remove(); } else yzFill(); }
+    } catch (e) { c.err = e.message; yzFill(); break; }
+    const l = $(`#yz-cam-left-${i}`); if (l) l.textContent = Math.max(0, Math.ceil((c.until - Date.now()) / 1000));
+    await new Promise((res) => setTimeout(res, 700));
+  }
+  if (c.err) await new Promise((res) => setTimeout(res, 3500));
+  delete S.yzCam[name]; yzFill();
+}
+async function yzCmd(name, cmd, value, extra = {}) {
+  try { await api('POST', '/api/bambu/cmd', { printer: name, cmd, value, ...extra }); toast({ pause: `${name} duraklatıldı`, resume: `${name} devam ediyor`, light: `${name}: ışık ${value ? 'açık' : 'kapalı'}`, speed: `${name}: hız ${YZ_SPEED[value]}`, stop: `${name}: baskı iptal edildi` }[cmd]); await loadBambu(); yzFill(); }
+  catch (e) { fail(e); }
+}
+PAGES.yazicilar = {
+  title: () => 'Yazıcılar',
+  async load() { await Promise.all([S.settings ? null : loadSettings(), loadBambu(), loadJobs(), S.products.length ? null : loadProducts(), S.spools ? null : loadSpools().catch(() => null),
+    api('GET', '/api/bambu/slots').then((r) => { S.amsSlots = r.slots || {}; }).catch(() => null)]); yzHistPush(); },
+  html() { return `<div id="yz-root">${yzHTML()}</div>`; },
+  after() {
+    clearInterval(S.yzT);
+    S.yzT = setInterval(async () => {
+      if (route() !== 'yazicilar') return clearInterval(S.yzT);
+      if (document.hidden) return;
+      await loadBambu().catch(() => null); yzHistPush();
+      if (!$('#modal-root .modal') && !$('.ctx-menu, .ctxm')) yzFill();
+    }, 3000);
+  },
+};
 
 // ================================================================== BUYBOX
 const BB_ST = { cheaper: ['Rakip daha ucuz', 'bad'], other: ['Buybox başkasında', 'warn'], win: ['Buybox bizde', 'ok'] };
