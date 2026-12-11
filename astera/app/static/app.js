@@ -8203,7 +8203,7 @@ function mkElecBox(m) {
   const tot = days.reduce((a, d) => a + (by[d] || 0), 0);
   return `<div class="mk-box"><h5>⚡ Elektrik · son 30 gün</h5><div class="kv"><span>Tüketim</span><b>${fmtKwh(tot)}</b></div>${m.tariff ? `<div class="kv"><span>Tutar</span><b>${fmtTL(tot * m.tariff)}</b></div>` : '<p class="muted mk-hint">Tutar için Ayarlar → Elektrik\'ten tarifeyi gir.</p>'}
     ${m.watt ? `<div class="kv sub"><span>Baskıdaki ortalama güç</span><b>${Math.round(m.watt)} W</b></div>` : ''}
-    <div class="mk-ed" title="Günlük kWh">${days.map((d, i) => `<span style="--h:${(by[d] || 0) / mx * 100}%;--k:${i}" title="${d}: ${fmtKwh(by[d])}"></span>`).join('')}</div></div>`;
+    <div class="mk-kwh" title="Günlük kWh">${days.map((d, i) => `<span style="--h:${(by[d] || 0) / mx * 100}%;--k:${i}" title="${d}: ${fmtKwh(by[d])}"></span>`).join('')}</div></div>`;
 }
 async function mkDo(method, url, body, msg) {
   try { S.machines = await api(method, url, body); if (msg) toast(msg); if (route() === 'makineler') { $('#view').innerHTML = PAGES.makineler.html(); PAGES.makineler.after(); countUp($('#view')); } return true; } catch (e) { fail(e); return false; }

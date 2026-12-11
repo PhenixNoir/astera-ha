@@ -1,5 +1,8 @@
 # Sürüm notları
 
+## 1.16.22
+- Makineler → "Bakım ekle" penceresi bozuk görünüyordu (alanlar dar bir şeride sıkışıyordu); düzeltildi.
+
 ## 1.16.21
 - **Bambu'ya doğrudan baskı:** ürün sayfasında yazıcı modeli × tabladaki adet (1–6) başına dilimlenmiş .gcode.3mf dosyaları. Süre, gram ve filament renkleri dosyadan okunur; başka model için dilimlenmiş dosya kaydedilmez.
 - **"Bas" penceresi:** adet, yazıcı seçimi (canlı durum), plan önizlemesi ("14 adet → 6 + 6 + 2 = 3 tabla"), birden çok yazıcıya süreye göre dengeli dağıtım. "Tablalar boş" onayıyla ilk tabla yazıcıya gönderilir, kalanı sıraya girer.

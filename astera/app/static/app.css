@@ -4671,8 +4671,8 @@ button.cu-ev:hover { background: var(--sheet-2); }
 .mk-elec small { color: var(--ink-3); margin-left: auto; }
 .mk-bolt { animation: mkZap 2.4s ease-in-out infinite; }
 @keyframes mkZap { 0%, 80%, 100% { opacity: 1; } 88% { opacity: .35; } }
-.mk-ed { display: flex; align-items: flex-end; gap: 2px; height: 54px; margin-top: 8px; }
-.mk-ed span { flex: 1; height: max(2px, var(--h)); border-radius: 2px 2px 0 0; background: var(--warn); opacity: .85; transform-origin: bottom; animation: mkGrowY .6s cubic-bezier(.2, 1, .4, 1) both; animation-delay: calc(var(--k) * 18ms); }
+.mk-kwh { display: flex; align-items: flex-end; gap: 2px; height: 54px; margin-top: 8px; }
+.mk-kwh span { flex: 1; height: max(2px, var(--h)); border-radius: 2px 2px 0 0; background: var(--warn); opacity: .85; transform-origin: bottom; animation: mkGrowY .6s cubic-bezier(.2, 1, .4, 1) both; animation-delay: calc(var(--k) * 18ms); }
 @keyframes mkGrowY { from { transform: scaleY(0); } }
 /* ---------- Plan: gece / gündüz şeridi */
 .plan-tl .panel-h { flex-wrap: wrap; gap: 8px; }
