@@ -1,5 +1,8 @@
 # Sürüm notları
 
+## 1.16.24
+- P2S ve H2 serisine doğrudan baskı düzeltildi ("Unsupported print file path or name", 0500-4002): dosya cache/ klasörüne yüklenip ftp:///cache/ adresiyle başlatılıyor, AMS eşlemesi yeni biçimde de gönderiliyor. A1 / P1 serisi değişmedi.
+
 ## 1.16.23
 - Renk eşleme: Bas penceresinde ve Yeni baskı'da AMS / AMS Lite çizimi; dosyadaki renkleri makaralara sürükle-bırak ya da dokun-dokun ile eşle, en yakın renk otomatik eşlenir. Renk adları ürünün Renkler kaydından, yuvalar makara kaydından gelir.
 - Yeni Yazıcılar sayfası: ürün resmiyle alttan yukarı dolan ilerleme, canlı sıcaklıklar, AMS yuvaları, duraklat/devam/ışık/hız/durdur, 20 sn'lik kamera düğmesi.

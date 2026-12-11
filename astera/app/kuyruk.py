@@ -477,21 +477,60 @@ def _stor(f, path, data):
         raise RuntimeError(f"dosya eksik yüklendi ({got}/{len(data)} bayt)")
 
 
+NEW_FW_MODELS = {"P2S", "H2D", "H2S", "H2C", "X2D"}
+
+
+def _new_fw(cfg):
+    return (cfg.get("model") or "").upper().replace(" ", "") in NEW_FW_MODELS
+
+
+def _plate_md5(data, plate):
+    """Tabladaki G-code'un MD5'i (3mf içindeki .md5 dosyası, yoksa hesaplanır)."""
+    import io
+    import zipfile
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            nm = f"Metadata/plate_{plate}.gcode"
+            try:
+                v = z.read(nm + ".md5").decode("ascii", "ignore").strip()
+                if len(v) == 32:
+                    return v.upper()
+            except KeyError:
+                pass
+            return hashlib.md5(z.read(nm)).hexdigest().upper()
+    except Exception:  # noqa
+        return None
+
+
 def _do_send(qid, jid, cfg, pl, pname, amap=None):
     name = f"astera_{qid}_{_ascii(pname)}_{pl['qty']}x.gcode.3mf"
     err = None
     try:
         with open(os.path.join(PLATE_DIR, pl["path"]), "rb") as fh:
             data = fh.read()
+        newfw = _new_fw(cfg)
+        rdir = "/"
         f = bambu._ftps(cfg["ip"], cfg["code"])
         try:
-            _stor(f, "/" + name, data)
+            if newfw:
+                # P2S / H2 serisi file:///sdcard/ yolunu reddeder (0500-4002); dosya cache/ içinde, adres ftp:///cache/
+                try:
+                    try:
+                        f.mkd("/cache")
+                    except Exception:  # noqa — zaten var
+                        pass
+                    _stor(f, "/cache/" + name, data)
+                    rdir = "/cache/"
+                except Exception:  # noqa — cache/ yazılamadıysa köke
+                    _stor(f, "/" + name, data)
+            else:
+                _stor(f, "/" + name, data)
             # daha önce Panel'in gönderdiği dosyaları temizle (SD kart dolmasın); olmazsa önemli değil
             try:
-                for n in f.nlst("/"):
+                for n in f.nlst(rdir):
                     b = n.split("/")[-1]
                     if b.startswith("astera_") and b != name:
-                        f.delete("/" + b)
+                        f.delete(rdir + b)
             except Exception:  # noqa
                 pass
         finally:
@@ -506,8 +545,8 @@ def _do_send(qid, jid, cfg, pl, pname, amap=None):
         body = {"print": {"command": "project_file", "param": f"Metadata/plate_{pl['plate'] or 1}.gcode",
                           "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0",
                           "subtask_name": name[:-len(".gcode.3mf")], "file": name,
-                          "url": (_get("bambu_url_prefix", "file:///sdcard/") or "file:///sdcard/") + name,
-                          "md5": hashlib.md5(data).hexdigest().upper(), "timelapse": False, "bed_type": "auto",
+                          "url": ("ftp://" + rdir + name) if newfw else (_get("bambu_url_prefix", "file:///sdcard/") or "file:///sdcard/") + name,
+                          "md5": (_plate_md5(data, pl['plate'] or 1) if newfw else None) or hashlib.md5(data).hexdigest().upper(), "timelapse": False, "bed_type": "auto",
                           "bed_levelling": True, "bed_leveling": True, "flow_cali": False, "vibration_cali": False,
                           "layer_inspect": False, "use_ams": bool(cfg.get("ams", True))}}
         if cfg.get("ams", True):
@@ -520,6 +559,9 @@ def _do_send(qid, jid, cfg, pl, pname, amap=None):
                 pass
             body["print"]["ams_mapping"] = [int(amap[str(i + 1)]) if str(i + 1) in (amap or {}) else (i if not amap or (i + 1) in used else -1)
                                             for i in range(min(n_fil, 16))]
+            if newfw:   # yeni yazılım: yuva ayrıca {ams_id, slot_id} olarak da istenir
+                body["print"]["ams_mapping2"] = [{"ams_id": t // 4, "slot_id": t % 4} if t >= 0 else {"ams_id": 255, "slot_id": 255}
+                                                 for t in body["print"]["ams_mapping"]]
         try:   # hata penceresinde yuva renkleri dosyadakiler olsun
             fl = json.loads(pl.get("filaments") or "[]")
             # hata penceresindeki yuva renkleri: dosya rengi, eşlendiği yuvaya
