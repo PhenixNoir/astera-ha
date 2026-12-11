@@ -1,5 +1,10 @@
 # Sürüm notları
 
+## 1.16.25
+- Terminler: "Şu anki terminlerden profil" — Trendyol'daki güncel terminler tek tuşla profile kaydedilir.
+- Trendyol'da panel dışında (elle) değişen terminler için bildirim ve Terminler sayfasında liste; panelin kendi gönderdikleri uyarı vermez.
+- Sunucu: gövdesi okunmayan isteklerin aynı bağlantıdaki sonraki isteği bozması düzeltildi.
+
 ## 1.16.24
 - P2S ve H2 serisine doğrudan baskı düzeltildi ("Unsupported print file path or name", 0500-4002): dosya cache/ klasörüne yüklenip ftp:///cache/ adresiyle başlatılıyor, AMS eşlemesi yeni biçimde de gönderiliyor. A1 / P1 serisi değişmedi.
 

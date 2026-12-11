@@ -4924,7 +4924,7 @@ def api_termin(req):
         p["items"] = {k: v for k, v in p["items"].items() if k in tp}   # silinmiş / Trendyol'da olmayan ürünler düşer
         p["changes"] = sum(1 for k, v in p["items"].items() if tp[k]["delivery"] != [v])
     return {"profiles": profs, "products": {str(k): v for k, v in tp.items()}, "active": int(get_setting("tm_active", "0") or 0),
-            "write": trendyol.write_enabled(), "products_sync": int(get_setting("ty_products_sync", "0") or 0)}
+            "write": trendyol.write_enabled(), "products_sync": int(get_setting("ty_products_sync", "0") or 0), "ext": _tm_ext()}
 
 
 @route("POST", "/api/termin/profiles")
@@ -4952,6 +4952,77 @@ def api_termin_save(req):
                            (name, color, json.dumps(items), now(), now())).lastrowid
     db().commit()
     return _tm_row(db().execute("SELECT * FROM tm_profiles WHERE id=?", (pid,)).fetchone())
+
+
+@route("POST", "/api/termin/profiles/from-current")
+def api_termin_from_current(req):
+    """Trendyol'daki şu anki terminlerden profil. Varyantların terminleri farklıysa en sık olan (eşitse uzun olan) alınır."""
+    b = req.json()
+    tp = _tm_products()
+    items = {}
+    with_bc = {}
+    for x in db().execute("SELECT barcode, delivery FROM ty_products WHERE delivery IS NOT NULL"):
+        with_bc[x["barcode"]] = x["delivery"]
+    for pid, v in tp.items():
+        ds = [with_bc[bc] for bc in v["barcodes"] if with_bc.get(bc) is not None]
+        if ds:
+            items[str(pid)] = max(set(ds), key=lambda d: (ds.count(d), d))
+    if not items:
+        raise ApiError("Trendyol'da termini bilinen ürün yok; önce terminleri yenile")
+    name = str(b.get("name") or "").strip()[:40] or time.strftime("Şu anki terminler %d.%m")
+    pid = db().execute("INSERT INTO tm_profiles(name, color, items, created_at, updated_at) VALUES(?,?,?,?,?)",
+                       (name, str(b.get("color") or "")[:16] or None, json.dumps(items), now(), now())).lastrowid
+    if not int(get_setting("tm_active", "0") or 0):
+        set_setting("tm_active", str(pid))   # Trendyol'daki hâli zaten bu: etkin profil o olsun
+        db().execute("UPDATE tm_profiles SET applied_at=? WHERE id=?", (now(), pid))
+    db().commit()
+    return _tm_row(db().execute("SELECT * FROM tm_profiles WHERE id=?", (pid,)).fetchone())
+
+
+TM_EXT_KEEP = 7 * 86400
+
+
+def _tm_ext():
+    try:
+        L = json.loads(get_setting("tm_ext_changes", "[]") or "[]")
+    except ValueError:
+        L = []
+    return [x for x in L if now() - int(x.get("t") or 0) < TM_EXT_KEEP]
+
+
+def on_delivery_change(changes):
+    """trendyol.sync_products: Trendyol'da panel dışında değişen terminler (kilit altında değil)."""
+    with DB_LOCK:
+        names = {}
+        for r in db().execute("SELECT id, name, barcodes FROM products WHERE COALESCE(archived,0)=0"):
+            for c in split_codes(r["barcodes"]):
+                names[c] = (r["id"], r["name"])
+        t = now()
+        seen = {}
+        for c in changes:
+            pid, nm = names.get(c["barcode"].lower(), (None, c["title"]))
+            k = pid or c["barcode"]
+            if k in seen:
+                continue
+            seen[k] = {"pid": pid, "name": nm, "old": c["old"], "new": c["new"], "t": t, "n": sum(1 for d in changes if names.get(d["barcode"].lower(), (None,))[0] == pid) if pid else 1}
+        L = [x for x in _tm_ext() if (x.get("pid") or x.get("name")) not in seen] + list(seen.values())
+        set_setting("tm_ext_changes", json.dumps(L[-60:], ensure_ascii=False))
+        v = list(seen.values())
+        if len(v) == 1:
+            title, body = "Trendyol'da termin değişti", f"{v[0]['name']}: {v[0]['old']} → {v[0]['new']} gün (panelden yapılmadı)"
+        else:
+            title = f"Trendyol'da {len(v)} ürünün termini değişti"
+            body = ", ".join(f"{x['name']} {x['old']}→{x['new']}" for x in v[:4]) + (f" ve {len(v) - 4} ürün daha" if len(v) > 4 else "") + " · panelden yapılmadı"
+        notify._upsert(f"tmext:{t}", "trendyol", "warn", title, body, {"t": "go", "href": "#/termin"})
+        db().commit()
+
+
+@route("POST", "/api/termin/ext/clear")
+def api_termin_ext_clear(req):
+    req.json()   # gövdeyi oku: okunmazsa aynı bağlantıdaki sonraki istek bozulur
+    set_setting("tm_ext_changes", "[]")
+    db().commit()
+    return {"ok": True}
 
 
 @route("DELETE", "/api/termin/profiles/{tid}")
@@ -5675,6 +5746,10 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     traceback.print_exc()
                     self._send(500, {"error": f"Sunucu hatası: {e}"})
+                try:   # okunmamış gövde kalmasın: aynı bağlantıdaki sonraki isteği bozar
+                    req.body()
+                except Exception:  # noqa
+                    self.close_connection = True
                 return
         self._send(404, {"error": "Bulunamadı"})
 
@@ -5951,6 +6026,7 @@ def main():
     init_db()
     trendyol.init(db, DB_LOCK, get_setting, set_setting, change_stock, split_codes, now)
     trendyol.on_products = apply_ty_products
+    trendyol.on_delivery_change = on_delivery_change
     trendyol.start_poller()
     bambu.init(db, DB_LOCK, get_setting, set_setting, now)
     bambu.after_create = auto_assign_spools

@@ -5141,6 +5141,16 @@ button.cu-ev:hover { background: var(--sheet-2); }
 
 /* Termin profilleri */
 .tm-head { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 14px; }
+.tm-hb { display: flex; gap: 8px; flex-wrap: wrap; flex: 0 1 auto !important; }
+.tm-ext { border: 1px solid color-mix(in srgb, var(--warn, #e0a030) 45%, transparent); background: color-mix(in srgb, var(--warn, #e0a030) 9%, transparent); border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; animation: tmExtIn .35s ease both; }
+@keyframes tmExtIn { from { opacity: 0; transform: translateY(-6px); } }
+.tm-ext-h { display: flex; gap: 10px; align-items: flex-start; }
+.tm-ext-h > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; } .tm-ext-h small { color: var(--muted); font-size: 13px; }
+.tm-ext-i { color: var(--warn, #e0a030); display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: color-mix(in srgb, var(--warn, #e0a030) 16%, transparent); flex: none; }
+.tm-ext-i svg { width: 16px; height: 16px; }
+.tm-ext-l { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; padding-left: 38px; }
+.tm-ext-r { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 14px; }
+.tm-ext-r .nm { flex: 1 1 180px; min-width: 0; font-weight: 600; } .tm-ext-r s { color: var(--muted); } .tm-ext-r small { font-size: 12px; }
 .tm-head > div { flex: 1 1 320px; min-width: 0; } .tm-t { margin: 0 0 4px; font-size: 20px; } .tm-head p { margin: 0; max-width: 70ch; }
 .tm-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin: 12px 0 16px; }
 .tm-card { position: relative; overflow: hidden; display: grid; gap: 6px; align-content: start; padding: 16px 14px 14px; border-radius: 14px; background: var(--sheet);

@@ -13152,12 +13152,25 @@ function tmBind() {
   const q = $('#tm-q'); if (q) q.oninput = () => { S.tmEdit.q = q.value; clearTimeout(S.tmT); S.tmT = setTimeout(tmDraw, 120); };
   const n = $('#tm-name'); if (n) n.oninput = () => { S.tmEdit.name = n.value; };
 }
+// Trendyol'da panel dışında (Trendyol panelinden elle) değişen terminler
+function tmExtHTML(d) {
+  const L = (d.ext || []).slice().sort((a, b) => b.t - a.t);
+  if (!L.length) return '';
+  return `<div class="tm-ext"><div class="tm-ext-h"><span class="tm-ext-i">${icon('alert')}</span>
+      <div><b>Trendyol'da panel dışında değişen terminler</b><small>Biri Trendyol panelinden elle değiştirmiş. Profillerin bunu bilmiyor; bir profil uygularsan eski değerine döner.</small></div>
+      <button class="btn btn-sm" data-act="tm-ext-clear">Gördüm</button></div>
+    <div class="tm-ext-l">${L.slice(0, 12).map((x) => `<div class="tm-ext-r"><span class="nm">${esc(x.name || '')}</span>
+      <span class="ch"><s>${x.old} gün</s> → <b>${x.new} gün</b></span><small class="muted">${esc(fmtWhen(x.t))}</small></div>`).join('')}
+      ${L.length > 12 ? `<small class="muted">ve ${L.length - 12} ürün daha</small>` : ''}</div></div>`;
+}
 PAGES.termin = {
   async load() { await Promise.all([api('GET', '/api/termin').then((d) => { S.tm = d; }), S.products.length ? null : loadProducts()]); },
   html() {
     const d = S.tm || { profiles: [], products: {} }, np = Object.keys(d.products).length;
     return `<div class="tm-head"><div><p class="muted">Profilde hangi ürünün kaç gün termin alacağı yazılı. <b>Uygula</b> deyince yalnız o profildeki ürünlerin Trendyol terminleri değişir.</p></div>
-      <button class="btn" data-act="tm-sync">${icon('refresh')} Trendyol'daki terminleri yenile</button></div>
+      <div class="tm-hb"><button class="btn" data-act="tm-sync">${icon('refresh')} Trendyol'daki terminleri yenile</button>
+      ${np ? `<button class="btn" data-act="tm-from-cur">${icon('plus')} Şu anki terminlerden profil</button>` : ''}</div></div>
+      ${tmExtHTML(d)}
       ${!d.write ? `<div class="notice bad">Trendyol'a değişiklik gönderme kapalı; profilleri hazırlayabilirsin ama uygulamak için açman gerek: <a href="#/satis">Satış → Trendyol ayarları</a> → “Trendyol'a değişiklik gönder”.</div>` : ''}
       ${!np ? `<div class="notice">Trendyol'da eşleşen ürün bulunamadı. Ürün eşitlemesi yapınca (yukarıdaki düğme) ürünler burada görünür.</div>` : ''}
       <div class="tm-cards">${d.profiles.map(tmCard).join('')}<button class="tm-card tm-new" data-act="tm-new">＋ Yeni profil</button></div>
@@ -13192,7 +13205,23 @@ Object.assign(ACTIONS, {
       <div class="modal-f"><div class="right"><button class="btn" data-act="close">Vazgeç</button><button class="btn btn-danger" id="tmd-go">Sil</button></div></div>`, 'narrow');
     $('#tmd-go').onclick = async () => { try { await api('DELETE', `/api/termin/profiles/${e.id}`); closeModal(); S.tmEdit = null; await PAGES.termin.load(); render(); } catch (er) { fail(er); } };
   },
-  'tm-sync': async (el) => { el.disabled = true; try { await api('POST', '/api/trendyol/products/sync'); await PAGES.termin.load(); render(); toast("Trendyol'daki terminler güncellendi"); } catch (e) { el.disabled = false; fail(e); } },
+  'tm-sync': async (el) => { el.disabled = true; try { const r = await api('POST', '/api/trendyol/products/sync'); await PAGES.termin.load(); render(); toast(r?.delivery_changes ? `Trendyol'daki terminler güncellendi · ${r.delivery_changes} barkodun termini dışarıda değişmiş` : "Trendyol'daki terminler güncellendi"); } catch (e) { el.disabled = false; fail(e); } },
+  'tm-ext-clear': async () => { try { await api('POST', '/api/termin/ext/clear', {}); await PAGES.termin.load(); render(); } catch (e) { fail(e); } },
+  'tm-from-cur': () => {
+    const d = S.tm, n = Object.values(d.products).filter((v) => v.delivery?.length).length;
+    const names = new Set(d.profiles.map((p) => p.name));
+    const def = !names.has('Normal') ? 'Normal' : `Şu anki terminler ${new Date().toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' })}`;
+    openModal(`<div class="modal-h"><h2>Şu anki terminlerden profil</h2><button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
+      <div class="modal-b"><p style="margin:0 0 12px">Trendyol'da termini bilinen <b>${n} ürün</b> şu anki terminleriyle yeni bir profile kaydedilir. Trendyol'da hiçbir şey değişmez.</p>
+        <label class="field"><span>Profil adı</span><input id="tmc-name" maxlength="40" value="${esc(def)}"></label>
+        <p class="muted" style="margin:10px 0 0;font-size:13px">Varyantların terminleri farklıysa en sık olanı alınır. Sonra “Bayram” gibi bir profile geçip tek tuşla buna dönebilirsin.</p></div>
+      <div class="modal-f"><div class="right"><button class="btn" data-act="close">Vazgeç</button><button class="btn btn-primary" id="tmc-go">Profili oluştur</button></div></div>`, 'narrow');
+    const go = async () => { const b = $('#tmc-go'); b.disabled = true;
+      try { const p = await api('POST', '/api/termin/profiles/from-current', { name: $('#tmc-name').value.trim(), color: TM_COLORS[d.profiles.length % TM_COLORS.length] });
+        closeModal(); island('ok', `<b>${esc(p.name)}</b> oluşturuldu · ${Object.keys(p.items).length} ürün`, { ms: 1800 }); await PAGES.termin.load(); render();
+      } catch (e) { b.disabled = false; fail(e); } };
+    $('#tmc-go').onclick = go; $('#tmc-name').onkeydown = (e) => { if (e.key === 'Enter') go(); }; $('#tmc-name').select();
+  },
   'tm-apply': (el) => {
     const i = S.tm.profiles.findIndex((x) => x.id === +el.dataset.id), p = S.tm.profiles[i];
     const groups = {}; let same = 0;

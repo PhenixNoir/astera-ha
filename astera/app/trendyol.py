@@ -1495,10 +1495,49 @@ def _int(v):
 
 
 # ---------------------------------------------------------------- termin (sevkiyat süresi) toplu güncelleme
+on_delivery_change = None   # server.py: Trendyol'da panel dışında değişen terminler için bildirim
+EXPECT_KEEP = 2 * 86400
+
+
+def _expect_delivery(pairs):
+    """Panelin gönderdiği terminler: sonraki eşitlemede 'dışarıda değişti' sayılmasın."""
+    t = _now()
+    with _lock:
+        try:
+            ex = json.loads(_get("ty_delivery_sent", "{}") or "{}")
+        except ValueError:
+            ex = {}
+        ex = {b: v for b, v in ex.items() if t - int(v[1]) < EXPECT_KEEP}
+        for b, d in pairs:
+            ex[str(b)] = [int(d), t]
+        _set("ty_delivery_sent", json.dumps(ex))
+        _db().commit()
+
+
+def _delivery_changes(old, items):
+    """old: {barcode: gün}. Panelin göndermediği termin değişiklikleri: [{barcode, title, old, new}]."""
+    try:
+        ex = json.loads(_get("ty_delivery_sent", "{}") or "{}")
+    except ValueError:
+        ex = {}
+    out = []
+    for x in items:
+        b, n = x["barcode"], x.get("delivery")
+        o = old.get(b)
+        if o is None or n is None or int(o) == int(n):
+            continue
+        e = ex.get(b)
+        if e and int(e[0]) == int(n) and _now() - int(e[1]) < EXPECT_KEEP:
+            continue
+        out.append({"barcode": b, "title": x.get("title") or b, "old": int(o), "new": int(n)})
+    return out
+
+
 def set_delivery_bulk(pairs):
     """pairs: [(barcode, gün)]. 1000'erlik parçalar halinde gönderilir; her parçanın sonucu beklenir.
     {sent, ok: [barcode], failed: [{barcode, reason}], pending}"""
     _need_write()
+    _expect_delivery(pairs)
     ok, failed, pending = [], [], 0
     for k in range(0, len(pairs), 1000):
         part = pairs[k:k + 1000]
@@ -1600,6 +1639,7 @@ def update_content(barcode, ch):
                                    body={"items": [{"barcode": barcode, "stockCode": sc}]}, extra_headers=h))
         out["variant"] = _batch_wait(d.get("batchRequestId"))
     if "delivery" in ch:
+        _expect_delivery([(barcode, ch["delivery"])])
         d = _sf(lambda h: _request("/integration/product/sellers/{sid}/products/delivery-info-bulk-update", None, method="POST",
                                    body={"items": [{"barcode": barcode, "deliveryOptions": {"deliveryDuration": int(ch["delivery"])}}]},
                                    extra_headers=h))
@@ -1943,6 +1983,8 @@ def sync_products():
         raise
     with _lock:
         t = _now()
+        old = {r["barcode"]: r["delivery"] for r in _db().execute("SELECT barcode, delivery FROM ty_products")}
+        changes = _delivery_changes(old, items)
         _db().execute("DELETE FROM ty_products")
         for x in items:
             _db().execute("""INSERT OR REPLACE INTO ty_products(barcode,stock_code,content_id,main_id,title,sale_price,list_price,commission,
@@ -1954,7 +1996,12 @@ def sync_products():
         _set("ty_products_error", "")
         _db().commit()
     applied = on_products() if on_products else {}
-    return {"products": len(items), **(applied or {})}
+    if changes and on_delivery_change:
+        try:
+            on_delivery_change(changes)
+        except Exception as e:  # noqa
+            print("Termin değişikliği bildirimi hatası:", e)
+    return {"products": len(items), "delivery_changes": len(changes), **(applied or {})}
 
 
 # ---------------------------------------------------------------- Buybox takibi
