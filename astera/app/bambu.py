@@ -290,7 +290,7 @@ class Worker(threading.Thread):
 
     def _on_report(self, msg):
         # komut yanıtı ("system": ışık, "print": baskı komutları) bekleyen isteğe teslim edilir
-        for key in ("system", "print"):
+        for key in ("system", "print", "xcam"):
             d = msg.get(key)
             if isinstance(d, dict) and d.get("command") not in (None, "push_status") and str(d.get("sequence_id") or "") in self.waiters:
                 w = self.waiters[str(d["sequence_id"])]
@@ -355,6 +355,11 @@ class Worker(threading.Thread):
             layer=s.get("layer_num"), total_layers=s.get("total_layer_num"),
             error_code=s.get("print_error") or 0, temps=_bambu_temps(s), stg=s.get("stg_cur"),
         )
+        # tabla işareti bulunamadı (0500-8062): ayar açıksa uyarıyı geç, baskı kendiliğinden devam etsin
+        ec = int(s.get("print_error") or 0)
+        if ec in SKIP_ERRORS and self.state.get("skip_done") != f"{task_key}:{ec}" and (_get("bp_marker_skip", "1") if _get else "1") == "1":
+            self.state["skip_done"] = f"{task_key}:{ec}"
+            threading.Thread(target=self._auto_skip, args=(ec,), daemon=True, name=f"bambu-skip-{self.cfg['name']}").start()
         try:
             with _lock:
                 handle(self.cfg["name"], gstate, prev_state, task_key, prev_task, s)
@@ -365,6 +370,17 @@ class Worker(threading.Thread):
             self.state["obj_task"] = task_key
             threading.Thread(target=self._fetch_objects, args=(task_key, s.get("subtask_name") or "", s.get("gcode_file") or ""),
                              daemon=True, name=f"bambu-ftp-{self.cfg['name']}").start()
+
+    def _auto_skip(self, ec):
+        """Tabla işareti uyarısını geç: işaret algılamayı kapat ve devam komutu ver."""
+        time.sleep(2)
+        try:
+            xcam(self.cfg["name"], "buildplate_marker_detector", False)
+            r = self.command({"print": {"command": "resume", "param": ""}}, 8)
+            self._set_status(auto_skip={"at": int(time.time()), "code": f"{ec:08X}", "ok": bool(r)})
+            print(f"{self.cfg['name']}: tabla işareti uyarısı geçildi ({ec:08X}), devam: {bool(r)}")
+        except Exception as e:  # noqa
+            print("Tabla işareti uyarısı geçilemedi:", e)
 
     def _fetch_objects(self, task_key, subtask, gcode_file):
         """Yazıcının dosya sunucusundan (FTPS) baskı dosyasını indirip tabladaki nesne sayısını okur."""
@@ -636,6 +652,55 @@ def adopt(printer):
     _add_event(printer, tk, st.get("file") or "", rem, pct, None, "unknown", at=_now() - elapsed)
     with _ev_lock:
         return dict(next(e for e in _events if e["printer"] == printer and e["task"] == tk))
+
+
+# AMS yuvasının yazıcıdaki filament ayarı (renk + tür). Genel filament kodları: Bambu'nun "Generic" profilleri.
+GENERIC = {"PLA": ("GFL99", 190, 230), "PETG": ("GFG99", 220, 260), "ABS": ("GFB99", 240, 280), "ASA": ("GFB98", 240, 280),
+           "TPU": ("GFU99", 200, 240), "PC": ("GFC99", 260, 290), "PA": ("GFN99", 260, 290), "PVA": ("GFS99", 190, 210)}
+
+
+def tray_colors(name):
+    """{yuva no (0–15): "#RRGGBB"}: yazıcının o an bildirdiği renkler."""
+    st = _status.get(name) or {}
+    out = {}
+    for u in st.get("ams") or []:
+        for t in u.get("trays") or []:
+            if t.get("color"):
+                out[int(u["id"]) * 4 + int(t["id"])] = t["color"]
+    return out
+
+
+def set_tray(name, tray, color, ftype="PLA", timeout=6):
+    """Yuvanın renk / tür ayarını yazıcıya yazar (Bambu Studio'daki "filament ayarla" ile aynı komut). Yanıt gelirse True."""
+    w = _threads.get(name)
+    if not w or not hasattr(w, "command"):
+        return False
+    t = (ftype or "PLA").upper().split("-")[0].split(" ")[0]
+    idx, lo, hi = GENERIC.get(t, GENERIC["PLA"])
+    if t not in GENERIC:
+        t = "PLA"
+    c = (color or "#FFFFFF").lstrip("#").upper()[:6] + "FF"
+    body = {"print": {"command": "ams_filament_setting", "ams_id": tray // 4, "tray_id": tray % 4, "slot_id": tray % 4,
+                      "tray_info_idx": idx, "setting_id": "", "tray_color": c, "nozzle_temp_min": lo, "nozzle_temp_max": hi, "tray_type": t}}
+    try:
+        r = w.command(body, timeout)
+    except Exception:  # noqa
+        return False
+    return bool(r) and (r.get("result") or "success").lower() != "fail"
+
+
+SKIP_ERRORS = {0x05008062, 0x03008006}   # tabla konum işareti bulunamadı (0500-8062, 0300-8006)
+
+
+def xcam(name, module, on, timeout=5):
+    """Kamera denetimlerini aç / kapat (ör. buildplate_marker_detector: tabla işareti algılama)."""
+    w = _threads.get(name)
+    if not w or not hasattr(w, "command"):
+        return False
+    try:
+        return bool(w.command({"xcam": {"command": "xcam_control_set", "module_name": module, "control": bool(on), "enable": bool(on), "print_halt": True}}, timeout))
+    except Exception:  # noqa
+        return False
 
 
 def snapshot():

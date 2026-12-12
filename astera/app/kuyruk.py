@@ -405,6 +405,64 @@ def _ascii(s):
     return s[:40] or "baski"
 
 
+def _hex_rgb(h):
+    h = (h or "").lstrip("#")
+    try:
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except (ValueError, IndexError):
+        return None
+
+
+def col_dist(a, b):
+    """İki renk arası algısal uzaklık (istemcideki colDist ile aynı ölçek)."""
+    x, y = _hex_rgb(a), _hex_rgb(b)
+    if not x or not y:
+        return 999
+    rm = (x[0] + y[0]) / 2
+    dr, dg, db = x[0] - y[0], x[1] - y[1], x[2] - y[2]
+    return ((2 + rm / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rm) / 256) * db * db) ** .5 / 3
+
+
+def tray_plan(q, pl):
+    """{yuva: (renk, tür)}: bu tablada hangi yuvaya hangi renk takılı olmalı (aynı yuvayı paylaşanlardan ilki)."""
+    try:
+        amap = json.loads(q["ams_map"] or "{}") or {}
+        fil = json.loads(pl["filaments"] or "[]") or []
+    except (ValueError, TypeError):
+        return {}
+    out = {}
+    for f in sorted(fil, key=lambda x: int(x.get("slot") or 0)):
+        try:
+            i = int(f.get("slot") or 0)
+        except (TypeError, ValueError):
+            continue
+        if i < 1 or not f.get("color"):
+            continue
+        tray = int(amap[str(i)]) if str(i) in amap else i - 1
+        if 0 <= tray <= 15 and tray not in out:
+            out[tray] = (f["color"][:7].upper(), (f.get("type") or "PLA"))
+    return out
+
+
+def ams_last():
+    try:
+        return json.loads(_get("ams_last", "{}") or "{}")
+    except ValueError:
+        return {}
+
+
+def remember_trays(printer, trays, reported):
+    """Yazıcıda en son hangi yuvada hangi rengin takılı olduğunu hatırla. rep: o an yazıcının bildirdiği renk
+    (yazıcıdan sonradan elle değiştirilirse fark edilsin diye)."""
+    with _lock:
+        a = ams_last()
+        m = a.setdefault(printer, {})
+        for tray, (c, ty) in trays.items():
+            m[str(tray)] = {"c": c, "ty": ty, "rep": reported.get(tray), "t": _now()}
+        _set("ams_last", json.dumps(a))
+        _db().commit()
+
+
 def _assign_mapped_spools(jid, q, pl):
     """Renk eşlemesi + AMS yuvası kayıtları: dosyadaki her filamentin hangi makaradan basılacağı bellidir.
     Gram o makaraya yazılır; baskı bitince oradan düşer (renkten tahmin gerekmez)."""
@@ -414,7 +472,33 @@ def _assign_mapped_spools(jid, q, pl):
         fil = json.loads(pl["filaments"] or "[]") or []
     except (ValueError, TypeError):
         return
-    if not slots or not fil:
+    if not fil:
+        return
+    # yuvaya kayıtlı makara bu tablanın rengini tutmuyorsa (makara değişmiş): stoktan aynı renkte makara bul, yoksa kaydı kaldır
+    changed = False
+    for tray, (c, ty) in tray_plan(q, pl).items():
+        sid = slots.get(str(tray))
+        cur = _db().execute("SELECT color_hex FROM spools WHERE id=?", (int(sid),)).fetchone() if sid else None
+        if cur and col_dist(cur["color_hex"], c) <= 30:
+            continue
+        cand = sorted(((col_dist(r["color_hex"], c), r["id"]) for r in _db().execute(
+            "SELECT id, color_hex, material FROM spools WHERE archived=0 AND COALESCE(remaining, 1) > 0 AND UPPER(COALESCE(material,'')) LIKE ?",
+            ((ty or "PLA").upper().split("-")[0].split(" ")[0] + "%",)) if int(r["id"]) not in [int(v) for k, v in slots.items() if k != str(tray)]), key=lambda x: x[0])
+        if cand and cand[0][0] <= 18:
+            slots[str(tray)] = cand[0][1]
+        elif sid:
+            slots.pop(str(tray), None)
+        else:
+            continue
+        changed = True
+    if changed:
+        try:
+            a = json.loads(_get("ams_slots", "{}") or "{}") or {}
+        except ValueError:
+            a = {}
+        a[q["printer"]] = slots
+        _set("ams_slots", json.dumps(a))
+    if not slots:
         return
     per = {}
     for f in fil:
@@ -684,6 +768,21 @@ def _do_send(qid, jid, cfg, pl, pname, amap=None):
         w = bambu._threads.get(cfg["name"])
         if not w or not hasattr(w, "command"):
             raise RuntimeError("yazıcı bağlantısı kapalı")
+        if _new_fw(cfg) and (_get("bp_marker_skip", "1") or "1") == "1":
+            bambu.xcam(cfg["name"], "buildplate_marker_detector", False, 4)   # tabla işareti uyarısı baskıyı durdurmasın
+        if cfg.get("ams", True):
+            # yuvaların yazıcıdaki renk ayarını bu tablaya göre güncelle (Generic + renk) ve hatırla
+            try:
+                rep = bambu.tray_colors(cfg["name"])
+                units = (max(rep) // 4 + 1) if rep else 1
+                want = {t: v for t, v in tray_plan({"ams_map": json.dumps(amap or {})}, pl).items() if t < units * 4}
+                for tray, (c, ty) in want.items():
+                    if col_dist(rep.get(tray), c) > 20:
+                        bambu.set_tray(cfg["name"], tray, c, ty)
+                if want:
+                    remember_trays(cfg["name"], want, rep)
+            except Exception as e:  # noqa
+                print("AMS renk ayarı yazılamadı:", e)
         n_fil = max(1, int(pl.get("n_filaments") or 1))
         body = {"print": {"command": "project_file", "param": f"Metadata/plate_{pl['plate'] or 1}.gcode",
                           "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0",

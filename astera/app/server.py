@@ -4738,9 +4738,10 @@ def api_bambu_files_delete(req):
 def api_bambu_slots(req):
     """AMS yuvalarında hangi makara takılı (kullanıcı girer): {yazıcı: {"0": makara_id, …}}."""
     try:
-        return {"slots": json.loads(get_setting("ams_slots", "{}") or "{}")}
+        slots = json.loads(get_setting("ams_slots", "{}") or "{}")
     except ValueError:
-        return {"slots": {}}
+        slots = {}
+    return {"slots": slots, "last": kuyruk.ams_last()}
 
 
 @route("PUT", "/api/bambu/slots")
@@ -4768,7 +4769,16 @@ def api_bambu_slots_put(req):
             m.pop(k, None)
         m[str(tray)] = int(sid)
     set_setting("ams_slots", json.dumps(cur))
-    return {"slots": cur}
+    # "en son takılı renk" de bu makaranın rengi olsun (elle seçim en günceli)
+    last = kuyruk.ams_last()
+    lm = last.setdefault(name, {})
+    sp = db().execute("SELECT color_hex, material FROM spools WHERE id=?", (int(sid),)).fetchone() if sid not in (None, "", 0) else None
+    if sp and sp["color_hex"]:
+        lm[str(tray)] = {"c": sp["color_hex"][:7].upper(), "ty": sp["material"] or "PLA", "rep": bambu.tray_colors(name).get(tray), "t": now()}
+    else:
+        lm.pop(str(tray), None)
+    set_setting("ams_last", json.dumps(last))
+    return {"slots": cur, "last": last}
 
 
 BAMBU_CMDS = {

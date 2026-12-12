@@ -9797,7 +9797,9 @@ PAGES.ayarlar = {
 
       <section class="panel"><div class="panel-h"><h2>Makineler</h2></div><div class="panel-b"><p class="muted" style="margin:0 0 10px">Makine ekleme, tür, fotoğraf ve yazıcı bağlantısı artık <b>Üretim → Makineler</b> sayfasında; saatler ve bakım kaydıyla bir arada.</p><a class="btn btn-sm" href="#/makineler?edit">${icon('wrench')} Makinelere git</a>
         <div style="margin-top:16px"><label class="switch"><input type="checkbox" id="bambu-auto" ${S.settings?.bambu_auto_names !== false ? 'checked' : ''}> Bambu baskısını dosyadaki nesnelerden tanıyınca kendiliğinden başlat</label>
-        <p class="side-note" style="margin:4px 0 0">Açıkken tabladaki nesnelerin hepsi ürünlerle eşleşirse baskı adetleriyle başlar, sağda "doğru mu?" bildirimi çıkar. Kapalıyken her baskıda ürün sorulur; nesne adları yine pencerede görünür.</p></div></div></section>
+        <p class="side-note" style="margin:4px 0 0">Açıkken tabladaki nesnelerin hepsi ürünlerle eşleşirse baskı adetleriyle başlar, sağda "doğru mu?" bildirimi çıkar. Kapalıyken her baskıda ürün sorulur; nesne adları yine pencerede görünür.</p></div>
+        <div style="margin-top:16px"><label class="switch"><input type="checkbox" id="bp-skip" ${S.settings?.bp_marker_skip !== false ? 'checked' : ''}> Tabla işareti uyarısını geç (0500-8062)</label>
+        <p class="side-note" style="margin:4px 0 0">Açıkken yazıcı plakadaki konum işaretini bulamayınca Panel uyarıyı geçer, baskı kendiliğinden devam eder; P2S / H2'de işaret algılama baskı gönderilirken kapatılır. Plakanın takılı olduğundan emin olun.</p></div></div></section>
 
       ${remoteSetHTML()}
       ${hbSetHTML()}
@@ -9838,6 +9840,10 @@ PAGES.ayarlar = {
     </div></div></div>`;
   },
   after() {
+    $('#bp-skip')?.addEventListener('change', async (e) => {
+      try { S.settings = await api('PUT', '/api/settings', { bp_marker_skip: e.target.checked }); toast(e.target.checked ? 'Tabla işareti uyarısı geçilecek' : 'Tabla işareti uyarısında yazıcı bekleyecek'); }
+      catch (err) { e.target.checked = !e.target.checked; fail(err); }
+    });
     $('#bambu-auto')?.addEventListener('change', async (e) => {
       try { S.settings = await api('PUT', '/api/settings', { bambu_auto_names: e.target.checked }); toast(e.target.checked ? 'Tanınan Bambu baskıları kendiliğinden başlayacak' : 'Bambu baskılarında ürün sorulacak'); }
       catch (err) { e.target.checked = !e.target.checked; fail(err); }
@@ -11117,7 +11123,7 @@ function colDist(a, b) {
 }
 async function cmLoad() {
   await Promise.all([S.spools ? null : loadSpools().catch(() => null), loadBambu().catch(() => null),
-    api('GET', '/api/bambu/slots').then((r) => { S.amsSlots = r.slots || {}; }).catch(() => { S.amsSlots = {}; })]);
+    api('GET', '/api/bambu/slots').then((r) => { S.amsSlots = r.slots || {}; S.amsLast = r.last || {}; }).catch(() => { S.amsSlots = {}; S.amsLast = {}; })]);
 }
 const cmLite = (printer) => ['A1', 'A1 mini'].includes(bambuModel(printerInfo(printer)));
 // yazıcının yuvaları: [{tray, color, spool, label}] (ilk AMS; birden çok AMS varsa hepsi)
@@ -11128,7 +11134,13 @@ function cmTrays(printer) {
   for (let u = 0; u < (cmLite(printer) ? 1 : units); u++) for (let k = 0; k < 4; k++) {
     const tray = u * 4 + k, sid = assign[String(tray)], sp = sid ? (S.spools || []).find((x) => x.id === sid) : null;
     const amsCol = ((st.ams || []).find((a) => a.id === u)?.trays || []).find((t) => t.id === k)?.color || null;
-    out.push({ tray, unit: u, k, spool: sp, color: sp?.color_hex || amsCol, label: sp ? [sp.color_name, [sp.brand, sp.material].filter(Boolean).join(' ')].filter(Boolean).join(' · ') : amsCol ? 'yazıcının bildirdiği renk' : '' });
+    // en son takılı renk (Panel'in son baskısından ya da elle seçilen makaradan). Yazıcıdan sonradan elle değiştirildiyse yazıcınınki.
+    const last = S.amsLast?.[printer]?.[String(tray)];
+    const ext = last && amsCol && colDist(amsCol, last.rep || '') > 20 && colDist(amsCol, last.c) > 20;
+    const color = last && !ext ? last.c : sp?.color_hex || amsCol;
+    const spOk = sp && colDist(sp.color_hex, color) <= 30;
+    out.push({ tray, unit: u, k, spool: spOk ? sp : null, color, cur: amsCol,
+      label: spOk ? [sp.color_name, [sp.brand, sp.material].filter(Boolean).join(' ')].filter(Boolean).join(' · ') : last && !ext ? `en son takılı · ${last.ty || 'PLA'}` : amsCol ? 'yazıcının bildirdiği renk' : '' });
   }
   return out;
 }
@@ -11168,21 +11180,25 @@ function cmMapOut(printer) { const c = CM[printer]; if (!c || (!cmKnown(printer)
 function cmArt(printer) {
   const c = CM[printer], trays = cmTrays(printer), byTray = {};
   c.fil.forEach((f) => { const t = c.map[f.slot]; if (t != null) (byTray[t] ||= []).push(f); });
-  // yuva rozeti: o yuvaya verilen her renk için nokta + numara (birden çoksa yan yana, kesikli çerçeve = elle değişim)
-  const badge = (x, y, fs) => { if (!fs?.length) return ''; const w = 16 + fs.length * 44, x0 = x - w / 2, multi = fs.length > 1;
-    return `<g class="cm-bdg${multi ? ' multi' : ''}"><rect x="${x0}" y="${y - 22}" width="${w}" height="42" rx="11" fill="#ECE8E1" stroke="${multi ? '#E9A23B' : fs[0].color || '#888'}" stroke-width="3"${multi ? ' stroke-dasharray="6 4"' : ''}/>
-      ${fs.map((f, i) => { const cx = x0 + 8 + i * 44; return `<circle cx="${cx + 11}" cy="${y - 1}" r="10" fill="${f.color || '#888'}" stroke="#17181B" stroke-width="1.5"/><text x="${cx + 32}" y="${y + 7}" font-size="22" font-weight="800" text-anchor="middle" fill="#17181B" font-family="sans-serif">${f.slot}</text>`; }).join('')}</g>`; };
+  // makara, ona verilen dosya renginde çizilir (takılı olan farklıysa küçük nokta "önce" rengini gösterir); üstünde dosya numaraları
+  const show = (t) => byTray[t.tray]?.[0]?.color || t.color;
+  const chip = (x, y, fs) => { if (!fs?.length) return ''; const txt = fs.map((f) => f.slot).join('·'), w = 18 + txt.length * 11;
+    return `<g class="cm-chip"><rect x="${x - w / 2}" y="${y - 15}" width="${w}" height="30" rx="15" fill="#ECE8E1" stroke="${fs.length > 1 ? '#E9A23B' : '#17181B'}" stroke-width="2.5"${fs.length > 1 ? ' stroke-dasharray="5 3"' : ''}/><text x="${x}" y="${y + 7}" font-size="19" font-weight="800" text-anchor="middle" fill="#17181B" font-family="sans-serif">${txt}</text></g>`; };
+  const was = (x, y, t) => { const n = byTray[t.tray]?.[0]?.color; if (!n || !t.color || colDist(n, t.color) <= 20) return '';
+    return `<g class="cm-was"><circle cx="${x}" cy="${y}" r="11" fill="${t.color}" stroke="#ECE8E1" stroke-width="2.5"/><path d="M${x + 14} ${y} l8 0 m-4 -4 l4 4 l-4 4" stroke="#ECE8E1" stroke-width="2.5" fill="none" stroke-linecap="round"/></g>`; };
   if (cmLite(printer)) {
-    const a = { colors: trays.map((t) => t.color), scene: {}, slot: null };
-    const hit = [1, 2, 3, 4].map((i) => { const p = PA_LITE[i], t = trays[i - 1]; return `<g class="cm-tray${c.sel != null ? ' tgt' : ''}" data-tray="${t.tray}"><ellipse cx="${p.x}" cy="${p.y}" rx="${p.r * .95}" ry="${p.r + 6}" fill="transparent" stroke="${c.sel != null ? '#E9A23B' : 'transparent'}" stroke-width="4" stroke-dasharray="8 6"/>${badge(p.x, p.back ? p.y - p.r - 8 : p.y + p.r + 18, byTray[t.tray])}${t.color ? '' : `<text x="${p.x}" y="${p.y + 5}" class="pa-lbl" text-anchor="middle">?</text>`}</g>`; }).join('');
-    return `<svg viewBox="0 -36 400 470" role="img" aria-label="AMS Lite yuvaları">${paLite(a)}${hit}</svg>`;
+    const a = { colors: trays.map(show), scene: {}, slot: null };
+    const hit = [1, 2, 3, 4].map((i) => { const p = PA_LITE[i], t = trays[i - 1];
+      return `<g class="cm-tray${c.sel != null ? ' tgt' : ''}" data-tray="${t.tray}"><ellipse cx="${p.x}" cy="${p.y}" rx="${p.r * .95}" ry="${p.r + 6}" fill="transparent" stroke="${c.sel != null ? '#E9A23B' : 'transparent'}" stroke-width="4" stroke-dasharray="8 6"/>
+        ${chip(p.x, p.y, byTray[t.tray])}${was(p.x - p.r * .55, p.y - p.r * .75, t)}${show(t) ? '' : `<text x="${p.x}" y="${p.y + 5}" class="pa-lbl" text-anchor="middle">?</text>`}</g>`; }).join('');
+    return `<svg viewBox="0 0 400 420" role="img" aria-label="AMS Lite yuvaları">${paLite(a)}${hit}</svg>`;
   }
   const units = [...new Set(trays.map((t) => t.unit))];
-  const h = 150 * units.length + 20;
-  return `<svg viewBox="0 0 400 ${h}" role="img" aria-label="AMS yuvaları">${units.map((u, ui) => { const y0 = 20 + ui * 150;
-    return `<rect x="14" y="${y0 + 60}" width="372" height="78" rx="14" fill="#2b2f36"/><text x="24" y="${y0 + 152}" class="pa-lbl">AMS ${u + 1}</text>${trays.filter((t) => t.unit === u).map((t) => { const x = 62 + t.k * 92, y = y0 + 98;
-      return `<g class="cm-tray${c.sel != null ? ' tgt' : ''}" data-tray="${t.tray}">${paSpool(x, y, 34, t.color || 'none', 'spin')}<circle cx="${x}" cy="${y}" r="44" fill="transparent" stroke="${c.sel != null ? '#E9A23B' : 'transparent'}" stroke-width="4" stroke-dasharray="8 6"/>
-        ${t.color ? '' : `<text x="${x}" y="${y + 5}" class="pa-lbl" text-anchor="middle">?</text>`}<text x="${x}" y="${y0 + 152}" class="pa-lbl" text-anchor="middle">${t.k + 1}</text>${badge(x, y0 + 30, byTray[t.tray])}</g>`; }).join('')}`; }).join('')}</svg>`;
+  const h = 140 * units.length + 16;
+  return `<svg viewBox="0 0 400 ${h}" role="img" aria-label="AMS yuvaları">${units.map((u, ui) => { const y0 = ui * 140;
+    return `<text x="18" y="${y0 + 20}" class="pa-lbl">AMS ${u + 1}</text><rect x="14" y="${y0 + 28}" width="372" height="96" rx="14" fill="#2b2f36"/>${trays.filter((t) => t.unit === u).map((t) => { const x = 62 + t.k * 92, y = y0 + 76;
+      return `<g class="cm-tray${c.sel != null ? ' tgt' : ''}" data-tray="${t.tray}">${paSpool(x, y, 34, show(t) || 'none', 'spin')}<circle cx="${x}" cy="${y}" r="44" fill="transparent" stroke="${c.sel != null ? '#E9A23B' : 'transparent'}" stroke-width="4" stroke-dasharray="8 6"/>
+        ${show(t) ? '' : `<text x="${x}" y="${y + 5}" class="pa-lbl" text-anchor="middle">?</text>`}${chip(x, y, byTray[t.tray])}${was(x - 30, y - 30, t)}<text x="${x}" y="${y0 + 140}" class="pa-lbl" text-anchor="middle">${t.k + 1}</text></g>`; }).join('')}`; }).join('')}</svg>`;
 }
 function cmHTML(printer) {
   const c = CM[printer]; if (!c || !c.fil.length) return '';
@@ -11195,6 +11211,8 @@ function cmHTML(printer) {
         return `<button type="button" class="cm-f${c.sel === f.slot ? ' sel' : ''}${t ? '' : ' miss'}${sh ? ' shared' : ''}" data-cmf="${f.slot}"><span class="cdot" style="--c:${esc(f.color || '#888')}"></span><span class="t"><b>${f.slot}. ${esc(f.name)}</b><small>${esc(f.brand)}${f.g ? ` · ${f.g} g` : ''}</small></span><span class="cm-b"${t ? ` data-cmx="${f.slot}" title="Eşlemeyi kaldır"` : ''}>${t ? `${cmLite(printer) ? '' : t.unit ? `${t.unit + 1}·` : ''}${t.k + 1}<i class="cm-bx">×</i>` : '!'}</span></button>`; }).join('')}
       ${shared.map((x) => { const t = trays.find((y) => y.tray === x.tray);
         return `<p class="cm-share">${icon('alert')}<span><b>${cmLite(printer) ? '' : t?.unit ? `AMS ${t.unit + 1} · ` : ''}${(t?.k ?? 0) + 1}. yuvada ${x.fils.length} renk:</b> ${x.fils.map((f) => esc(f.name)).join(' → ')}. Sıra gelince makarayı elle değiştir; yazıcı kendiliğinden durmaz, dilimleyicide o katmana duraklatma ekli olmalı.</span></p>`; }).join('')}
+      ${(() => { const ch = trays.filter((t) => { const f = c.fil.find((x) => c.map[x.slot] === t.tray); return f && t.color && colDist(f.color, t.color) > 20; });
+        return ch.length ? `<p class="cm-chg">${icon('refresh')}<span>Başlatınca yazıcıdaki AMS ayarı da güncellenir: ${ch.map((t) => { const f = c.fil.find((x) => c.map[x.slot] === t.tray); return `${t.k + 1}. yuva <i class="cdot" style="--c:${esc(t.color)}"></i> → <i class="cdot" style="--c:${esc(f.color)}"></i> ${esc(f.name)}`; }).join(', ')}. Panel bu sırayı hatırlar.</span></p>` : ''; })()}
       ${!known ? '<p class="cm-warn">Yuvalarda ne takılı bilinmiyor: makaraya dokunup kayıtlı makaralardan seçin. Seçilmezse dosyadaki sırayla basılır.</p>'
         : miss.length ? `<p class="cm-warn">${miss.map((f) => esc(f.name)).join(', ')} takılı değil: makaraya sürükleyin ya da takıp seçin. Eşlenmezse dosyadaki sırayla basılır.</p>` : '<p class="cm-ok">Tüm renkler eşlendi</p>'}
     </div></div>`;

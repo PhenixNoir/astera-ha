@@ -55,6 +55,7 @@ SYS_ERR = {
     "0300-4002": ("Otomatik tabla seviyeleme başarısız", "bad", {"bed": "layer"}, ["Tablayı ve nozul ucunu temizleyin", "Yeniden başlatın"]),
     "0300-400A": ("Rezonans ölçümü başarısız", "bad", {}, ["Yazıcının sağlam bir zeminde durduğunu kontrol edin", "Yeniden başlatın"]),
     "0300-400E": ("Motor öz denetimi başarısız", "bad", {}, ["Yazıcıyı kapatıp açın; sürerse Bambu desteğe yazın"]),
+    "0500-8062": ("Tabla konum işareti bulunamadı", "info", {"bed": "none"}, ["Panel bu uyarıyı kendiliğinden geçer ve baskıyı sürdürür (Ayarlar → Yazıcılar'dan kapatılabilir)", "Plaka takılı değilse baskıyı iptal edin"]),
     "0300-8006": ("Tabla işareti bulunamadı", "warn", {"bed": "none"}, ["Baskı plakasının doğru takıldığını kontrol edin", S_STEPS_RESUME]),
     "0300-8011": ("Takılı plaka G-code'dakiyle aynı değil", "warn", {"bed": "none"}, ["Doğru plakayı takın", S_STEPS_RESUME]),
     "0300-8019": ("Baskı plakası yerleştirilmemiş", "warn", {"bed": "none"}, ["Baskı plakasını takın", S_STEPS_RESUME]),

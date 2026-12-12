@@ -6189,3 +6189,8 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
 .pf-t { flex: 1; min-width: 0; display: grid; } .pf-t b { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-t small { color: var(--ink-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sd-onpr svg { width: 12px; height: 12px; vertical-align: -2px; }
+.cm-chg { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--focus) 12%, transparent); font-size: 12.5px; line-height: 1.5; }
+.cm-chg svg { width: 15px; height: 15px; color: var(--focus); flex: none; margin-top: 2px; }
+.cm-chg .cdot { display: inline-block; width: 11px; height: 11px; vertical-align: -1px; }
+.cm-chip, .cm-was { pointer-events: none; }
+.cm-art svg .pa-lbl { font-size: 15px; }

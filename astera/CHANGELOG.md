@@ -1,5 +1,10 @@
 # Sürüm notları
 
+## 1.17.4
+- AMS: Başlat'ta yuvanın yazıcıdaki renk ayarı dosya rengine göre güncellenir (Generic + renk); Panel her yazıcıda en son takılı renkleri hatırlar, renkler aynıysa kendisi eşler. Yuva makara kaydı yeni renge göre güncellenir.
+- Renk eşleme çizimi: makaralar verilen renkte, numaralar üstünde; önceki renk küçük nokta. AMS altındaki yazılar artık kesilmiyor.
+- Tabla işareti bulunamadı (0500-8062 / 0300-8006): Panel uyarıyı geçer, baskı devam eder; P2S / H2'de işaret algılama gönderimde kapatılır. Ayarlar'dan kapatılabilir.
+
 ## 1.17.3
 - Yazıcıda zaten olan baskı dosyası yeniden yüklenmez (dosya adı sabit; varsa doğrudan basılır). Bas penceresinde "yazıcıda" etiketi.
 - Hafıza kartı temizliği düzeltildi: Bambu'nun dosya listesi okunamadığı için eski dosyalar hiç silinmiyordu. Panel'in en son kullanılan 12 dosyası kalır, eskiler silinir; dışarıdan gönderilenlere dokunulmaz.
