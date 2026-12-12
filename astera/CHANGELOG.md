@@ -1,5 +1,10 @@
 # Sürüm notları
 
+## 1.17.1
+- Üretim → Hazır dosyalar: yalnız yazıcı dosyası yüklenmiş ürünler; adet düğmesiyle boştaki yazıcıda tek tıkla Bas penceresi.
+- Sipariş penceresinde ürüne sağ tık → "Hemen baskı ver".
+- Yeni baskı: hazır yazıcı dosyası önerisi sadeleşti ("… ile gönder" düğmesi, model başına adetler).
+
 ## 1.17.0 — Yeni düzen
 - Menü üstte: Bugün, Siparişler, Üretim, Ürünler, Müşteri, Atölye, Para (Ayarlar → Görünüm'den sola alınabilir; telefonda altta).
 - Bugün: günün akışı (yazıcı şeritleri, kargo saati, terminler) + önem sırasına göre yapılacaklar; Pano ikinci sekmede.

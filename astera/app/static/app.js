@@ -226,6 +226,7 @@ const NAV = [
   { r: 'bugun', label: 'Bugün', icon: 'clock', title: 'Bugün' },
   { r: '', label: 'Pano', icon: 'home', title: 'Pano' },
   { r: 'uretim', label: 'Üretim panosu', icon: 'plan', title: 'Üretim' },
+  { r: 'hazir', label: 'Hazır dosyalar', icon: 'send', title: 'Hazır dosyalar' },
   { r: 'gelen', label: 'Gelen kutusu', icon: 'chat', title: 'Gelen kutusu' },
   { r: 'urunler', label: 'Ürünler', icon: 'box', title: 'Ürünler' },
   { r: 'baskilar', label: 'Baskılar', icon: 'layers', title: 'Baskılar' },
@@ -252,7 +253,7 @@ const NAV = [
 const NAV_GROUPS = [
   { k: 'bugun', label: 'Bugün', icon: 'home', tabs: ['bugun', ''] },
   { k: 'siparis', label: 'Siparişler', icon: 'clip', tabs: ['siparisler?ty', 'siparisler?custom', 'hazirla', 'iadeler'] },
-  { k: 'uretim', label: 'Üretim', icon: 'layers', tabs: ['uretim', 'yazicilar', 'baskilar', 'kuyruk', 'plan'] },
+  { k: 'uretim', label: 'Üretim', icon: 'layers', tabs: ['uretim', 'hazir', 'yazicilar', 'baskilar', 'kuyruk', 'plan'] },
   { k: 'urun', label: 'Ürünler', icon: 'box', tabs: ['urunler', 'satis', 'buybox', 'termin'] },
   { k: 'musteri', label: 'Müşteri', icon: 'chat', tabs: ['gelen', 'sorular', 'yorumlar', 'musteriler'] },
   { k: 'atolye', label: 'Atölye', icon: 'wrench', tabs: ['filament', 'ambalaj', 'makineler'] },
@@ -2444,6 +2445,7 @@ function npPrinterCards() {
     return `<button type="button" class="chip pchip np-pc${x.name === NP.printer ? ' on' : ''}" data-v="${esc(x.name)}">${printerThumb(x.name, 'xs')}<span class="np-pc-t"><b>${esc(x.name)}</b><small>${sub}</small></span><i class="np-pc-dot${busy ? ' busy' : ''}"></i></button>`;
   }).join('');
 }
+const npBusy = (name) => !!(bambuLive(name) || (S.jobs || []).some((q) => q.status === 'printing' && q.printer === name));
 function npSetPrinter(v) {
   NP.printer = v || '';
   $$('#np-printers .chip').forEach((c) => c.classList.toggle('on', c.dataset.v === NP.printer));
@@ -10450,6 +10452,14 @@ const ACTIONS = {
   'np-part': (el) => { const id = +el.dataset.id; NP.parts[id] = Math.max(0, (NP.parts[id] || 0) + +el.dataset.d); npRenderParts(); },
   'np-qty': (el) => stepInput('#np-qty', +el.dataset.d),
   'np-start': () => (NP?.send?.on ? npSendGo() : startPrint()),
+  'np-send-pick': (el) => {
+    const m = el.dataset.m, q = el.dataset.q, i = $('#np-qty');
+    if (i && i.value !== q) { i.value = q; i.dispatchEvent(new Event('input', { bubbles: true })); }
+    if (bambuModel(printerInfo(NP.printer)) !== m) {
+      const c = (S.settings?.printers || []).filter((y) => bambuModel(y) === m); const b = c.find((y) => !npBusy(y.name)) || c[0];
+      if (b) npSetPrinter(b.name);
+    } else npSendUI();
+  },
   'np-send-q': (el) => { const i = $('#np-qty'); i.value = el.dataset.q; i.dispatchEvent(new Event('input', { bubbles: true })); },
   'np-send-plan': () => { const pid = NP.pid, pr = NP.printer, q = parseInt($('#np-qty')?.value) || 1; closeModal(true); openSend(pid, { printer: pr, qty: q }); },
   'np-res': (el) => npResult(el.dataset.ok === '1'),
@@ -11243,24 +11253,34 @@ async function npSendUI() {
   const box = $('#np-send'); if (!box || !NP) return;
   const p = NP.mode === 'product' && NP.pid ? productById(NP.pid) : null;
   const pr = NP.printer ? printerInfo(NP.printer) : null, model = bambuModel(pr);
-  if (!p || !model || p.parts?.length) { NP.send = null; box.classList.add('hidden'); box.innerHTML = ''; npSendBtn(); return; }
+  if (!p || p.parts?.length || !(p.plates || []).length && !model) { NP.send = null; box.classList.add('hidden'); box.innerHTML = ''; npSendBtn(); return; }
   if (!S.npPl || S.npPl.pid !== p.id) {
     S.npPl = { pid: p.id, list: null };
     if ((p.plates || []).length) { try { S.npPl.list = (await api('GET', `/api/products/${p.id}/plates`)).plates; } catch { S.npPl.list = []; } } else S.npPl.list = [];
     if (!NP || NP.pid !== p.id) return;
   }
-  const qty = parseInt($('#np-qty')?.value) || 1, mine = (S.npPl.list || []).filter((x) => x.model === model).sort((a, b) => a.qty - b.qty);
-  const x = mine.find((y) => y.qty === qty);
+  const all = S.npPl.list || [];
+  const qty = parseInt($('#np-qty')?.value) || 1, mine = all.filter((x) => x.model === model).sort((a, b) => a.qty - b.qty);
+  const x = model ? mine.find((y) => y.qty === qty) : null;
   const was = NP.send?.pid === p.id && NP.send?.model === model ? NP.send : null;
   NP.send = x ? { pid: p.id, model, plate: x, on: was ? was.on : true, empty: was?.empty || false } : null;
   box.classList.remove('hidden');
-  if (!mine.length) {
+  if (!all.length) {
     box.className = 'np-send off';
-    box.innerHTML = `${icon('send')}<span>Bu ürünün <b>${esc(model)}</b> için baskı dosyası yok; elle kayıt açılır. <a href="#/urun?id=${p.id}" data-act="close">Dosya ekle</a></span>`;
+    box.innerHTML = `${icon('send')}<span>Bu ürünün yazıcı dosyası yok; elle kayıt açılır. <a href="#/urun?id=${p.id}" data-act="close">Dosya ekle</a></span>`;
   } else if (!x) {
-    box.className = 'np-send off';
-    box.innerHTML = `${icon('send')}<span><b>${esc(model)}</b> dosyası olan adetler: ${mine.map((y) => `<button type="button" class="np-sq" data-act="np-send-q" data-q="${y.qty}">${y.qty}</button>`).join('')}
-      <br><small>Seçince yazıcıya gönderilebilir. ${qty} adet birkaç tablaya bölünecekse <button type="button" class="linkish" data-act="np-send-plan">Bas penceresi</button>.</small></span>`;
+    // Hazır dosyaları öner: model başına adetler; tıklayınca adet ve (gerekirse) o modelin boştaki yazıcısı seçilir
+    const byM = {}; all.forEach((y) => { (byM[y.model] ||= []).push(y); });
+    const prs = (S.settings?.printers || []).filter((y) => bambuModel(y)).map((y) => ({ name: y.name, model: bambuModel(y), busy: npBusy(y.name) }));
+    const best = (m) => { const c = prs.filter((y) => y.model === m); return c.find((y) => !y.busy) || c[0]; };
+    const exact = Object.keys(byM).map((m) => ({ m, pl: byM[m].find((y) => y.qty === qty), pr: best(m) })).filter((y) => y.pl && y.pr).sort((a, b) => a.pr.busy - b.pr.busy)[0];
+    const models = Object.keys(byM).sort((a, b) => (b === model) - (a === model));
+    box.className = 'np-send sug';
+    box.innerHTML = `<div class="np-sug-h">${icon('send')}<b>Hazır yazıcı dosyası var</b>${model && !mine.length ? `<small class="muted">${esc(model)} için yok</small>` : ''}</div>
+      ${exact ? `<button type="button" class="np-sug-go" data-act="np-send-pick" data-m="${esc(exact.m)}" data-q="${qty}">${printerThumb(exact.pr.name, 'xs')}<span class="np-sug-t"><b>${esc(exact.pr.name)} ile gönder</b><small>${esc(exact.m)} · ${qty} adet · ${minTxt(exact.pl.minutes)} · ${exact.pr.busy ? 'şu an basıyor, kuyruğa girer' : 'boşta'}</small></span>${filDots(exact.pl.filaments)}</button>` : ''}
+      <div class="np-sug-l">${models.map((m) => { const b = best(m); return `<div class="np-sug-r"><span class="np-sug-m">${esc(m)}${b ? `<small>${esc(b.name)}${b.busy ? ' · basıyor' : ' · boşta'}</small>` : '<small>yazıcı yok</small>'}</span>
+        ${byM[m].sort((a, c) => a.qty - c.qty).map((y) => `<button type="button" class="np-sq${m === model && y.qty === qty ? ' on' : ''}" data-act="np-send-pick" data-m="${esc(m)}" data-q="${y.qty}"${b ? '' : ' disabled'} title="${esc(minTxt(y.minutes))}">${y.qty} adet<small>${esc(minTxt(y.minutes))}</small></button>`).join('')}</div>`; }).join('')}</div>
+      <small class="muted">Başka bir adet birkaç tablaya bölünecekse <button type="button" class="linkish" data-act="np-send-plan">Bas penceresi</button>.</small>`;
   } else {
     const live = (S.bambu?.printers || []).find((y) => y.name === NP.printer), busy = live && ['RUNNING', 'PREPARE', 'PAUSE', 'SLICING'].includes((live.state || '').toUpperCase());
     box.className = `np-send${NP.send.on ? ' on' : ''}`;
@@ -12974,6 +12994,7 @@ function ocItemCtx(el) {
     { input: true, signed: true, icon: '🔢', label: 'Ekle / çıkar', placeholder: '+3 / -2', btn: 'Uygula', run: (v) => stk(Math.round(v)) },
     { input: true, zero: true, icon: '🎯', label: 'Rafta şu kadar var', placeholder: String(p.stock), btn: 'Ayarla', run: (v) => stk(Math.round(v) - p.stock, 'Sayım (sipariş penceresi)') },
     '-',
+    hasPlates(p) ? { icon: icon('send'), label: 'Hemen baskı ver', run: () => openSend(id) } : null,
     { icon: icon('print'), label: 'Baskı ver', run: () => openNewPrint(id) },
     { icon: icon('edit'), label: 'Ürünü düzenle', run: () => openProductEditor(id) },
     { icon: icon('chart'), label: 'Satış istatistikleri', run: () => { S.statQ = p.name; location.hash = '#/istatistik'; } },

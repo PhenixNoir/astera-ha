@@ -434,3 +434,54 @@ const ckOpenBase = openCmdk;
 openCmdk = function () { ckOpenBase(); if (!S.tm) api('GET', '/api/termin').then((d) => { S.tm = d; if (CK.open) ckRender(); }).catch(() => {}); };
 CK_ACTIONS.push({ t: 'Sade moda geç', icon: 'sun', run: () => dzSadeSet(true), when: () => !dzSadeOn() }, { t: 'Tam panele dön', icon: 'grid', run: () => dzSadeSet(false), when: () => dzSadeOn() },
   { t: 'Menü: üstte / solda', icon: 'list', run: () => { const v = document.documentElement.dataset.navl === 'top' ? 'rail' : 'top'; try { localStorage.setItem('navl', v); } catch { /* */ } document.documentElement.dataset.navl = v; fitBoxes(); toast(v === 'top' ? 'Menü üstte' : 'Menü solda (ince şerit)'); } });
+
+// ---------------------------------------------------------------- HAZIR DOSYALAR: yalnız yazıcı dosyası (gcode.3mf) yüklenmiş ürünler, tek tıkla baskı
+const dzShort = (p) => Math.max(0, (p.min_stock || 0) - Math.max(0, p.stock) - (p.in_production || 0) - (p.queued || 0));
+function dzBestPrinter(model) {
+  const c = (S.settings?.printers || []).filter((y) => bambuModel(y) === model);
+  const live = Object.fromEntries((S.pq?.printers || []).map((x) => [x.name, x]));
+  return c.find((y) => live[y.name]?.free) || c.find((y) => !npBusy(y.name)) || c[0];
+}
+PAGES.hazir = {
+  title: () => 'Hazır dosyalar',
+  async load() { await Promise.all([S.products.length ? null : loadProducts(), pqLoad().catch(() => {}), loadJobs()]); },
+  after() {
+    const i = $('#hz-q'); if (i) { i.oninput = () => { S.hzQ = i.value; const box = $('#hz-grid'); if (box) box.innerHTML = dzHazirCards(); }; }
+  },
+  html() {
+    const all = S.products.filter((p) => !p.archived && (p.plates || []).length);
+    if (!(S.settings?.printers || []).some((x) => x.bambu_ip)) return `<div class="empty panel"><h3>Bambu yazıcı bağlı değil</h3><p>Hazır dosyadan baskı için önce Makineler'de yazıcı bağlantısını girin.</p><a class="btn btn-primary" href="#/makineler">Makineler</a></div>`;
+    if (!all.length) return `<div class="empty panel"><h3>Henüz yazıcı dosyası yok</h3><p>Ürün sayfasındaki “Baskı dosyaları” bölümüne .gcode.3mf yükleyince ürün burada çıkar ve tek tıkla basılır.</p><a class="btn btn-primary" href="#/urunler">Ürünler</a></div>`;
+    const prs = (S.settings?.printers || []).filter((y) => bambuModel(y)), live = Object.fromEntries((S.pq?.printers || []).map((x) => [x.name, x]));
+    const need = all.filter((p) => dzShort(p) > 0).length;
+    return `<div class="toolbar hz-tools"><div class="search hz-search">${icon('search')}<input class="input" id="hz-q" placeholder="Ürün ara" value="${esc(S.hzQ || '')}" autocomplete="off"></div>
+        <div class="seg"><button type="button" class="${!S.hzNeed ? 'on' : ''}" data-act="hz-f" data-v="0">Hepsi <span>${all.length}</span></button><button type="button" class="${S.hzNeed ? 'on' : ''}" data-act="hz-f" data-v="1">Eksik olanlar <span>${need}</span></button></div>
+        <span class="spacer"></span><div class="hz-prs">${prs.map((y) => { const l = live[y.name]; const st = l?.online === false ? 'off' : l?.free ? 'free' : 'busy';
+          return `<span class="hz-pr ${st}" title="${esc(y.name)}">${printerThumb(y.name, 'xs')}<b>${esc(y.name)}</b><small>${st === 'free' ? 'boşta' : st === 'off' ? 'çevrimdışı' : l?.bed_full ? 'tabla dolu' : 'basıyor'}</small></span>`; }).join('')}</div></div>
+      <div class="hz-grid" id="hz-grid">${dzHazirCards()}</div>
+      <p class="muted" style="font-size:13px">Adet düğmesi: o modelin boştaki yazıcısıyla Bas penceresi açılır (renk eşlemesi hazır). Büyük düğme: adet ve yazıcıları sen seçersin.</p>`;
+  },
+};
+function dzHazirCards() {
+  const q = trLower((S.hzQ || '').trim());
+  const list = S.products.filter((p) => !p.archived && (p.plates || []).length && (!q || trLower(p.name).includes(q)) && (!S.hzNeed || dzShort(p) > 0))
+    .sort((a, b) => dzShort(b) - dzShort(a) || (b.printed_90 || 0) - (a.printed_90 || 0) || a.name.localeCompare(b.name, 'tr'));
+  if (!list.length) return '<p class="muted">Eşleşen ürün yok.</p>';
+  return list.map((p, i) => {
+    const sh = dzShort(p), byM = {};
+    (p.plates || []).forEach(([m, qy]) => { (byM[m] ||= []).push(qy); });
+    return `<article class="hz-card" style="--i:${Math.min(i, 16)}">
+      <div class="hz-top"><span class="thumb${p.thumbnail ? ' has' : ''}" style="${thumbStyle(p.thumbnail)}">${p.thumbnail ? '' : icon('box')}</span>
+        <div class="hz-t"><b>${esc(p.name)}</b><small>stok <b class="${sh ? 'warn-text' : ''}">${p.stock}</b>${p.min_stock ? ` / en az ${p.min_stock}` : ''}${p.in_production ? ` · <span class="inprod">+${p.in_production} baskıda</span>` : ''}${p.queued ? ` · ${p.queued} kuyrukta` : ''}</small>
+          ${sh ? `<span class="tag tag-warn">${sh} eksik</span>` : ''}</div>${spoolDots(p.materials)}</div>
+      <div class="hz-ms">${Object.entries(byM).map(([m, qs]) => { const b = dzBestPrinter(m);
+        return `<div class="hz-m"><span>${esc(m)}<small>${b ? esc(b.name) : 'yazıcı yok'}</small></span>${qs.sort((a, c) => a - c).map((qy) => `<button type="button" class="hz-q${sh && qy >= sh && qy === Math.min(...qs.filter((z) => z >= sh)) ? ' best' : ''}" data-act="hz-go" data-id="${p.id}" data-m="${esc(m)}" data-q="${qy}"${b ? '' : ' disabled'}>${qy}</button>`).join('')}</div>`; }).join('')}</div>
+      <button type="button" class="btn btn-primary hz-bas" data-act="hz-bas" data-id="${p.id}">${icon('send')} Bas${sh ? ` · ${sh} eksik` : ''}</button></article>`;
+  }).join('');
+}
+const spoolDots = (mats) => `<span class="hz-dots">${(mats || []).slice(0, 5).map((m) => `<i style="${swatchStyle(m.color_hex)}"></i>`).join('')}</span>`;
+Object.assign(ACTIONS, {
+  'hz-f': (el) => { S.hzNeed = el.dataset.v === '1'; render({ quiet: true, noload: true }); },
+  'hz-go': (el) => { const b = dzBestPrinter(el.dataset.m); openSend(+el.dataset.id, { printer: b?.name, qty: +el.dataset.q }); },
+  'hz-bas': (el) => openSend(+el.dataset.id),
+});
