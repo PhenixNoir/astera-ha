@@ -4651,6 +4651,89 @@ def api_bambu_alert_dismiss(req):
     return {"ok": True}
 
 
+def _bambu_cfg(name):
+    c = next((x for x in bambu.configs() if x["name"] == name), None)
+    if not c:
+        raise ApiError("Bambu yazıcı bulunamadı")
+    return c
+
+
+PF_DIRS = ("/", "/cache/")
+
+
+@route("GET", "/api/bambu/onprinter")
+def api_bambu_onprinter(req):
+    """Panel'in yazıcılara yüklediği tabla dosyaları (plaka id): yeniden yüklenmez."""
+    return {"printers": kuyruk.on_printer()}
+
+
+@route("GET", "/api/bambu/files", lock=False)
+def api_bambu_files(req):
+    """Yazıcının hafıza kartındaki baskı dosyaları (kök ve cache/)."""
+    cfg = _bambu_cfg(req.query.get("printer") or "")
+    try:
+        f = bambu._ftps(cfg["ip"], cfg["code"])
+    except Exception as e:  # noqa
+        raise ApiError(f"Yazıcıya bağlanılamadı: {e}")
+    items = []
+    try:
+        for d in PF_DIRS:
+            for x in kuyruk.ftp_list(f, d):
+                if x["name"].lower().endswith((".3mf", ".gcode")):
+                    items.append({**x, "dir": d})
+    finally:
+        try:
+            f.quit()
+        except Exception:  # noqa
+            pass
+    with DB_LOCK:
+        plates = {r["id"]: r for r in db().execute(
+            "SELECT pp.id, pp.qty, pp.model, pp.product_id, p.name, p.thumbnail FROM product_plates pp LEFT JOIN products p ON p.id = pp.product_id")}
+        names = {x["name"] for x in items}
+        used = kuyruk._pf_used().get(cfg["name"], {})
+        gone = [n for n in used if n not in names]
+    if gone:
+        kuyruk._pf_touch(cfg["name"], None, drop=gone)
+    for x in items:
+        m = kuyruk._PF_RX.match(x["name"])
+        pl = plates.get(int(m.group(1))) if m else None
+        x["ours"] = x["name"].startswith("astera_")
+        x["used_at"] = used.get(x["name"])
+        if pl:
+            x.update({"plate_id": pl["id"], "product_id": pl["product_id"], "product": pl["name"], "thumbnail": pl["thumbnail"], "qty": pl["qty"]})
+    items.sort(key=lambda x: (not x["ours"], -(x.get("used_at") or 0), x["name"]))
+    return {"printer": cfg["name"], "items": items, "total": sum(x["size"] or 0 for x in items), "keep": kuyruk.KEEP_FILES}
+
+
+@route("POST", "/api/bambu/files/delete", lock=False)
+def api_bambu_files_delete(req):
+    b = req.json()
+    cfg = _bambu_cfg(b.get("printer"))
+    d, names = b.get("dir") or "/", b.get("names") or ([b["name"]] if b.get("name") else [])
+    if d not in PF_DIRS or not names or any("/" in str(n) or not str(n).lower().endswith((".3mf", ".gcode")) for n in names):
+        raise ApiError("Geçersiz dosya")
+    try:
+        f = bambu._ftps(cfg["ip"], cfg["code"])
+    except Exception as e:  # noqa
+        raise ApiError(f"Yazıcıya bağlanılamadı: {e}")
+    ok, bad = [], []
+    try:
+        for n in names:
+            try:
+                f.delete(d + n)
+                ok.append(n)
+            except Exception:  # noqa
+                bad.append(n)
+    finally:
+        try:
+            f.quit()
+        except Exception:  # noqa
+            pass
+    if ok:
+        kuyruk._pf_touch(cfg["name"], None, drop=ok)
+    return {"deleted": ok, "failed": bad}
+
+
 @route("GET", "/api/bambu/slots")
 def api_bambu_slots(req):
     """AMS yuvalarında hangi makara takılı (kullanıcı girer): {yazıcı: {"0": makara_id, …}}."""

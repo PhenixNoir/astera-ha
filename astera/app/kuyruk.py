@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import ssl
 import threading
 import time
 import unicodedata
@@ -510,6 +511,107 @@ def _stor(f, path, data):
         raise RuntimeError(f"dosya eksik yüklendi ({got}/{len(data)} bayt)")
 
 
+def _ftp_lines(f, cmd):
+    """LIST / NLST. Bambu'nun FTP sunucusu TLS kapanışını (close_notify) göndermez; ftplib unwrap'ta takılıp hata verir.
+    Bu yüzden eski temizlik hiç çalışmıyordu. Satırları okuyup bağlantıyı kendimiz kapatıyoruz."""
+    conn = f.transfercmd(cmd)
+    buf = b""
+    try:
+        conn.settimeout(15)
+        while True:
+            try:
+                ch = conn.recv(65536)
+            except (ssl.SSLError, OSError):
+                break
+            if not ch:
+                break
+            buf += ch
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa
+            pass
+    try:
+        f.voidresp()
+    except Exception:  # noqa
+        pass
+    return [x for x in buf.decode("utf-8", "replace").splitlines() if x.strip()]
+
+
+def ftp_list(f, d):
+    """d klasöründeki dosyalar: [{name, size, date}] (klasörler hariç)."""
+    out = []
+    try:
+        for ln in _ftp_lines(f, f"LIST {d}"):
+            parts = ln.split(None, 8)
+            if len(parts) < 9 or ln[:1] == "d":
+                continue
+            try:
+                size = int(parts[4])
+            except ValueError:
+                size = None
+            out.append({"name": parts[8].split("/")[-1], "size": size, "date": " ".join(parts[5:8])})
+        if out:
+            return out
+    except Exception:  # noqa
+        pass
+    try:   # LIST desteklenmezse yalnız adlar
+        return [{"name": n.split("/")[-1], "size": None, "date": ""} for n in _ftp_lines(f, f"NLST {d}") if "." in n.split("/")[-1]]
+    except Exception:  # noqa
+        return []
+
+
+KEEP_FILES = 12          # yazıcı başına Panel'in sakladığı dosya: en son kullanılanlar kalır, gerisi silinir
+_PF_RX = re.compile(r"^astera_p(\d+)_")
+
+
+def _pf_used():
+    try:
+        return json.loads(_get("pf_used", "{}") or "{}")
+    except ValueError:
+        return {}
+
+
+def _pf_touch(printer, name, drop=()):
+    with _lock:
+        u = _pf_used()
+        m = u.setdefault(printer, {})
+        if name:
+            m[name] = _now()
+        for n in drop:
+            m.pop(n, None)
+        _set("pf_used", json.dumps(u))
+        _db().commit()
+
+
+def on_printer():
+    """{yazıcı: [plaka id, …]}: Panel'in yazıcıya yüklediği (bildiği) dosyalar; yeniden gönderilmez."""
+    out = {}
+    for pr, m in _pf_used().items():
+        ids = sorted({int(x.group(1)) for x in (_PF_RX.match(n) for n in m) if x})
+        if ids:
+            out[pr] = ids
+    return out
+
+
+def _cleanup(f, rdir, printer, keep_name):
+    """Panel'in eski dosyalarını sil: eski adlandırma (astera_<kuyruk no>_…) hepsi, yenilerden en son kullanılan KEEP_FILES kalır."""
+    used = _pf_used().get(printer, {})
+    files = [x["name"] for x in ftp_list(f, rdir) if x["name"].startswith("astera_")]
+    ours = sorted([n for n in files if _PF_RX.match(n)], key=lambda n: used.get(n, 0), reverse=True)
+    drop = [n for n in files if not _PF_RX.match(n)] + [n for n in ours[KEEP_FILES:] if n != keep_name]
+    gone = []
+    for n in drop:
+        try:
+            f.delete(rdir + n)
+            gone.append(n)
+        except Exception:  # noqa
+            pass
+    missing = [n for n in used if n not in files and n != keep_name]
+    if gone or missing:
+        _pf_touch(printer, None, drop=gone + missing)
+
+
 NEW_FW_MODELS = {"P2S", "H2D", "H2S", "H2C", "X2D"}
 
 
@@ -536,34 +638,42 @@ def _plate_md5(data, plate):
 
 
 def _do_send(qid, jid, cfg, pl, pname, amap=None):
-    name = f"astera_{qid}_{_ascii(pname)}_{pl['qty']}x.gcode.3mf"
     err = None
     try:
         with open(os.path.join(PLATE_DIR, pl["path"]), "rb") as fh:
             data = fh.read()
+        # aynı dosyanın adı hep aynı: yazıcıda varsa yeniden yüklenmez (SD kart dolmaz, gönderim hızlanır)
+        name = f"astera_p{pl['id']}_{_ascii(pname)[:32]}_{pl['qty']}x_{hashlib.md5(data).hexdigest()[:6]}.gcode.3mf"
         newfw = _new_fw(cfg)
         rdir = "/"
         f = bambu._ftps(cfg["ip"], cfg["code"])
+
+        def have(path):
+            try:
+                return f.size(path) == len(data)
+            except Exception:  # noqa
+                return False
         try:
             if newfw:
                 # P2S / H2 serisi file:///sdcard/ yolunu reddeder (0500-4002); dosya cache/ içinde, adres ftp:///cache/
-                try:
-                    try:
-                        f.mkd("/cache")
-                    except Exception:  # noqa — zaten var
-                        pass
-                    _stor(f, "/cache/" + name, data)
+                if have("/cache/" + name):
                     rdir = "/cache/"
-                except Exception:  # noqa — cache/ yazılamadıysa köke
-                    _stor(f, "/" + name, data)
-            else:
+                else:
+                    try:
+                        try:
+                            f.mkd("/cache")
+                        except Exception:  # noqa — zaten var
+                            pass
+                        _stor(f, "/cache/" + name, data)
+                        rdir = "/cache/"
+                    except Exception:  # noqa — cache/ yazılamadıysa köke
+                        if not have("/" + name):
+                            _stor(f, "/" + name, data)
+            elif not have("/" + name):
                 _stor(f, "/" + name, data)
-            # daha önce Panel'in gönderdiği dosyaları temizle (SD kart dolmasın); olmazsa önemli değil
-            try:
-                for n in f.nlst(rdir):
-                    b = n.split("/")[-1]
-                    if b.startswith("astera_") and b != name:
-                        f.delete(rdir + b)
+            _pf_touch(cfg["name"], name)
+            try:   # eski / fazla Panel dosyalarını sil; olmazsa önemli değil
+                _cleanup(f, rdir, cfg["name"], name)
             except Exception:  # noqa
                 pass
         finally:

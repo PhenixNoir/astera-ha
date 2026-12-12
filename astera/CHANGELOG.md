@@ -1,5 +1,10 @@
 # Sürüm notları
 
+## 1.17.3
+- Yazıcıda zaten olan baskı dosyası yeniden yüklenmez (dosya adı sabit; varsa doğrudan basılır). Bas penceresinde "yazıcıda" etiketi.
+- Hafıza kartı temizliği düzeltildi: Bambu'nun dosya listesi okunamadığı için eski dosyalar hiç silinmiyordu. Panel'in en son kullanılan 12 dosyası kalır, eskiler silinir; dışarıdan gönderilenlere dokunulmaz.
+- Yazıcılar → 📁 Dosyalar: yazıcıdaki baskı dosyaları, ürün adı, boyut, son kullanım; Bas ve toplu silme.
+
 ## 1.17.2
 - Renk eşleme: bir makaraya birden çok renk verilebilir (katman bazlı renk değişiminde makara elle değiştirilir); paylaşılan yuva için uyarı.
 - Eşlenen rengi kaldırma (rozetteki ×); elle yapılan eşleme, makaralar bilinmese de yazıcıya gönderilir.

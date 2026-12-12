@@ -485,3 +485,44 @@ Object.assign(ACTIONS, {
   'hz-go': (el) => { const b = dzBestPrinter(el.dataset.m); openSend(+el.dataset.id, { printer: b?.name, qty: +el.dataset.q }); },
   'hz-bas': (el) => openSend(+el.dataset.id),
 });
+
+// ---------------------------------------------------------------- YAZICIDAKİ DOSYALAR (hafıza kartı)
+const fmtBytes = (n) => n == null ? '' : n >= 1048576 ? `${(n / 1048576).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+async function pfOpen(printer) {
+  const PF = { printer, items: null, sel: new Set(), busy: false };
+  openModal(`<div class="modal-h"><h2>📁 ${esc(printer)} · dosyalar</h2><button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
+    <div class="modal-b" id="pf-b"><div class="pick-item skel" style="height:60px"></div><div class="pick-item skel" style="height:60px"></div></div>
+    <div class="modal-f"><span class="muted" id="pf-sum"></span><div class="right"><button class="btn" id="pf-del" disabled>${icon('trash')} Seçilenleri sil</button><button class="btn" data-act="close">Kapat</button></div></div>`, 'wide');
+  const draw = () => {
+    const b = $('#pf-b'); if (!b) return;
+    if (!PF.items.length) { b.innerHTML = '<div class="empty"><h3>Hafıza kartında baskı dosyası yok</h3></div>'; $('#pf-sum').textContent = ''; return; }
+    const ours = PF.items.filter((x) => x.ours).length;
+    b.innerHTML = `<p class="pf-note">${icon('check')} Panel aynı dosyayı yeniden yüklemez: yazıcıda varsa doğrudan onu basar. Panel'in dosyalarından en son kullanılan ${PF.keep} tanesi kalır, eskileri kendiliğinden silinir.</p>
+      <div class="pf-list">${PF.items.map((x, i) => `<label class="pf-row${PF.sel.has(i) ? ' on' : ''}" style="--i:${Math.min(i, 14)}"><input type="checkbox" data-pfi="${i}"${PF.sel.has(i) ? ' checked' : ''}>
+        ${x.product ? miniThumb(x.thumbnail || '') : `<span class="pf-ic">${icon('layers')}</span>`}
+        <span class="pf-t"><b>${esc(x.product ? `${x.product} · ${x.qty} adet` : x.name)}</b><small>${x.product ? esc(x.name) + ' · ' : ''}${fmtBytes(x.size)}${x.date ? ' · ' + esc(x.date) : ''}${x.used_at ? ` · son kullanım ${fmtWhen(x.used_at)}` : ''}${x.dir !== '/' ? ' · ' + esc(x.dir) : ''}</small></span>
+        ${x.ours ? '<span class="tag tag-ok">Panel</span>' : '<span class="tag tag-mute">dışarıdan</span>'}
+        ${x.product_id ? `<button type="button" class="btn btn-sm" data-pfb="${i}">${icon('send')} Bas</button>` : ''}</label>`).join('')}</div>`;
+    $('#pf-sum').textContent = `${PF.items.length} dosya · ${fmtBytes(PF.total)}${ours ? ` · ${ours} tanesi Panel'in` : ''}`;
+    $('#pf-del').disabled = !PF.sel.size || PF.busy;
+    $('#pf-del').innerHTML = `${icon('trash')} ${PF.sel.size ? `${PF.sel.size} dosyayı sil` : 'Seçilenleri sil'}`;
+  };
+  const load = async () => {
+    try { const r = await api('GET', `/api/bambu/files?printer=${encodeURIComponent(printer)}`); Object.assign(PF, { items: r.items, total: r.total, keep: r.keep }); PF.sel.clear(); draw(); }
+    catch (e) { const b = $('#pf-b'); if (b) b.innerHTML = `<p class="bad-text">${esc(e.message)}</p>`; }
+  };
+  $('#pf-b').addEventListener('change', (e) => { const i = e.target.dataset.pfi; if (i == null) return; e.target.checked ? PF.sel.add(+i) : PF.sel.delete(+i); draw(); });
+  $('#pf-b').addEventListener('click', (e) => { const b = e.target.closest('[data-pfb]'); if (!b) return; e.preventDefault(); const x = PF.items[+b.dataset.pfb]; closeModal(); openSend(x.product_id, { printer, qty: x.qty }); });
+  $('#pf-del').onclick = async () => {
+    const xs = [...PF.sel].map((i) => PF.items[i]); if (!xs.length) return;
+    if (!confirm(`${xs.length} dosya ${printer} yazıcısından silinsin mi? Geri alınamaz.`)) return;
+    PF.busy = true; draw();
+    try {
+      const by = {}; xs.forEach((x) => { (by[x.dir] ||= []).push(x.name); });
+      let n = 0; for (const [dir, names] of Object.entries(by)) { const r = await api('POST', '/api/bambu/files/delete', { printer, dir, names }); n += r.deleted.length; }
+      toast(`${n} dosya silindi`); PF.busy = false; await load();
+    } catch (e) { PF.busy = false; draw(); fail(e); }
+  };
+  await load();
+}
+ACTIONS['yz-files'] = (el) => pfOpen(el.dataset.n);

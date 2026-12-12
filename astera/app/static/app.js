@@ -11338,7 +11338,8 @@ let SD = null;
 async function openSend(pid, opts = {}) {
   const p = productById(pid); if (!p) return;
   try {
-    const [pr, pl] = await Promise.all([api('GET', '/api/pq/printers'), api('GET', `/api/products/${pid}/plates`)]);
+    const [pr, pl] = await Promise.all([api('GET', '/api/pq/printers'), api('GET', `/api/products/${pid}/plates`),
+      api('GET', '/api/bambu/onprinter').then((r) => { S.onPr = r.printers || {}; }).catch(() => { S.onPr = {}; })]);
     const models = new Set(pl.plates.map((x) => x.model));
     const can = pr.printers.filter((x) => models.has(x.model));
     if (!can.length) { toast('Bu ürünün yazıcılarınız için baskı dosyası yok; ürün sayfasından ekleyin'); return openNewPrint(pid); }
@@ -11377,7 +11378,7 @@ function sdPlanHTML() {
   const n = pl.plates.length;
   return `<div class="sd-sum"><b>${pl.target} adet → ${pl.split.join(' + ')}</b> = ${n} tabla · ~${fmtDur(pl.makespan)}${pl.printers.length > 1 ? ' (paralel)' : ''} · ${fmtGram(pl.grams)}${pl.extra ? ` <span class="tag tag-warn">+${pl.extra} fazla basılacak</span>` : ''}</div>
     ${pl.printers.map((b) => { const pr = SD.printers.find((x) => x.name === b.name); return `<div class="sd-pp"><div class="sd-pp-h"><b>${esc(b.name)}</b><span class="muted">${b.plates.length} tabla · ${fmtDur(b.minutes)}${b.queued_before ? ` · önce ${fmtDur(b.queued_before)} iş var` : ''}</span></div>
-      <ol>${b.plates.map((x, k) => `<li><span class="q">${x.qty} adet</span><span class="muted">${minTxt(x.minutes)} · ${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}<span class="tag ${k === 0 && pr?.free && !b.queued_before ? 'tag-ok' : 'tag-mute'}">${k === 0 && pr?.free && !b.queued_before ? 'hemen başlar' : 'sırada'}</span></li>`).join('')}</ol>${cmHTML(b.name)}</div>`; }).join('')}`;
+      <ol>${b.plates.map((x, k) => `<li><span class="q">${x.qty} adet</span><span class="muted">${minTxt(x.minutes)} · ${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}${(S.onPr?.[b.name] || []).includes(x.plate_id) ? `<span class="tag tag-mute sd-onpr" title="Bu dosya yazıcının hafıza kartında var; yeniden yüklenmez">${icon('check')} yazıcıda</span>` : ''}<span class="tag ${k === 0 && pr?.free && !b.queued_before ? 'tag-ok' : 'tag-mute'}">${k === 0 && pr?.free && !b.queued_before ? 'hemen başlar' : 'sırada'}</span></li>`).join('')}</ol>${cmHTML(b.name)}</div>`; }).join('')}`;
 }
 let sdT = 0;
 function sdPlan() {
@@ -11669,6 +11670,7 @@ function yzCard(pr, i) {
     : st?.online === false ? '<div class="yz-acts"><span class="muted">Bağlantı bekleniyor…</span></div>'
     : `<div class="yz-acts">${scls === 'pause' ? `<button class="yb on" data-act="yz-cmd" data-c="resume" data-n="${esc(name)}">${icon('play')} Devam</button>`
       : scls === 'run' ? `<button class="yb" data-act="yz-cmd" data-c="pause" data-n="${esc(name)}">❚❚ Duraklat</button>` : `<button class="yb on" data-act="yz-print" data-n="${esc(name)}">${icon('plus')} Bas</button>`}
+      <button class="yb" data-act="yz-files" data-n="${esc(name)}" title="Yazıcıdaki baskı dosyaları">📁 Dosyalar</button>
       <button class="yb${st?.light === 'on' ? ' on' : ''}" data-act="yz-cmd" data-c="light" data-v="${st?.light === 'on' ? '' : '1'}" data-n="${esc(name)}" aria-pressed="${st?.light === 'on'}">💡 Işık</button>
       ${scls === 'run' || scls === 'pause' ? `<button class="yb" data-act="yz-speed" data-n="${esc(name)}">Hız: ${sp || '?'}</button><button class="yb" data-act="yz-stop" data-n="${esc(name)}" title="Baskıyı iptal et">■</button>` : ''}</div>`;
   return `<article class="yz-c s-${scls}" style="--i:${i}">
