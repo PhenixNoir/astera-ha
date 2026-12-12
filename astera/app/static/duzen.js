@@ -497,21 +497,35 @@ async function pfOpen(printer) {
     const b = $('#pf-b'); if (!b) return;
     if (!PF.items.length) { b.innerHTML = '<div class="empty"><h3>Hafıza kartında baskı dosyası yok</h3></div>'; $('#pf-sum').textContent = ''; return; }
     const ours = PF.items.filter((x) => x.ours).length;
-    b.innerHTML = `<p class="pf-note">${icon('check')} Panel aynı dosyayı yeniden yüklemez: yazıcıda varsa doğrudan onu basar. Panel'in dosyalarından en son kullanılan ${PF.keep} tanesi kalır, eskileri kendiliğinden silinir.</p>
+    const gc = PF.items.filter((x) => /_plate_\d+\.gcode$/i.test(x.name)).length;
+    b.innerHTML = `<div class="pf-tools"><span class="muted">Seç:</span><button type="button" class="btn btn-sm btn-ghost" data-pfall="ext">Dışarıdan olanlar</button>${gc ? `<button type="button" class="btn btn-sm btn-ghost" data-pfall="gcode" title="Yazıcının .3mf'ten çıkardığı tabla dosyaları">Çıkarılmış .gcode (${gc})</button>` : ''}<button type="button" class="btn btn-sm btn-ghost" data-pfall="all">Hepsi</button><button type="button" class="btn btn-sm btn-ghost" data-pfall="none">Hiçbiri</button></div>
+      <p class="pf-note">${icon('check')} Panel aynı dosyayı yeniden yüklemez: yazıcıda varsa doğrudan onu basar. Panel'in dosyalarından en son kullanılan ${PF.keep} tanesi kalır, eskileri kendiliğinden silinir.</p>
       <div class="pf-list">${PF.items.map((x, i) => `<label class="pf-row${PF.sel.has(i) ? ' on' : ''}" style="--i:${Math.min(i, 14)}"><input type="checkbox" data-pfi="${i}"${PF.sel.has(i) ? ' checked' : ''}>
         ${x.product ? miniThumb(x.thumbnail || '') : `<span class="pf-ic">${icon('layers')}</span>`}
         <span class="pf-t"><b>${esc(x.product ? `${x.product} · ${x.qty} adet` : x.name)}</b><small>${x.product ? esc(x.name) + ' · ' : ''}${fmtBytes(x.size)}${x.date ? ' · ' + esc(x.date) : ''}${x.used_at ? ` · son kullanım ${fmtWhen(x.used_at)}` : ''}${x.dir !== '/' ? ' · ' + esc(x.dir) : ''}</small></span>
         ${x.ours ? '<span class="tag tag-ok">Panel</span>' : '<span class="tag tag-mute">dışarıdan</span>'}
         ${x.product_id ? `<button type="button" class="btn btn-sm" data-pfb="${i}">${icon('send')} Bas</button>` : ''}</label>`).join('')}</div>`;
-    $('#pf-sum').textContent = `${PF.items.length} dosya · ${fmtBytes(PF.total)}${ours ? ` · ${ours} tanesi Panel'in` : ''}`;
+    foot();
+  };
+  // seçim değişince liste yeniden çizilmez (kaydırma yerinde kalır): yalnız satır ve alt çubuk güncellenir
+  const foot = () => {
+    const ours = PF.items.filter((x) => x.ours).length, selB = [...PF.sel].reduce((a, i) => a + (PF.items[i]?.size || 0), 0);
+    $('#pf-sum').textContent = `${PF.items.length} dosya · ${fmtBytes(PF.total)}${ours ? ` · ${ours} tanesi Panel'in` : ''}${PF.sel.size ? ` · seçili ${fmtBytes(selB)}` : ''}`;
     $('#pf-del').disabled = !PF.sel.size || PF.busy;
     $('#pf-del').innerHTML = `${icon('trash')} ${PF.sel.size ? `${PF.sel.size} dosyayı sil` : 'Seçilenleri sil'}`;
+    $$('#pf-b [data-pfi]').forEach((c) => { const on = PF.sel.has(+c.dataset.pfi); c.checked = on; c.closest('.pf-row').classList.toggle('on', on); });
   };
   const load = async () => {
     try { const r = await api('GET', `/api/bambu/files?printer=${encodeURIComponent(printer)}`); Object.assign(PF, { items: r.items, total: r.total, keep: r.keep }); PF.sel.clear(); draw(); }
     catch (e) { const b = $('#pf-b'); if (b) b.innerHTML = `<p class="bad-text">${esc(e.message)}</p>`; }
   };
-  $('#pf-b').addEventListener('change', (e) => { const i = e.target.dataset.pfi; if (i == null) return; e.target.checked ? PF.sel.add(+i) : PF.sel.delete(+i); draw(); });
+  $('#pf-b').addEventListener('change', (e) => { const i = e.target.dataset.pfi; if (i == null) return; e.target.checked ? PF.sel.add(+i) : PF.sel.delete(+i); foot(); });
+  $('#pf-b').addEventListener('click', (e) => {
+    const a = e.target.closest('[data-pfall]'); if (!a) return; e.preventDefault();
+    const v = a.dataset.pfall; PF.sel.clear();
+    if (v !== 'none') PF.items.forEach((x, i) => { if (v === 'all' || (v === 'ext' && !x.ours) || (v === 'gcode' && /_plate_\d+\.gcode$/i.test(x.name))) PF.sel.add(i); });
+    foot();
+  });
   $('#pf-b').addEventListener('click', (e) => { const b = e.target.closest('[data-pfb]'); if (!b) return; e.preventDefault(); const x = PF.items[+b.dataset.pfb]; closeModal(); openSend(x.product_id, { printer, qty: x.qty }); });
   $('#pf-del').onclick = async () => {
     const xs = [...PF.sel].map((i) => PF.items[i]); if (!xs.length) return;
@@ -526,3 +540,94 @@ async function pfOpen(printer) {
   await load();
 }
 ACTIONS['yz-files'] = (el) => pfOpen(el.dataset.n);
+
+// ---------------------------------------------------------------- YAZICI AYRINTI PENCERESİ (Yazıcılar'da karta tıklayınca)
+const PD = { name: null, d: null, timer: null, cam: null, edit: {} };
+const PD_SPEED = [[1, 'Sessiz'], [2, 'Standart'], [3, 'Sport'], [4, 'Çılgın']];
+async function pdCmd(cmd, value, extra = {}) {
+  try { await api('POST', '/api/bambu/cmd', { printer: PD.name, cmd, value, ...extra }); toast('Yazıcıya iletildi'); setTimeout(pdLoad, 900); }
+  catch (e) { fail(e); }
+}
+function pdHTML(d) {
+  const run = ['RUNNING', 'PREPARE', 'SLICING'].includes(d.state), pause = d.state === 'PAUSE', busy = run || pause;
+  const stTxt = d.online === false ? 'çevrimdışı' : run ? 'basıyor' : pause ? 'duraklatıldı' : d.state === 'FINISH' ? 'bitti' : d.state === 'FAILED' ? 'durdu' : 'boşta';
+  const temp = (k, l, cur, tgt, max, presets) => `<div class="pd-t"><small>${l}</small><b class="num">${cur ?? '–'}<span>°C</span></b>
+      <span class="muted">hedef ${tgt ? `${tgt}°` : 'kapalı'}</span>${max ? `<div class="pd-tset"><input type="number" min="0" max="${max}" step="5" value="${PD.edit[k] ?? (tgt || '')}" data-pdt="${k}" placeholder="°C" aria-label="${l} hedefi">
+      <button type="button" class="btn btn-sm" data-pdgo="${k}">Ayarla</button></div><div class="pd-pre">${presets.map((v) => `<button type="button" data-pdp="${k}" data-v="${v}">${v ? v + '°' : 'Kapat'}</button>`).join('')}</div>` : ''}</div>`;
+  const fan = (k, l, v) => `<label class="pd-f"><span>${l}<b>${v == null ? '–' : `%${v}`}</b></span><input type="range" min="0" max="100" step="10" value="${v ?? 0}" data-pdf="${k}"></label>`;
+  const R = 34, C = 2 * Math.PI * R, pct = busy ? (d.percent || 0) : 0;
+  return `<div class="pd">
+    <div class="pd-hero">
+      <div class="pd-ring"><svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="${R}"/><circle class="v" cx="40" cy="40" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct / 100)}"/></svg><b class="num">${busy ? `%${pct}` : '—'}</b></div>
+      <div class="pd-job"><span class="tag ${run ? 'tag-warn' : pause ? 'tag-bad' : 'tag-ok'}">${stTxt}</span>
+        <b>${esc(busy ? (d.file || 'Baskı') : 'Tabla boş')}</b>
+        <small class="muted">${busy ? `${d.layer != null ? `katman ${d.layer}/${d.total_layers || '?'} · ` : ''}${d.remaining_min ? `${fmtDur(d.remaining_min)} kaldı · biter ${fmtClock(nowS() + d.remaining_min * 60)}` : ''}` : `${esc(d.model || '')}${d.nozzle_diameter ? ` · ${d.nozzle_diameter} mm nozul` : ''}${d.nozzle_type ? ` (${esc(d.nozzle_type)})` : ''}`}</small>
+        <div class="pd-acts">${run ? `<button type="button" class="btn btn-sm" data-pdc="pause">❚❚ Duraklat</button>` : pause ? `<button type="button" class="btn btn-sm btn-primary" data-pdc="resume">${icon('play')} Devam</button>` : `<button type="button" class="btn btn-sm btn-primary" data-act="yz-print" data-n="${esc(d.name)}">${icon('plus')} Bas</button>`}
+          ${busy ? `<button type="button" class="btn btn-sm pd-stop" data-pdc="stop">■ İptal</button>` : ''}
+          <button type="button" class="btn btn-sm${d.light === 'on' ? ' on' : ''}" data-pdc="light" data-v="${d.light === 'on' ? '' : '1'}">💡 Işık ${d.light === 'on' ? 'açık' : 'kapalı'}</button>
+          <button type="button" class="btn btn-sm" data-pdcam>📷 Kamera</button></div></div>
+      <div class="pd-cam${PD.cam ? '' : ' hidden'}" id="pd-cam"><img alt="Kamera"><small></small></div>
+    </div>
+    ${busy ? `<div class="pd-sec"><h4>Hız</h4><div class="seg pd-speed">${PD_SPEED.map(([v, l]) => `<button type="button" class="${d.speed === v ? 'on' : ''}" data-pdc="speed" data-v="${v}">${l}</button>`).join('')}</div></div>` : ''}
+    <div class="pd-sec"><h4>Sıcaklıklar</h4><div class="pd-ts">${temp('nozzle', 'Nozul', d.nozzle, d.nozzle_t, 300, [0, 220, 250])}${temp('bed', 'Tabla', d.bed, d.bed_t, 120, [0, 55, 65, 100])}${d.chamber != null ? temp('chamber', 'Hazne', d.chamber, null, 0, []) : ''}</div></div>
+    <div class="pd-sec"><h4>Fanlar</h4><div class="pd-fs">${fan('fan_part', 'Parça soğutma', d.fans?.part)}${fan('fan_aux', 'Yardımcı', d.fans?.aux)}${fan('fan_chamber', 'Hazne', d.fans?.chamber)}</div></div>
+    ${(d.ams || []).length ? `<div class="pd-sec"><h4>AMS</h4>${d.ams.map((u) => `<div class="pd-ams"><span class="pd-au">AMS ${u.id + 1}${u.humidity != null ? `<small>nem ${u.humidity}/5</small>` : ''}${u.temp ? `<small>${u.temp}°C</small>` : ''}</span>
+      ${[0, 1, 2, 3].map((k) => { const t = (u.trays || []).find((x) => x.id === k) || {}, now = d.tray_now === u.id * 4 + k;
+        return `<button type="button" class="pd-tray${now ? ' now' : ''}" data-act="yz-tray" data-n="${esc(d.name)}" data-t="${u.id * 4 + k}" title="Bu yuvadaki makarayı seç"><i style="--c:${esc(t.color || 'transparent')}"></i><span><b>${k + 1}. ${esc(t.type || 'boş')}</b><small>${esc(t.brand || '')}${t.remain != null ? ` · %${t.remain}` : ''}</small></span>${t.remain != null ? `<em style="width:${t.remain}%"></em>` : ''}</button>`; }).join('')}</div>`).join('')}</div>` : ''}
+    <div class="pd-sec"><h4>Diğer</h4><div class="pd-more">
+      <label class="switch"><input type="checkbox" data-pdmark${d.marker !== false ? ' checked' : ''}> Tabla işareti algılama</label>
+      <button type="button" class="btn btn-sm" data-pdc="home"${busy ? ' disabled title="Baskı sürerken yapılamaz"' : ''}>⌂ Eksenleri sıfırla</button>
+      <button type="button" class="btn btn-sm" data-act="yz-files" data-n="${esc(d.name)}">📁 Dosyalar</button>
+      ${d.wifi ? `<span class="muted">Wi-Fi ${esc(d.wifi)}</span>` : ''}${d.auto_skip ? `<span class="muted">son tabla işareti uyarısı geçildi · ${fmtWhen(d.auto_skip.at)}</span>` : ''}</div>
+      ${(d.hms || []).length ? `<p class="pd-hms">${icon('alert')} ${d.hms.length} sağlık uyarısı: ${d.hms.map((h) => esc(String(h.code ?? ''))).join(', ')}</p>` : ''}</div>
+  </div>`;
+}
+async function pdLoad() {
+  if (!PD.name || !$('#pd-body')) return clearInterval(PD.timer);
+  if (document.activeElement?.matches?.('[data-pdt], [data-pdf]')) return;   // yazarken / sürüklerken yenileme
+  try { PD.d = await api('GET', `/api/bambu/detail?printer=${encodeURIComponent(PD.name)}`); const b = $('#pd-body'); if (b) { const camSrc = $('#pd-cam img')?.src; b.innerHTML = pdHTML(PD.d); if (camSrc && PD.cam) $('#pd-cam img').src = camSrc; } }
+  catch (e) { const b = $('#pd-body'); if (b && !PD.d) b.innerHTML = `<p class="bad-text">${esc(e.message)}</p>`; }
+}
+async function pdOpen(name) {
+  Object.assign(PD, { name, d: null, edit: {}, cam: null });
+  openModal(`<div class="modal-h">${printerThumb(name)}<h2 style="margin-left:10px">${esc(name)}</h2><button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
+    <div class="modal-b" id="pd-body"><div class="pick-item skel" style="height:120px"></div><div class="pick-item skel" style="height:90px"></div></div>`, 'wide pd-modal', () => { clearInterval(PD.timer); clearTimeout(PD.cam); PD.cam = null; PD.name = null; });
+  const box = $('#pd-body');
+  box.addEventListener('click', (e) => {
+    const c = e.target.closest('[data-pdc]');
+    if (c) {
+      const cmd = c.dataset.pdc;
+      if (cmd === 'stop') { const r = c.getBoundingClientRect(); return ctxMenu(r.left, r.bottom, [{ icon: '■', label: 'Evet, baskıyı iptal et', run: () => pdCmd('stop', undefined, { confirm: true }) }, { label: 'Vazgeç', run: () => {} }], `<b>${esc(PD.name)}</b> · baskı iptal edilsin mi?`); }
+      return pdCmd(cmd, c.dataset.v === undefined ? undefined : c.dataset.v === '' ? 0 : +c.dataset.v || c.dataset.v);
+    }
+    const p = e.target.closest('[data-pdp]'); if (p) { PD.edit[p.dataset.pdp] = +p.dataset.v; return pdCmd(p.dataset.pdp, +p.dataset.v); }
+    const g = e.target.closest('[data-pdgo]'); if (g) { const i = box.querySelector(`[data-pdt="${g.dataset.pdgo}"]`); const v = parseInt(i?.value); if (Number.isNaN(v)) return toast('Sıcaklık yazın', { bad: true }); PD.edit[g.dataset.pdgo] = v; i.blur(); return pdCmd(g.dataset.pdgo, v); }
+    if (e.target.closest('[data-pdcam]')) return pdCam();
+  });
+  box.addEventListener('change', (e) => {
+    if (e.target.matches('[data-pdf]')) { const v = +e.target.value; e.target.blur(); pdCmd(e.target.dataset.pdf, v); }
+    if (e.target.matches('[data-pdmark]')) pdCmd('marker', e.target.checked ? 1 : 0);
+  });
+  box.addEventListener('input', (e) => { if (e.target.matches('[data-pdf]')) { const b = e.target.closest('.pd-f')?.querySelector('b'); if (b) b.textContent = `%${e.target.value}`; } if (e.target.matches('[data-pdt]')) PD.edit[e.target.dataset.pdt] = e.target.value; });
+  await pdLoad();
+  clearInterval(PD.timer); PD.timer = setInterval(pdLoad, 2500);
+}
+// kamera: 20 sn açık kalır (Yazıcılar kartındaki gibi)
+async function pdCam() {
+  const end = Date.now() + 20000, name = PD.name;
+  $('#pd-cam')?.classList.remove('hidden'); clearTimeout(PD.cam);
+  const tick = async (first) => {
+    if (PD.name !== name || !$('#pd-cam')) return;
+    try { const r = await api('GET', `/api/bambu/camera?printer=${encodeURIComponent(name)}${first ? '&start=1' : ''}`);
+      if (r.jpg) { const i = $('#pd-cam img'); if (i) i.src = `data:image/jpeg;base64,${r.jpg}`; }
+      const s = $('#pd-cam small'); if (s) s.textContent = r.error ? r.error : `${Math.max(0, Math.ceil((end - Date.now()) / 1000))} sn`;
+    } catch { /* */ }
+    if (Date.now() < end) PD.cam = setTimeout(() => tick(false), 700); else { PD.cam = null; $('#pd-cam')?.classList.add('hidden'); }
+  };
+  PD.cam = 1; tick(true);
+}
+document.addEventListener('click', (e) => {
+  const c = e.target.closest('.yz-c[data-yzd]'); if (!c || e.defaultPrevented) return;
+  if (e.target.closest('button, a, input, select, label, .yz-cbtn')) return;
+  pdOpen(c.dataset.yzn);
+});

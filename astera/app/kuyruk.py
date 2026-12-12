@@ -92,11 +92,30 @@ def init(db, lock, get_setting, set_setting, now, data_dir, upload_dir):
     cols = {r[1] for r in c.execute("PRAGMA table_info(print_queue)")}
     if "ams_map" not in cols:   # dosyadaki filament no → yazıcıdaki yuva (0'dan; 4 = 2. AMS'nin 1. yuvası)
         c.execute("ALTER TABLE print_queue ADD COLUMN ams_map TEXT")
+    pcols = {r[1] for r in c.execute("PRAGMA table_info(product_plates)")}
+    if "bed_type" not in pcols:  # dosyanın dilimlendiği plaka (soğuk / dokulu PEI …)
+        c.execute("ALTER TABLE product_plates ADD COLUMN bed_type TEXT")
+    if "opts" not in cols:      # baskı seçenekleri: tabla seviyeleme, akış / titreşim kalibrasyonu, timelapse, ilk katman denetimi
+        c.execute("ALTER TABLE print_queue ADD COLUMN opts TEXT")
     c.commit()
     threading.Thread(target=_loop, daemon=True, name="kuyruk").start()
 
 
 # ---------------------------------------------------------------- dosya okuma
+
+# Bambu Studio'daki plaka adları → kısa anahtar + Türkçe ad + soğuk mu sıcak mı
+BEDS = {"cool": ("cool_plate", "Soğuk plaka (Cool)", "soğuk"), "supertack": ("supertack_plate", "Cool Plate SuperTack", "soğuk"),
+        "engineering": ("eng_plate", "Engineering plaka", "sıcak"), "high temp": ("hot_plate", "Pürüzsüz PEI (High Temp)", "sıcak"),
+        "smooth": ("hot_plate", "Pürüzsüz PEI", "sıcak"), "textured": ("textured_plate", "Dokulu PEI", "sıcak")}
+
+
+def bed_info(raw):
+    r = (raw or "").lower()
+    for k, v in BEDS.items():
+        if k in r:
+            return {"key": v[0], "label": v[1], "temp": v[2], "raw": raw}
+    return {"key": None, "label": raw or None, "temp": None, "raw": raw} if raw else None
+
 
 def model_name(s):
     s = re.sub(r"^\s*Bambu\s*Lab\s*", "", s or "", flags=re.I).strip()
@@ -159,6 +178,7 @@ def parse(data):
     cols = ps.get("filament_colour") if isinstance(ps.get("filament_colour"), list) else []
     info["n_filaments"] = max([len(cols)] + [f["slot"] for f in info["filaments"]] + [1])
     info["model_raw"] = raw or mid or ""
+    info["bed"] = bed_info(ps.get("curr_bed_type") or "")
     info["model"] = model_name(raw) if raw else MODEL_IDS.get(mid or "")
     th = names.get(f"metadata/plate_{plate}.png")
     if th:
@@ -166,8 +186,26 @@ def parse(data):
     return info
 
 
+def inspect(product_id, data):
+    """Yüklemeden önce dosyayı oku: yazıcı modeli, tabladaki nesne → adet önerisi, plaka, süre / gram / renkler."""
+    info = parse(data)
+    p = _db().execute("SELECT name, COALESCE(set_size, 1) ss FROM products WHERE id=?", (product_id,)).fetchone()
+    ss = max(1, int(p["ss"] or 1)) if p else 1
+    obj = info.get("objects")
+    qty = max(1, round(obj / ss)) if obj else None
+    taken = None
+    if info["model"] and qty:
+        r = _db().execute("SELECT orig_name FROM product_plates WHERE product_id=? AND model=? AND qty=?", (product_id, info["model"], qty)).fetchone()
+        taken = r["orig_name"] if r else None
+    return {"model": info["model"], "model_raw": info["model_raw"], "known_model": info["model"] in MODELS, "objects": obj, "set_size": ss,
+            "qty": qty if qty and qty <= MAX_QTY else None, "qty_raw": qty, "max_qty": MAX_QTY, "bed": info.get("bed"),
+            "minutes": info["minutes"], "grams": info["grams"], "filaments": info["filaments"], "plates_sliced": info["plates_sliced"],
+            "taken": taken, "thumb": ("data:image/png;base64," + __import__("base64").b64encode(info["thumb"]).decode()) if info.get("thumb") else None}
+
+
 def _clean_plate(r):
     d = dict(r)
+    d["bed"] = bed_info(d.get("bed_type") or "")
     try:
         d["filaments"] = json.loads(d.get("filaments") or "[]")
     except ValueError:
@@ -224,10 +262,11 @@ def save_plate(product_id, model, qty, data, orig_name):
             _db().execute("DELETE FROM product_plates WHERE id=?", (old["id"],))
             _rm(old)
         cur = _db().execute(
-            """INSERT INTO product_plates(product_id,model,qty,path,orig_name,plate,minutes,grams,filaments,n_filaments,objects,thumb,size,md5,created_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO product_plates(product_id,model,qty,path,orig_name,plate,minutes,grams,filaments,n_filaments,objects,thumb,size,md5,created_at,bed_type)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (product_id, model, qty, name, (orig_name or "")[:160], info["plate"], info["minutes"], info["grams"],
-             json.dumps(info["filaments"]), info["n_filaments"], info["objects"], thumb, len(data), hashlib.md5(data).hexdigest(), _now()))
+             json.dumps(info["filaments"]), info["n_filaments"], info["objects"], thumb, len(data), hashlib.md5(data).hexdigest(), _now(),
+             (info.get("bed") or {}).get("raw")))
         _db().commit()
         row = _db().execute("SELECT * FROM product_plates WHERE id=?", (cur.lastrowid,)).fetchone()
     d = _clean_plate(row)
@@ -361,7 +400,20 @@ def _clean_map(m):
     return out
 
 
-def start(product_id, qty, names, empty_ok, maps=None):
+PRINT_OPTS = {"bed_leveling": True, "flow_cali": False, "vibration_cali": False, "timelapse": False, "layer_inspect": False}
+BED_TYPES = {"auto", "textured_plate", "hot_plate", "cool_plate", "eng_plate", "supertack_plate"}
+
+
+def _clean_opts(o):
+    if not isinstance(o, dict):
+        return None
+    out = {k: bool(o[k]) for k in PRINT_OPTS if k in o}
+    if o.get("bed_type") in BED_TYPES:
+        out["bed_type"] = o["bed_type"]
+    return out or None
+
+
+def start(product_id, qty, names, empty_ok, maps=None, opts=None):
     if not empty_ok:
         raise ValueError("Önce tablaların boş olduğunu onaylayın")
     pl = plan(product_id, qty, names)
@@ -378,11 +430,12 @@ def start(product_id, qty, names, empty_ok, maps=None):
             pos = _db().execute("SELECT COALESCE(MAX(pos),0) FROM print_queue WHERE printer=? AND status='waiting'", (b["name"],)).fetchone()[0]
             for k, x in enumerate(b["plates"]):
                 am = _clean_map((maps or {}).get(b["name"]))
+                op = _clean_opts((opts or {}).get(b["name"]) if isinstance(opts, dict) and b["name"] in opts else opts)
                 cur = _db().execute(
-                    """INSERT INTO print_queue(batch,product_id,plate_id,printer,model,qty,minutes,grams,pos,status,created_at,ams_map)
-                       VALUES(?,?,?,?,?,?,?,?,?,'waiting',?,?)""",
+                    """INSERT INTO print_queue(batch,product_id,plate_id,printer,model,qty,minutes,grams,pos,status,created_at,ams_map,opts)
+                       VALUES(?,?,?,?,?,?,?,?,?,'waiting',?,?,?)""",
                     (batch, product_id, x["plate_id"], b["name"], b["model"], x["qty"], x["minutes"], x["grams"], pos + k + 1, t,
-                     json.dumps(am) if am else None))
+                     json.dumps(am) if am else None, json.dumps(op) if op else None))
                 if k == 0 and not had:
                     first[b["name"]] = cur.lastrowid
                 queued.append(cur.lastrowid)
@@ -565,7 +618,11 @@ def send(qid, empty_ok, _locked=False):
         amap = json.loads(q["ams_map"] or "{}")
     except ValueError:
         amap = {}
-    threading.Thread(target=_do_send, args=(qid, jid, dict(cfg), dict(pl), (p["name"] if p else "baski"), amap), daemon=True,
+    try:
+        opts = json.loads(q["opts"] or "{}") or {}
+    except (ValueError, IndexError, KeyError):
+        opts = {}
+    threading.Thread(target=_do_send, args=(qid, jid, dict(cfg), dict(pl), (p["name"] if p else "baski"), amap, opts), daemon=True,
                      name=f"kuyruk-send-{qid}").start()
     return {"ok": True, "job_id": jid}
 
@@ -721,7 +778,7 @@ def _plate_md5(data, plate):
         return None
 
 
-def _do_send(qid, jid, cfg, pl, pname, amap=None):
+def _do_send(qid, jid, cfg, pl, pname, amap=None, opts=None):
     err = None
     try:
         with open(os.path.join(PLATE_DIR, pl["path"]), "rb") as fh:
@@ -783,14 +840,16 @@ def _do_send(qid, jid, cfg, pl, pname, amap=None):
                     remember_trays(cfg["name"], want, rep)
             except Exception as e:  # noqa
                 print("AMS renk ayarı yazılamadı:", e)
+        o = {**PRINT_OPTS, **(opts or {})}
         n_fil = max(1, int(pl.get("n_filaments") or 1))
         body = {"print": {"command": "project_file", "param": f"Metadata/plate_{pl['plate'] or 1}.gcode",
                           "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0",
                           "subtask_name": name[:-len(".gcode.3mf")], "file": name,
                           "url": ("ftp://" + rdir + name) if newfw else (_get("bambu_url_prefix", "file:///sdcard/") or "file:///sdcard/") + name,
-                          "md5": (_plate_md5(data, pl['plate'] or 1) if newfw else None) or hashlib.md5(data).hexdigest().upper(), "timelapse": False, "bed_type": "auto",
-                          "bed_levelling": True, "bed_leveling": True, "flow_cali": False, "vibration_cali": False,
-                          "layer_inspect": False, "use_ams": bool(cfg.get("ams", True))}}
+                          "md5": (_plate_md5(data, pl['plate'] or 1) if newfw else None) or hashlib.md5(data).hexdigest().upper(),
+                          "timelapse": o["timelapse"], "bed_type": o.get("bed_type") or "auto",
+                          "bed_levelling": o["bed_leveling"], "bed_leveling": o["bed_leveling"], "flow_cali": o["flow_cali"],
+                          "vibration_cali": o["vibration_cali"], "layer_inspect": o["layer_inspect"], "use_ams": bool(cfg.get("ams", True))}}
         if cfg.get("ams", True):
             # dosyadaki filament i → yuva: kullanıcının eşlemesi, yoksa dilimlendiği sıra
             # (eşleme varken tablada kullanılmayan filamentler -1: Bambu Studio da böyle yollar)
@@ -911,7 +970,7 @@ def board():
         cur = _db().execute("""SELECT * FROM print_queue WHERE printer=? AND status IN ('sending','printing','finished')
                                ORDER BY sent_at DESC LIMIT 1""", (p["name"],)).fetchone()
         last_fail = _db().execute("""SELECT * FROM print_queue WHERE printer=? AND status='failed' AND finished_at>?
-                                     ORDER BY finished_at DESC LIMIT 1""", (p["name"], _now() - 12 * 3600)).fetchone()
+                                     AND COALESCE(error,'') NOT LIKE '%kapatıldı%' ORDER BY finished_at DESC LIMIT 1""", (p["name"], _now() - 12 * 3600)).fetchone()
         wait = _db().execute("SELECT * FROM print_queue WHERE printer=? AND status='waiting' ORDER BY pos, id", (p["name"],)).fetchall()
         # sıradaki tabla başlatıldı ama öncekinin sonucu (stoğa ekleme) henüz girilmedi
         pend = _db().execute("SELECT * FROM print_queue WHERE printer=? AND status='finished' AND id<>? ORDER BY sent_at",
@@ -944,8 +1003,8 @@ def cancel(qid):
     if q["status"] == "waiting":
         _db().execute("UPDATE print_queue SET status='cancelled', finished_at=? WHERE id=?", (_now(), qid))
     else:
-        _db().execute("UPDATE print_queue SET error=COALESCE(error,'') || ' · kapatıldı', finished_at=COALESCE(finished_at, ?) WHERE id=?",
-                      (_now() - 13 * 3600, qid))    # kartta görünmesin, geçmişte kalsın
+        # kartta görünmesin, geçmişte kalsın (eskiden finished_at yeni olduğu için kart gitmiyor, "kapatıldı" üst üste ekleniyordu)
+        _db().execute("UPDATE print_queue SET error=CASE WHEN COALESCE(error,'') LIKE '%kapatıldı%' THEN error ELSE COALESCE(error,'') || ' · kapatıldı' END WHERE id=?", (qid,))
     return {"ok": True}
 
 
@@ -957,9 +1016,9 @@ def retry(qid):
     if not _db().execute("SELECT 1 FROM product_plates WHERE id=?", (q["plate_id"],)).fetchone():
         raise ValueError("Tabla dosyası silinmiş")
     pos = _db().execute("SELECT COALESCE(MIN(pos),1) FROM print_queue WHERE printer=? AND status='waiting'", (q["printer"],)).fetchone()[0]
-    cur = _db().execute("""INSERT INTO print_queue(batch,product_id,plate_id,printer,model,qty,minutes,grams,pos,status,created_at,ams_map)
-                           VALUES(?,?,?,?,?,?,?,?,?,'waiting',?,?)""",
-                        (q["batch"], q["product_id"], q["plate_id"], q["printer"], q["model"], q["qty"], q["minutes"], q["grams"], pos - 1, _now(), q["ams_map"]))
+    cur = _db().execute("""INSERT INTO print_queue(batch,product_id,plate_id,printer,model,qty,minutes,grams,pos,status,created_at,ams_map,opts)
+                           VALUES(?,?,?,?,?,?,?,?,?,'waiting',?,?,?)""",
+                        (q["batch"], q["product_id"], q["plate_id"], q["printer"], q["model"], q["qty"], q["minutes"], q["grams"], pos - 1, _now(), q["ams_map"], q["opts"]))
     _db().execute("UPDATE print_queue SET finished_at=? WHERE id=?", (_now() - 13 * 3600, qid))
     return {"ok": True, "id": cur.lastrowid}
 

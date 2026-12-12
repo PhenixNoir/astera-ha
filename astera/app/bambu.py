@@ -316,6 +316,8 @@ class Worker(threading.Thread):
             # Panel'den gönderilen tablada renkler dosyadan bilinir (kuyruk.py bırakır); yoksa dosya okununca gelir
             self._set_status(file_colors=_pending_colors.pop(self.cfg["name"], None))
         self.state.update({k: v for k, v in p.items() if not isinstance(v, (dict, list))})
+        if isinstance(p.get("xcam"), dict) and "buildplate_marker_detector" in p["xcam"]:
+            self.state["xcam_marker"] = bool(p["xcam"]["buildplate_marker_detector"])
         # hata bildirimi için: HMS listesi, AMS yuva renkleri, beslenen yuva (P1/A1 yalnız değişeni yollar: son hali tutulur)
         if isinstance(p.get("lights_report"), list):
             for L in p["lights_report"]:
@@ -335,8 +337,9 @@ class Worker(threading.Thread):
                 for u in am["ams"][:4]:
                     try:
                         trays = [{"id": int(t.get("id")), "color": ("#" + t["tray_color"][:6].upper()) if t.get("tray_color") else None,
-                                  "type": t.get("tray_type") or ""} for t in (u.get("tray") or []) if isinstance(t, dict) and t.get("id") is not None]
-                        units.append({"id": int(u.get("id") or 0), "trays": trays})
+                                  "type": t.get("tray_type") or "", "remain": t.get("remain"), "brand": t.get("tray_sub_brands") or ""}
+                                 for t in (u.get("tray") or []) if isinstance(t, dict) and t.get("id") is not None]
+                        units.append({"id": int(u.get("id") or 0), "trays": trays, "humidity": u.get("humidity"), "temp": u.get("temp")})
                     except (TypeError, ValueError):
                         pass
                 self._set_status(ams=units)

@@ -1,5 +1,12 @@
 # Sürüm notları
 
+## 1.17.5
+- Bas penceresi: baskı seçenekleri (tabla seviyeleme, akış / titreşim kalibrasyonu, timelapse, ilk katman denetimi, plaka); son seçim hatırlanır.
+- Yazıcılar: karta tıklayınca ayrıntı penceresi (baskı durumu, hız, ışık, kamera, nozul / tabla sıcaklığı ayarı, fanlar, AMS nem ve kalan, tabla işareti algılama, eksen sıfırlama).
+- Ürün sayfası: tek yükleme alanı; yazıcı modeli, tabladaki adet ve plaka (soğuk / sıcak) dosyadan okunur, kaydetmeden önce sorulur. Plaka hücrelerde ve Bas penceresinde görünür.
+- Yazıcı dosyaları: seçerken liste yenilenmiyor; hızlı seçim (dışarıdan, çıkarılmış .gcode, hepsi).
+- Başarısız baskı kartı "Kapat" ile gerçekten kapanır.
+
 ## 1.17.4
 - AMS: Başlat'ta yuvanın yazıcıdaki renk ayarı dosya rengine göre güncellenir (Generic + renk); Panel her yazıcıda en son takılı renkleri hatırlar, renkler aynıysa kendisi eşler. Yuva makara kaydı yeni renge göre güncellenir.
 - Renk eşleme çizimi: makaralar verilen renkte, numaralar üstünde; önceki renk küçük nokta. AMS altındaki yazılar artık kesilmiyor.

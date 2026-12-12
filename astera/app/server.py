@@ -2525,6 +2525,17 @@ def api_plate_upload(req, pid):
     return _kq(kuyruk.save_plate, int(pid), req.query.get("model") or "", qty, req.body(), unquote(req.query.get("name") or ""))
 
 
+@route("POST", "/api/products/{pid}/plates/inspect", lock=False)
+def api_plate_inspect(req, pid):
+    """Tek yükleme alanı: dosyayı kaydetmeden okur; yazıcı modeli ve adet dosyadan önerilir, kullanıcı onaylar."""
+    n = int(req.h.headers.get("Content-Length") or 0)
+    if n > 300 * 1024 * 1024:
+        raise ApiError("Dosya çok büyük (en fazla 300 MB)")
+    data = req.body()
+    with DB_LOCK:
+        return _kq(kuyruk.inspect, int(pid), data)
+
+
 @route("DELETE", "/api/plates/{plid}")
 def api_plate_delete(req, plid):
     return _kq(kuyruk.delete_plate, int(plid))
@@ -2545,7 +2556,8 @@ def api_pq_plan(req):
 def api_pq_start(req):
     b = req.json()
     maps = b.get("maps") if isinstance(b.get("maps"), dict) else None
-    r = _kq(kuyruk.start, int(b.get("product_id") or 0), b.get("qty"), [str(x) for x in (b.get("printers") or [])][:12], b.get("empty") is True, maps)
+    opts = b.get("opts") if isinstance(b.get("opts"), dict) else None
+    r = _kq(kuyruk.start, int(b.get("product_id") or 0), b.get("qty"), [str(x) for x in (b.get("printers") or [])][:12], b.get("empty") is True, maps, opts)
     return r
 
 
@@ -4788,7 +4800,21 @@ BAMBU_CMDS = {
     "light": lambda v: {"system": {"command": "ledctrl", "led_node": "chamber_light", "led_mode": "on" if v else "off",
                                    "led_on_time": 500, "led_off_time": 500, "loop_times": 0, "interval_time": 0}},
     "speed": lambda v: {"print": {"command": "print_speed", "param": str(max(1, min(4, int(v or 2))))}},
+    # sıcaklık ve fanlar G-code satırıyla (Bambu Handy'deki ayarların aynısı)
+    "nozzle": lambda v: _gline(f"M104 S{max(0, min(300, int(v or 0)))}"),
+    "bed": lambda v: _gline(f"M140 S{max(0, min(120, int(v or 0)))}"),
+    "chamber": lambda v: _gline(f"M141 S{max(0, min(65, int(v or 0)))}"),
+    "fan_part": lambda v: _gline(f"M106 P1 S{round(max(0, min(100, int(v or 0))) * 2.55)}"),
+    "fan_aux": lambda v: _gline(f"M106 P2 S{round(max(0, min(100, int(v or 0))) * 2.55)}"),
+    "fan_chamber": lambda v: _gline(f"M106 P3 S{round(max(0, min(100, int(v or 0))) * 2.55)}"),
+    "home": lambda v: _gline("G28"),
+    "marker": lambda v: {"xcam": {"command": "xcam_control_set", "module_name": "buildplate_marker_detector", "control": bool(v), "enable": bool(v), "print_halt": True}},
 }
+IDLE_ONLY = {"home"}
+
+
+def _gline(g):
+    return {"print": {"command": "gcode_line", "param": g + "\n"}}
 
 
 @route("POST", "/api/bambu/cmd", lock=False)
@@ -4803,6 +4829,8 @@ def api_bambu_cmd(req):
         raise ApiError("Yazıcının Bambu bağlantısı yok")
     if cmd == "stop" and b.get("confirm") is not True:
         raise ApiError("İptal için onay gerekli")
+    if cmd in IDLE_ONLY and (bambu._status.get(name) or {}).get("state") in ("RUNNING", "PREPARE", "PAUSE"):
+        raise ApiError("Baskı sürerken yapılamaz")
     r = w.command(BAMBU_CMDS[cmd](b.get("value")), timeout=12)
     if r is None:
         raise ApiError("Yazıcı yanıt vermedi")
@@ -4814,6 +4842,40 @@ def api_bambu_cmd(req):
     if st is not None and cmd == "speed":
         st["speed"] = max(1, min(4, int(b.get("value") or 2)))
     return {"ok": True}
+
+
+def _num(v, k=1):
+    try:
+        return round(float(v) * k)
+    except (TypeError, ValueError):
+        return None
+
+
+@route("GET", "/api/bambu/detail", lock=False)
+def api_bambu_detail(req):
+    """Yazıcının ayrıntılı anlık durumu (detay penceresi): sıcaklıklar, fanlar, AMS, baskı, sağlık."""
+    name = req.query.get("printer") or ""
+    w = bambu._threads.get(name)
+    if not w or not hasattr(w, "state"):
+        raise ApiError("Yazıcının Bambu bağlantısı yok")
+    s, st = dict(w.state), bambu._status.get(name) or {}
+    fan = lambda k: None if s.get(k) in (None, "") else round(_num(s.get(k)) / 15 * 100)   # yazıcı 0–15 ölçeğinde verir
+    ams = []
+    for u in (st.get("ams") or [])[:4]:
+        ams.append({"id": u.get("id"), "humidity": _num(u.get("humidity")), "temp": _num(u.get("temp")),
+                    "trays": [{**t, "remain": _num(t.get("remain")) if _num(t.get("remain")) is not None and _num(t.get("remain")) >= 0 else None} for t in u.get("trays") or []]})
+    return {
+        "name": name, "state": st.get("state"), "online": st.get("online"), "percent": st.get("percent"), "remaining_min": st.get("remaining_min"),
+        "layer": st.get("layer"), "total_layers": st.get("total_layers"), "file": st.get("file"), "stg": st.get("stg"), "error_code": st.get("error_code"),
+        "speed": st.get("speed"), "light": st.get("light"), "temps": st.get("temps"),
+        "nozzle": _num(s.get("nozzle_temper")), "nozzle_t": _num(s.get("nozzle_target_temper")), "bed": _num(s.get("bed_temper")), "bed_t": _num(s.get("bed_target_temper")),
+        "chamber": _num(s.get("chamber_temper")) if _num(s.get("chamber_temper")) else None,
+        "fans": {"part": fan("cooling_fan_speed"), "aux": fan("big_fan1_speed"), "chamber": fan("big_fan2_speed"), "heatbreak": fan("heatbreak_fan_speed")},
+        "nozzle_diameter": s.get("nozzle_diameter"), "nozzle_type": s.get("nozzle_type"), "wifi": s.get("wifi_signal"),
+        "sdcard": s.get("sdcard"), "ams": ams, "tray_now": st.get("tray_now"), "hms": st.get("hms") or [],
+        "marker": s.get("xcam_marker"), "auto_skip": st.get("auto_skip"),
+        "model": next((c.get("model") for c in bambu.configs() if c["name"] == name), None),
+    }
 
 
 @route("GET", "/api/bambu/camera", lock=False)

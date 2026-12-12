@@ -193,7 +193,7 @@ def _jobs():
     fails = {}
     try:
         rows = _db().execute("""SELECT q.id, q.printer, q.qty, q.error, COALESCE(p.name, 'Ürün') name FROM print_queue q
-                                LEFT JOIN products p ON p.id=q.product_id WHERE q.status='failed' AND q.finished_at>?""",
+                                LEFT JOIN products p ON p.id=q.product_id WHERE q.status='failed' AND q.finished_at>? AND COALESCE(q.error,'') NOT LIKE '%kapatıldı%'""",
                              (_now() - 12 * 3600,)).fetchall()
     except Exception:  # noqa
         rows = []
