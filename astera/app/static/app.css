@@ -6169,3 +6169,12 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
 .hz-bas { margin-top: auto; justify-content: center; }
 .hz-top .thumb.has { background-image: var(--img); background-color: var(--sheet-2); }
 .hz-dots i, .dzp-q em { background: var(--c, var(--line)); }
+/* renk eşleme: bir yuvaya birden çok renk */
+.cm-b { position: relative; }
+.cm-b[data-cmx] { cursor: pointer; }
+.cm-bx { display: none; position: absolute; inset: 0; place-items: center; border-radius: inherit; background: var(--bad); color: #fff; font-style: normal; font-size: 18px; font-weight: 800; }
+.cm-f:hover .cm-b[data-cmx] .cm-bx { display: grid; }
+@media (hover: none) { .cm-b[data-cmx]::after { content: "×"; position: absolute; top: -6px; right: -6px; width: 16px; height: 16px; border-radius: 50%; background: var(--bad); color: #fff; font-size: 12px; line-height: 16px; text-align: center; } }
+.cm-f.shared { border-color: color-mix(in srgb, var(--warn) 60%, var(--line)); border-style: dashed; }
+.cm-share { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--ink); font-size: 12.5px; line-height: 1.4; }
+.cm-share svg { width: 16px; height: 16px; color: var(--warn); flex: none; margin-top: 1px; }

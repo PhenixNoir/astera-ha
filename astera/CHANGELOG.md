@@ -1,5 +1,9 @@
 # Sürüm notları
 
+## 1.17.2
+- Renk eşleme: bir makaraya birden çok renk verilebilir (katman bazlı renk değişiminde makara elle değiştirilir); paylaşılan yuva için uyarı.
+- Eşlenen rengi kaldırma (rozetteki ×); elle yapılan eşleme, makaralar bilinmese de yazıcıya gönderilir.
+
 ## 1.17.1
 - Üretim → Hazır dosyalar: yalnız yazıcı dosyası yüklenmiş ürünler; adet düğmesiyle boştaki yazıcıda tek tıkla Bas penceresi.
 - Sipariş penceresinde ürüne sağ tık → "Hemen baskı ver".

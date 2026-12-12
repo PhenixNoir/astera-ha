@@ -11164,11 +11164,14 @@ function cmInit(printer, pid, filaments) {
 }
 const cmMissing = (printer) => { const c = CM[printer]; return c ? c.fil.filter((f) => c.map[f.slot] == null) : []; };
 const cmKnown = (printer) => cmTrays(printer).some((t) => t.color);
-function cmMapOut(printer) { const c = CM[printer]; if (!c || !cmKnown(printer)) return null; const o = {}; Object.entries(c.map).forEach(([k, v]) => { o[k] = v; }); return o; }
+function cmMapOut(printer) { const c = CM[printer]; if (!c || (!cmKnown(printer) && !c.touched)) return null; const o = {}; Object.entries(c.map).forEach(([k, v]) => { o[k] = v; }); return o; }
 function cmArt(printer) {
   const c = CM[printer], trays = cmTrays(printer), byTray = {};
-  Object.entries(c.map).forEach(([f, t]) => { byTray[t] = c.fil.find((x) => String(x.slot) === String(f)); });
-  const badge = (x, y, f) => f ? `<g class="cm-bdg"><rect x="${x - 30}" y="${y - 22}" width="60" height="42" rx="11" fill="#ECE8E1" stroke="${f.color || '#888'}" stroke-width="3"/><circle cx="${x - 11}" cy="${y - 1}" r="10" fill="${f.color || '#888'}" stroke="#17181B" stroke-width="1.5"/><text x="${x + 12}" y="${y + 7}" font-size="22" font-weight="800" text-anchor="middle" fill="#17181B" font-family="sans-serif">${f.slot}</text></g>` : '';
+  c.fil.forEach((f) => { const t = c.map[f.slot]; if (t != null) (byTray[t] ||= []).push(f); });
+  // yuva rozeti: o yuvaya verilen her renk için nokta + numara (birden çoksa yan yana, kesikli çerçeve = elle değişim)
+  const badge = (x, y, fs) => { if (!fs?.length) return ''; const w = 16 + fs.length * 44, x0 = x - w / 2, multi = fs.length > 1;
+    return `<g class="cm-bdg${multi ? ' multi' : ''}"><rect x="${x0}" y="${y - 22}" width="${w}" height="42" rx="11" fill="#ECE8E1" stroke="${multi ? '#E9A23B' : fs[0].color || '#888'}" stroke-width="3"${multi ? ' stroke-dasharray="6 4"' : ''}/>
+      ${fs.map((f, i) => { const cx = x0 + 8 + i * 44; return `<circle cx="${cx + 11}" cy="${y - 1}" r="10" fill="${f.color || '#888'}" stroke="#17181B" stroke-width="1.5"/><text x="${cx + 32}" y="${y + 7}" font-size="22" font-weight="800" text-anchor="middle" fill="#17181B" font-family="sans-serif">${f.slot}</text>`; }).join('')}</g>`; };
   if (cmLite(printer)) {
     const a = { colors: trays.map((t) => t.color), scene: {}, slot: null };
     const hit = [1, 2, 3, 4].map((i) => { const p = PA_LITE[i], t = trays[i - 1]; return `<g class="cm-tray${c.sel != null ? ' tgt' : ''}" data-tray="${t.tray}"><ellipse cx="${p.x}" cy="${p.y}" rx="${p.r * .95}" ry="${p.r + 6}" fill="transparent" stroke="${c.sel != null ? '#E9A23B' : 'transparent'}" stroke-width="4" stroke-dasharray="8 6"/>${badge(p.x, p.back ? p.y - p.r - 8 : p.y + p.r + 18, byTray[t.tray])}${t.color ? '' : `<text x="${p.x}" y="${p.y + 5}" class="pa-lbl" text-anchor="middle">?</text>`}</g>`; }).join('');
@@ -11183,23 +11186,32 @@ function cmArt(printer) {
 }
 function cmHTML(printer) {
   const c = CM[printer]; if (!c || !c.fil.length) return '';
-  const trays = cmTrays(printer), miss = cmMissing(printer), known = cmKnown(printer);
+  const trays = cmTrays(printer), miss = cmMissing(printer), known = cmKnown(printer), shared = cmShared(printer);
   return `<div class="cm" data-cm="${esc(printer)}">
     <div class="cm-art">${cmArt(printer)}</div>
-    <div class="cm-side"><div class="cm-lbl">Dosyadaki renkler <small>sürükleyip makaraya bırakın ya da dokunun</small></div>
+    <div class="cm-side"><div class="cm-lbl">Dosyadaki renkler <small>sürükleyip makaraya bırakın ya da dokunun · bir makaraya birden çok renk verilebilir</small></div>
       ${c.fil.map((f) => { const t = c.map[f.slot] != null ? trays.find((x) => x.tray === c.map[f.slot]) : null;
-        return `<button type="button" class="cm-f${c.sel === f.slot ? ' sel' : ''}${t ? '' : ' miss'}" data-cmf="${f.slot}"><span class="cdot" style="--c:${esc(f.color || '#888')}"></span><span class="t"><b>${f.slot}. ${esc(f.name)}</b><small>${esc(f.brand)}${f.g ? ` · ${f.g} g` : ''}</small></span><span class="cm-b">${t ? `${cmLite(printer) ? '' : t.unit ? `${t.unit + 1}·` : ''}${t.k + 1}` : '!'}</span></button>`; }).join('')}
+        const sh = t && shared.some((x) => x.tray === t.tray);
+        return `<button type="button" class="cm-f${c.sel === f.slot ? ' sel' : ''}${t ? '' : ' miss'}${sh ? ' shared' : ''}" data-cmf="${f.slot}"><span class="cdot" style="--c:${esc(f.color || '#888')}"></span><span class="t"><b>${f.slot}. ${esc(f.name)}</b><small>${esc(f.brand)}${f.g ? ` · ${f.g} g` : ''}</small></span><span class="cm-b"${t ? ` data-cmx="${f.slot}" title="Eşlemeyi kaldır"` : ''}>${t ? `${cmLite(printer) ? '' : t.unit ? `${t.unit + 1}·` : ''}${t.k + 1}<i class="cm-bx">×</i>` : '!'}</span></button>`; }).join('')}
+      ${shared.map((x) => { const t = trays.find((y) => y.tray === x.tray);
+        return `<p class="cm-share">${icon('alert')}<span><b>${cmLite(printer) ? '' : t?.unit ? `AMS ${t.unit + 1} · ` : ''}${(t?.k ?? 0) + 1}. yuvada ${x.fils.length} renk:</b> ${x.fils.map((f) => esc(f.name)).join(' → ')}. Sıra gelince makarayı elle değiştir; yazıcı kendiliğinden durmaz, dilimleyicide o katmana duraklatma ekli olmalı.</span></p>`; }).join('')}
       ${!known ? '<p class="cm-warn">Yuvalarda ne takılı bilinmiyor: makaraya dokunup kayıtlı makaralardan seçin. Seçilmezse dosyadaki sırayla basılır.</p>'
         : miss.length ? `<p class="cm-warn">${miss.map((f) => esc(f.name)).join(', ')} takılı değil: makaraya sürükleyin ya da takıp seçin. Eşlenmezse dosyadaki sırayla basılır.</p>` : '<p class="cm-ok">Tüm renkler eşlendi</p>'}
     </div></div>`;
 }
 function cmRedraw(printer) { const el = $(`[data-cm="${CSS.escape(printer)}"]`); if (el) el.outerHTML = cmHTML(printer); cmChanged(printer); }
 function cmChanged(printer) { if (typeof sdBtn === 'function' && SD) sdBtn(); if (NP?.send) npSendBtn(); }
+// Bir yuvaya birden çok renk verilebilir (katman bazlı renk değişiminde makara baskı sırasında elle değiştirilir)
 function cmAssign(printer, fslot, tray) {
   const c = CM[printer]; if (!c) return;
-  const other = Object.keys(c.map).find((k) => c.map[k] === tray && String(k) !== String(fslot));
-  if (other != null) { if (c.map[fslot] != null) c.map[other] = c.map[fslot]; else delete c.map[other]; }
   c.map[fslot] = tray; c.sel = null; c.touched = true; cmRedraw(printer);
+}
+function cmUnassign(printer, fslot) { const c = CM[printer]; if (!c) return; delete c.map[fslot]; c.sel = null; c.touched = true; cmRedraw(printer); }
+// aynı yuvayı paylaşan renkler: {tray: [fil, fil]}
+function cmShared(printer) {
+  const c = CM[printer], by = {}; if (!c) return [];
+  c.fil.forEach((f) => { const t = c.map[f.slot]; if (t != null) (by[t] ||= []).push(f); });
+  return Object.entries(by).filter(([, l]) => l.length > 1).map(([t, l]) => ({ tray: +t, fils: l }));
 }
 async function cmPickSpool(printer, tray, x, y) {
   const list = (S.spools || []).filter((s) => !s.archived && s.material !== 'Reçine' && s.material !== 'Resin').sort((a, b) => (a.color_name || '').localeCompare(b.color_name || '', 'tr'));
@@ -11210,8 +11222,10 @@ async function cmPickSpool(printer, tray, x, y) {
 // tıklama + sürükle-bırak (fare ve dokunmatik aynı yoldan: pointer olayları)
 function cmBind(root) {
   if (!root || root.dataset.cmb) return; root.dataset.cmb = '1';
-  let drag = null;
+  let drag = null, skip = false;
   root.addEventListener('pointerdown', (e) => {
+    const x = e.target.closest('[data-cmx]');
+    if (x && e.button === 0) { e.preventDefault(); e.stopPropagation(); skip = true; cmUnassign(x.closest('[data-cm]').dataset.cm, x.dataset.cmx); return; }
     const f = e.target.closest('[data-cmf]'); if (!f || e.button > 0) return;
     const pr = f.closest('[data-cm]').dataset.cm;
     drag = { pr, slot: f.dataset.cmf, x: e.clientX, y: e.clientY, el: f, ghost: null, moved: false };
@@ -11240,6 +11254,7 @@ function cmBind(root) {
   };
   root.addEventListener('pointerup', end); root.addEventListener('pointercancel', end);
   root.addEventListener('click', (e) => {
+    if (skip) { skip = false; return; }
     const f = e.target.closest('[data-cmf]'), t = e.target.closest('[data-tray]');
     if (f) { if (f.dataset.noclick) return; const pr = f.closest('[data-cm]').dataset.cm, c = CM[pr]; c.sel = c.sel === f.dataset.cmf ? null : f.dataset.cmf; cmRedraw(pr); return; }
     if (t) { const pr = t.closest('[data-cm]').dataset.cm, c = CM[pr]; if (c.sel != null) cmAssign(pr, c.sel, +t.dataset.tray); else cmPickSpool(pr, +t.dataset.tray, e.clientX, e.clientY); }
