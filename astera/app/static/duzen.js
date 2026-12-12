@@ -1,0 +1,436 @@
+'use strict';
+// ================================================================== YENİ DÜZEN (1.17)
+// Bugün (günün akışı + yapılacaklar), Üretim panosu (yazıcı şeritleri, sürükle-bırak), Gelen kutusu,
+// ürün çekmecesi, sade mod ve komut çubuğu eklentileri. app.js'teki yardımcıları kullanır; app.js'ten sonra yüklenir.
+
+const DZ = { drag: null, timer: null };
+
+// ---------------------------------------------------------------- yazıcı şeritleri
+// Bir yazıcının günü: çalışan iş, kuyruktaki tablalar, plan önerileri, boş saatler.
+function dzPrinterNames() {
+  const a = (S.settings?.printers || []).map((p) => p.name), b = (S.plan?.printers || []).map((p) => p.name);
+  return [...new Set([...a, ...b])].filter(Boolean);
+}
+const dzIsBambu = (name) => (S.settings?.printers || []).some((p) => p.name === name && p.bambu_ip);
+function dzLanes() {
+  const t = nowS(), pq = Object.fromEntries((S.pq?.printers || []).map((p) => [p.name, p]));
+  return dzPrinterNames().map((name) => {
+    const blocks = [];
+    const jobs = (S.jobs || []).filter((j) => j.status === 'printing' && j.printer === name);
+    let free = t;
+    jobs.forEach((j) => {
+      const due = j.ends_at <= t;
+      blocks.push({ k: due ? 'due' : 'live', a: Math.min(j.started_at || t, t), b: due ? t + 20 * 60 : j.ends_at, label: `${j.product_name || 'Baskı'} ×${j.quantity}`,
+        sub: due ? 'sonuç bekliyor' : `${fmtClock(j.ends_at)}'de biter`, job: j.id, p: j.started_at && j.ends_at > j.started_at ? Math.max(0, Math.min(1, (t - j.started_at) / (j.ends_at - j.started_at))) : 0 });
+      free = Math.max(free, due ? t : j.ends_at);
+    });
+    const q = pq[name];
+    (q?.waiting || []).forEach((x, i) => {
+      const m = Math.max(10, x.minutes || 60);
+      blocks.push({ k: 'q', a: free, b: free + m * 60, label: `${x.product_name || 'Tabla'} ×${x.qty}`, sub: i === 0 && q.free ? 'tabla boşsa başlat' : 'kuyrukta', qid: x.id, first: i === 0 && q.free });
+      free += m * 60;
+    });
+    const its = (S.plan?.items || []).filter((it) => it.printer === name && it.start);
+    const shift = its.length ? Math.max(0, free - its[0].start) : 0;
+    if (!jobs.length && !(q?.waiting || []).length) {
+      const until = its.length ? its[0].start + shift : t + 3 * 3600;
+      if (until - t > 10 * 60) blocks.push({ k: 'gap', a: t, b: until, label: 'boş', sub: its.length ? `öneri: ${its[0].name}` : 'iş yok', key: its[0]?.key });
+    }
+    its.slice(0, 10).forEach((it) => blocks.push({ k: 'plan', kind: it.kind, a: it.start + shift, b: it.end + shift, label: `${it.name} ×${it.qty}`, sub: PLAN_KIND[it.kind]?.[0] || '', key: it.key }));
+    const live = q || {};
+    return { name, blocks, online: live.online, state: live.state, free: live.free, bed: live.bed_full, idle: !jobs.length };
+  });
+}
+// t0..t1 arası şeritler. marks: [{t, label, cls}] bütün şeritleri kesen dikey çizgiler
+function dzLanesHTML(lanes, t0, t1, opts = {}) {
+  const T = t1 - t0, X = (x) => Math.max(0, Math.min(100, (x - t0) / T * 100)), t = nowS();
+  const step = T > 18 * 3600 ? 3 * 3600 : 2 * 3600, ticks = [];
+  for (let x = Math.ceil(t0 / step) * step; x <= t1; x += step) ticks.push(x);
+  const nights = [-1, 0, 1].map((k) => { const f = dayAt(t0 + k * 86400, S.settings?.sleep_from || '00:30'); let e = dayAt(f, S.settings?.sleep_to || '08:30'); if (e <= f) e += 86400; return [f, e]; })
+    .filter(([f, e]) => e > t0 && f < t1);
+  const blk = (b, i) => {
+    const L = X(b.a), R = X(Math.max(b.b, b.a + 60)); if (R - L <= 0.15) return '';
+    const act = b.job ? `data-act="tl-job" data-id="${b.job}"` : b.k === 'q' ? (b.first ? `data-act="dz-qsend" data-id="${b.qid}"` : 'data-act="dz-go" data-href="#/kuyruk"') : b.key ? `data-act="dz-plan" data-key="${esc(b.key)}" data-pr="${esc(b.pr || '')}"` : '';
+    return `<button type="button" class="dz-b k-${b.k}${b.kind ? ' pk-' + b.kind : ''}" style="left:${L}%;width:${R - L}%;--i:${i}${b.p ? `;--p:${(b.p * 100).toFixed(1)}%` : ''}" ${act} title="${esc(`${b.label} · ${fmtClock(b.a)} → ${fmtClock(b.b)}${b.sub ? ' · ' + b.sub : ''}`)}"><b>${esc(b.label)}</b>${b.sub ? `<small>${esc(b.sub)}</small>` : ''}</button>`;
+  };
+  const st = (l) => !dzIsBambu(l.name) ? '' : l.online === false ? '<small class="bad-text">çevrimdışı</small>' : l.bed ? '<small class="warn-text">tabla dolu</small>' : l.idle ? '<small class="ok-text">boşta</small>' : '<small class="muted">basıyor</small>';
+  return `<div class="dz-lanes${opts.drop ? ' can-drop' : ''}" style="--lw:${opts.lw || 150}px">
+    <div class="dz-ax"><span></span><div>${ticks.map((x) => `<small style="left:${X(x)}%">${fmtClock(x)}</small>`).join('')}</div></div>
+    ${lanes.map((l, li) => `<div class="dz-lane" style="--r:${li}"><span class="dz-ln">${printerThumb(l.name, 'xs')}<span><b>${esc(l.name)}</b>${st(l)}</span></span>
+      <div class="dz-trk" data-drop-pr="${esc(l.name)}">${nights.map(([f, e]) => `<i class="dz-night" style="left:${X(f)}%;width:${X(e) - X(f)}%"></i>`).join('')}
+        ${l.blocks.map((b, i) => blk({ ...b, pr: l.name }, i)).join('')}<i class="dz-now" style="left:${X(t)}%"></i></div></div>`).join('')}
+    <div class="dz-marks">${(opts.marks || []).filter((m) => m.t > t0 && m.t < t1).map((m) => `<i class="dz-mk ${m.cls || ''}" style="left:${X(m.t)}%"><span>${esc(m.label)}</span></i>`).join('')}</div>
+  </div>`;
+}
+// plan / öneri bloğundan baskı başlat: Bambu + dosyası varsa Bas penceresi (renk eşlemesiyle), yoksa Yeni baskı
+function dzStart(it, printer) {
+  if (!it) return;
+  const pr = printer || it.printer, p = it.product_id ? productById(it.product_id) : null;
+  if (p && hasPlates(p) && dzIsBambu(pr)) return openSend(p.id, { printer: pr, qty: it.qty });
+  return planStart({ pid: it.product_id, oid: it.order_id, printer: pr, qty: it.qty });
+}
+const dzPlanItem = (key) => (S.plan?.items || []).find((x) => x.key === key);
+async function dzQSend(qid) {
+  const w = (S.pq?.printers || []).flatMap((p) => (p.waiting || []).map((x) => ({ ...x, pr: p.name }))).find((x) => x.id === qid);
+  if (!confirm(`${w?.pr || 'Yazıcı'}: tabla boş mu? ${w ? `${w.product_name} ×${w.qty} gönderilecek.` : ''}`)) return;
+  try { await api('POST', `/api/pq/${qid}/send`, { empty: true }); toast(`${w?.pr || 'Yazıcı'}: tabla gönderildi`); ldStale('jobs'); await Promise.all([pqLoad(), loadJobs()]); loadNotifs(); render({ quiet: true }); } catch (e) { fail(e); }
+}
+Object.assign(ACTIONS, {
+  'dz-plan': (el) => dzStart(dzPlanItem(el.dataset.key), el.dataset.pr || undefined),
+  'dz-qsend': (el) => dzQSend(+el.dataset.id),
+  'dz-go': (el) => { location.hash = el.dataset.href; },
+});
+
+// ---------------------------------------------------------------- canlı tazeleme (Bugün / Üretim / sade)
+function dzLive(r, ms = 15000) {
+  clearInterval(DZ.timer);
+  DZ.timer = setInterval(async () => {
+    if (route() !== r) return clearInterval(DZ.timer);
+    if (document.hidden || $('#modal-root .modal') || DZ.drag || $('#drw:not(.out)')) return;
+    try { ldStale('jobs', 'plan'); await PAGES[r].load(); if (route() === r) render({ quiet: true, noload: true }); } catch { /* sessiz */ }
+  }, ms);
+}
+
+// ---------------------------------------------------------------- BUGÜN
+// Bildirimlerin "yap" düğmesi: anahtara göre kısa fiil
+function dzActLabel(n) {
+  const k = String(n.key || ''), a = n.action || {};
+  if (a.t === 'pqsend') return 'Tabla boş · başlat';
+  const map = [['tynew', 'Siparişler'], ['tysoon', 'Paketle'], ['tylate', 'Paketle'], ['tyship', 'Kargola'], ['tyum', 'Eşleştir'], ['bb:', 'Fiyata bak'], ['qna:', 'Cevapla'], ['claim:', 'İadeye bak'],
+    ['rev:', 'Yoruma bak'], ['low:', 'Planla'], ['spool:', 'Makara'], ['job:', 'Sonuç gir'], ['pe:', 'Aç'], ['perr:', 'Aç'], ['pa:', 'Aç'], ['poff:', 'Ayarlar'], ['pqf:', 'Kuyruk'],
+    ['idle:', 'Bas'], ['maint:', 'Bakım'], ['tmext:', 'Terminler'], ['cord:', 'Siparişe git'], ['todo:', 'Aç'], ['pack:', 'Ambalaj'], ['day:', 'Aç'], ['update:', 'Güncelle'], ['week:', 'Özete bak'], ['sf:', 'Aç']];
+  const hit = map.find(([p]) => k.startsWith(p));
+  return hit ? hit[1] : 'Aç';
+}
+const DZ_LV = { bad: 0, warn: 1, info: 2, ok: 3 };
+function dzTodo() {
+  const hk = U('nf.hide') || [];
+  return (S.notif?.items || []).filter((n) => !n.resolved_at && !hk.includes(n.kind))
+    .sort((a, b) => (b.action?.t === 'pqsend') - (a.action?.t === 'pqsend') || (DZ_LV[a.level] ?? 2) - (DZ_LV[b.level] ?? 2) || (b.updated_at || b.created_at || 0) - (a.updated_at || a.created_at || 0));
+}
+function dzTodoHTML(list, max = 14) {
+  if (!list.length) return `<div class="panel dz-calm"><b>Bekleyen iş yok</b><span class="muted">Yeni bir şey çıkınca burada belirir.</span></div>`;
+  const ic = (n) => (NOTIF_KIND[n.kind] || ['bell'])[0];
+  return list.slice(0, max).map((n, i) => `<div class="dz-act lv-${esc(n.level || 'info')}" data-dzn="${n.id}" style="--i:${Math.min(i, 12)}">
+      <span class="dz-ai">${icon(ic(n))}</span>
+      <div class="dz-at"><b>${esc(n.title || '')}</b>${n.body ? `<small>${esc(n.body)}</small>` : ''}</div>
+      <span class="dz-tm">${fmtWhen(n.updated_at || n.created_at)}</span>
+      <div class="dz-ab"><button type="button" class="icon-btn" data-act="dz-nx" data-id="${n.id}" title="Kapat" aria-label="Kapat">${icon('x')}</button>
+        <button type="button" class="btn btn-sm${n.level === 'bad' || n.action?.t === 'pqsend' ? ' btn-primary' : ''}" data-act="dz-nrun" data-id="${n.id}">${esc(dzActLabel(n))}</button></div></div>`).join('')
+    + (list.length > max ? `<button type="button" class="btn btn-ghost btn-sm dz-more" data-act="dz-nall">${list.length - max} bildirim daha</button>` : '');
+}
+Object.assign(ACTIONS, {
+  'dz-nrun': (el) => { const n = S.notif?.items.find((x) => x.id === +el.dataset.id); if (n) nfRun(n).then(() => { if (route() === 'bugun' && n.action?.t !== 'pqsend') dzTodoFill(); }); },
+  'dz-nx': (el) => {
+    const n = S.notif?.items.find((x) => x.id === +el.dataset.id); if (!n) return;
+    const row = el.closest('.dz-act'); row?.classList.add('gone');
+    n.resolved_at = nowS(); n.resolved_by = 'user'; renderNotifs(); renderNav();
+    api('POST', `/api/notifications/${n.id}/resolve`).catch(() => {});
+    setTimeout(dzTodoFill, REDUCED() ? 0 : 320);
+  },
+  'dz-nall': () => notifOpen(true),
+});
+function dzTodoFill() { const box = $('#dz-todo'); if (box) { const l = dzTodo(); box.innerHTML = dzTodoHTML(l); const c = $('#dz-todo-n'); if (c) c.textContent = l.length; } }
+function dzMiniPrinters(lanes) {
+  const t = nowS();
+  return lanes.map((l) => {
+    const live = l.blocks.find((b) => b.k === 'live' || b.k === 'due'), sug = l.blocks.find((b) => b.k === 'gap' && b.key), wq = l.blocks.find((b) => b.k === 'q' && b.first);
+    const p = live ? (live.k === 'due' ? 100 : Math.round((live.p || 0) * 100)) : 0, R = 18, C = 2 * Math.PI * R;
+    const ring = `<span class="dz-ring"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="${R}"/><circle class="v${live ? '' : ' idle'}" cx="22" cy="22" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - p / 100)}"/></svg><b>${live ? (live.k === 'due' ? '✓' : `%${p}`) : 'boş'}</b></span>`;
+    const line = live ? `<small>${esc(live.label)}</small><small class="muted">${live.k === 'due' ? 'bitti · sonucu gir' : `${fmtDur((live.b - t) / 60)} · biter ${fmtClock(live.b)}`}</small>`
+      : wq ? `<small class="warn-text">sıradaki: ${esc(wq.label)}</small>` : sug ? `<small class="ok-text">öneri: ${esc(sug.sub.replace(/^öneri: /, ''))}</small>` : '<small class="muted">iş yok</small>';
+    const btn = live?.k === 'due' ? `<button type="button" class="btn btn-sm" data-act="tl-job" data-id="${live.job}">Sonuç</button>`
+      : wq ? `<button type="button" class="btn btn-sm btn-primary" data-act="dz-qsend" data-id="${wq.qid}">Başlat</button>`
+      : !live && sug ? `<button type="button" class="btn btn-sm btn-primary" data-act="dz-plan" data-key="${esc(sug.key)}" data-pr="${esc(l.name)}">Bas</button>` : '';
+    return `<div class="dz-mp">${ring}<div class="dz-mpt"><b>${esc(l.name)}</b>${line}</div>${btn}</div>`;
+  }).join('');
+}
+PAGES.bugun = {
+  title: () => 'Bugün',
+  async load() {
+    await Promise.all([loadJobs(), loadPlan().catch(() => null), pqLoad().catch(() => {}), S.notif ? null : loadNotifs(),
+      loadOnce('morning', 20000, async () => { S.mor = await api('GET', '/api/morning'); }).catch(() => {})]);
+  },
+  after() { dzLive('bugun'); },
+  html() {
+    const t = nowS(), m = S.mor || {}, lanes = dzLanes(), todo = dzTodo();
+    const cut = S.settings?.ship_cutoff, cutT = cut ? dayAt(t, cut) : null;
+    const busy = lanes.filter((l) => !l.idle).length, plan = S.plan?.items || [];
+    const left = cutT && cutT > t ? fmtDur((cutT - t) / 60) : null;
+    const tile = (cls, href, k, v, s, extra = '') => `<a class="panel dz-tile ${cls}" href="${href}"><small>${k}</small><b class="num">${v}</b><span>${s}</span>${extra}</a>`;
+    const dayPct = cutT ? Math.max(0, Math.min(100, (1 - (cutT - t) / (10 * 3600)) * 100)) : 0;
+    const strip = `<div class="dz-strip">
+      ${tile('cut', '#/siparisler?src=ty', 'Kargo çıkışı', cut || '—', !cut ? 'Trendyol saati' : left ? `${left} kaldı` : 'bugünkü çıkış geçti', cut ? `<i class="dz-bar" style="width:${dayPct}%"></i>` : '')}
+      ${tile(m.orders_today ? 'hot' : '', '#/siparisler?src=ty', 'Bugün çıkacak', m.orders_today ?? '–', m.orders_today ? `${m.orders_urgent || 0} acil · ${m.orders_open || 0} açık` : 'bugün çıkacak paket yok')}
+      ${tile('', '#/uretim', 'Yazıcılar', `${busy}<small>/${lanes.length}</small>`, lanes.length ? `${lanes.length - busy} boşta` : 'makine yok')}
+      ${tile(plan.length ? 'warn' : '', '#/uretim', 'Basılmalı', plan.length, plan.length ? `${plan.filter((x) => x.kind === 'ty' || x.kind === 'order').length} sipariş · ${plan.filter((x) => x.kind === 'min').length} stok açığı` : 'hepsi yetiyor')}
+    </div>`;
+    const t0 = Math.floor((t - 2 * 3600) / 3600) * 3600, t1 = t0 + 16 * 3600;
+    const marks = [];
+    if (cutT && m.orders_today) marks.push({ t: cutT, label: `Kargo ${cut} · ${m.orders_today} paket`, cls: 'bad' });
+    plan.filter((x) => x.deadline && (x.kind === 'order' || x.kind === 'ty')).slice(0, 4).forEach((x) => marks.push({ t: x.deadline, label: `${x.name.split(' — ')[0]} termini`, cls: 'blue' }));
+    const tl = lanes.length ? `<section class="panel dz-day"><div class="panel-h"><h2>Günün akışı</h2><small class="muted">${fmtClock(t0)} – ${fmtClock(t1)} · kırmızı çizgi şu an, taralı alan uyku</small></div>
+      <div class="panel-b">${dzLanesHTML(lanes, t0, t1, { marks, lw: 140 })}</div></section>` : '';
+    return `${strip}${tl}<div class="dz-grid">
+      <section class="dz-todo-w"><div class="dz-h"><h2>Yapılacaklar <span class="dz-n" id="dz-todo-n">${todo.length}</span></h2><small class="muted">önem sırasına göre · bildirimlerin hepsi burada</small></div>
+        <div id="dz-todo">${dzTodoHTML(todo, matchMedia('(max-width: 760px)').matches ? 6 : 14)}</div></section>
+      <aside class="panel dz-side"><div class="panel-h"><h2>Yazıcılar</h2><a class="muted" href="#/yazicilar" style="font-size:13px">ayrıntı</a></div><div class="panel-b">${dzMiniPrinters(lanes) || '<p class="muted">Makine eklenmemiş.</p>'}</div>
+        <div class="dz-side-f"><a class="btn btn-ghost btn-sm" href="#/">${icon('home')} Pano</a><button type="button" class="btn btn-ghost btn-sm" data-act="dz-sade">${icon('sun')} Sade mod</button></div></aside>
+    </div>`;
+  },
+};
+
+// ---------------------------------------------------------------- ÜRETİM PANOSU (yazıcı şeritleri)
+function dzNeedHTML(items) {
+  if (!items.length) return '<p class="muted" style="padding:4px 6px">Basılması gereken bir şey yok.</p>';
+  return items.map((it, i) => {
+    const p = it.product_id ? productById(it.product_id) : null, [kl, kc] = PLAN_KIND[it.kind] || ['', 'mute'];
+    return `<div class="dz-need" data-dzk="${esc(it.key)}" style="--i:${Math.min(i, 14)}">${miniThumb(it.thumbnail || p?.thumbnail || '')}
+      <div class="grow"><b>${esc(it.name)} <span class="muted">×${it.qty}</span></b><small><span class="tag tag-${kc}">${kl}</span> ${it.minutes ? fmtDur(it.minutes) : ''}${it.deadline && (it.kind === 'ty' || it.kind === 'order') ? ' · ' + dlChip(it.deadline) : ''}</small>
+      ${it.printer ? `<small class="muted">öneri: ${esc(it.printer)}${it.start ? ` · ${it.start <= nowS() + 60 ? 'şimdi' : fmtClock(it.start)}` : ''}</small>` : ''}</div>
+      <button type="button" class="btn btn-sm" data-act="dz-plan" data-key="${esc(it.key)}" title="Önerilen yazıcıda bas">${icon('send')} Bas</button></div>`;
+  }).join('');
+}
+PAGES.uretim = {
+  title: () => 'Üretim',
+  async load() { await Promise.all([loadJobs(), loadPlan(), pqLoad().catch(() => {}), S.products.length ? null : loadProducts(), S.notif ? null : loadNotifs()]); },
+  after() { dzDragBind(); dzLive('uretim', 20000); const sc = $('.dz-scroll'); if (sc && !sc.dataset.done) { sc.dataset.done = 1; } },
+  html() {
+    const t = nowS(), lanes = dzLanes(), items = S.plan?.items || [];
+    // kuyruk yükü: çalışan işlerin kalanı + kuyruktaki tablalar + plandaki işler (makine başına ortalama)
+    const mins = lanes.reduce((a, l) => a + l.blocks.filter((b) => b.k !== 'gap').reduce((s, b) => s + Math.max(0, b.b - Math.max(b.a, t)) / 60, 0), 0);
+    const per = lanes.length ? mins / lanes.length : 0, idle = lanes.filter((l) => l.idle).length;
+    const t0 = Math.floor((t - 3600) / 3600) * 3600, t1 = t0 + 26 * 3600;
+    const marks = [];
+    const cut = S.settings?.ship_cutoff; if (cut && S.mor?.orders_today) marks.push({ t: dayAt(t, cut), label: `Kargo ${cut}`, cls: 'bad' });
+    return `<div class="dz-load panel"><div><small>Toplam iş</small><b class="num">${fmtDur(mins)}</b></div><div><small>Makine başına</small><b class="num">${fmtDur(per)}</b></div>
+        <div><small>Boşta</small><b class="num ${idle ? 'ok-text' : ''}">${idle}<small>/${lanes.length}</small></b></div><div><small>Basılmalı</small><b class="num">${items.length}</b></div>
+        <span class="spacer"></span><a class="btn btn-ghost btn-sm" href="#/plan">${icon('plan')} Ayrıntılı plan</a><a class="btn btn-ghost btn-sm" href="#/kuyruk">${icon('send')} Kuyruk</a></div>
+      <div class="dz-prod">
+        <section class="panel dz-needs" data-col="need"><div class="panel-h"><h2>Basılmalı <span class="dz-n">${items.length}</span></h2></div>
+          <div class="panel-b">${dzNeedHTML(items)}<p class="muted dz-tip">Bir kartı sağdaki yazıcı şeridine sürükle: Bas penceresi o yazıcıyla açılır. Stok en az sınırın altına inen ürün buraya kendiliğinden düşer.</p></div></section>
+        <section class="panel dz-lanes-w"><div class="panel-h"><h2>Yazıcıların günü</h2><small class="muted">dolu: basıyor · kesikli: kuyrukta · açık renk: plan önerisi · yeşil taralı: boş</small></div>
+          <div class="panel-b dz-scroll">${lanes.length ? dzLanesHTML(lanes, t0, t1, { drop: true, marks, lw: 150 }) : '<p class="muted">Makine eklenmemiş: Atölye → Makineler.</p>'}</div></section>
+      </div>`;
+  },
+};
+// Basılmalı kartını yazıcı şeridine sürükle (fare ve dokunma). Kısa dokunuş sürükleme sayılmaz.
+function dzDragBind() {
+  $$('.dz-need[data-dzk]').forEach((el) => {
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button || e.target.closest('button, a')) return;
+      const r = el.getBoundingClientRect();
+      DZ.drag = { key: el.dataset.dzk, el, x0: e.clientX, y0: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, ghost: null, moved: false };
+    });
+  });
+}
+const dzDropAt = (x, y) => document.elementFromPoint(x, y)?.closest('[data-drop-pr]');
+addEventListener('pointermove', (e) => {
+  const d = DZ.drag; if (!d) return;
+  if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 7) return;
+  e.preventDefault();
+  if (!d.moved) {
+    d.moved = true;
+    const g = d.el.cloneNode(true); g.classList.add('dz-ghost'); d.el.classList.add('dz-dragging'); g.style.width = d.el.offsetWidth + 'px'; document.body.appendChild(g); d.ghost = g;
+    document.body.classList.add('dz-drag-on');
+  }
+  d.ghost.style.left = e.clientX - d.dx + 'px'; d.ghost.style.top = e.clientY - d.dy + 'px';
+  $$('.dz-trk.over').forEach((x) => x.classList.remove('over'));
+  dzDropAt(e.clientX, e.clientY)?.classList.add('over');
+}, { passive: false });
+function dzDragEnd(e) {
+  const d = DZ.drag; if (!d) return; DZ.drag = null;
+  d.ghost?.remove(); d.el.classList.remove('dz-dragging'); document.body.classList.remove('dz-drag-on'); $$('.dz-trk.over').forEach((x) => x.classList.remove('over'));
+  if (!d.moved || e.type === 'pointercancel') return;
+  const tg = dzDropAt(e.clientX, e.clientY); if (!tg) return;
+  dzStart(dzPlanItem(d.key), tg.dataset.dropPr);
+}
+addEventListener('pointerup', dzDragEnd);
+addEventListener('pointercancel', dzDragEnd);
+
+// ---------------------------------------------------------------- GELEN KUTUSU (soru + iade + yorum)
+PAGES.gelen = {
+  title: () => 'Gelen kutusu',
+  async load() {
+    if (!S.settings?.ty_seller_id) return;
+    const [q, c, r] = await Promise.all([api('GET', '/api/questions?tab=wait').catch(() => null), api('GET', '/api/claims?tab=action').catch(() => null), api('GET', '/api/reviews').catch(() => null)]);
+    if (q) { S.qs = q; S.qTab = 'wait'; } if (c) { S.claims = c; S.clTab = 'action'; } if (r) S.rev = r;
+    if (!S.qTpl) api('GET', '/api/qna/templates').then((x) => { S.qTpl = x.items; }).catch(() => { S.qTpl = []; });
+  },
+  after() { drawerSync?.(); },
+  html() {
+    if (!S.settings?.ty_seller_id) return `<div class="empty panel"><h3>Trendyol bağlı değil</h3><p>Sorular, iadeler ve yorumlar Trendyol'dan gelir. Önce Satış sayfasından bağlantıyı kur.</p><a class="btn btn-primary" href="#/satis">Trendyol ayarları</a></div>`;
+    const f = S.gelF || 'all';
+    const qs = (S.qs?.items || []).filter((x) => x.status === 'WAITING_FOR_ANSWER'), cls = S.claims?.items || [];
+    const rv = (S.rev?.items || []).filter((x) => x.ours && (!x.seen || x.rate <= 3)).slice(0, 20);
+    const all = [...qs.map((x) => ({ k: 'q', t: x.created || 0, x })), ...cls.map((x) => ({ k: 'c', t: x.claim_date || 0, x })), ...rv.map((x) => ({ k: 'r', t: x.created || 0, x }))].sort((a, b) => b.t - a.t);
+    const pass = (it) => f === 'all' || it.k === f;
+    const chip = (k, l, n, cls = '') => `<button type="button" class="${f === k ? 'on' : ''}" data-act="gel-f" data-v="${k}">${l}${n ? ` <span class="${cls}">${n}</span>` : ''}</button>`;
+    const revRow = (r) => { const p = r.product_id ? productById(r.product_id) : null;
+      return `<div class="dr-row gel-rv${r.rate <= 3 ? ' low' : ''}">${miniThumb(p?.thumbnail || '')}<span class="grow"><b>${starsHTML(r.rate)} ${esc(p?.name || r.product_title || 'Ürün')}</b><small class="muted">${esc(r.comment || '(yalnız puan)')}</small></span>
+        <span class="dr-row-end">${r.seen ? '' : '<span class="tag tag-ok">yeni</span>'}<small class="faint">${esc(r.user || '')} · ${r.created ? fmtWhen(r.created) : ''}</small></span></div>`; };
+    const list = all.filter(pass);
+    return `<div class="toolbar gel-tools"><div class="seg">${chip('all', 'Tümü', all.length)}${chip('q', 'Soru', qs.length)}${chip('c', 'İade', cls.length, cls.length ? 'bad-text' : '')}${chip('r', 'Yorum', rv.length)}</div>
+        <span class="spacer"></span><a class="btn btn-ghost btn-sm" href="#/sorular">Tüm sorular</a><a class="btn btn-ghost btn-sm" href="#/iadeler">Tüm iadeler</a><a class="btn btn-ghost btn-sm" href="#/yorumlar">Tüm yorumlar</a></div>
+      ${list.length ? `<div class="panel gel-list"><div class="panel-b dr-list">${list.map((it) => it.k === 'q' ? qRow(it.x) : it.k === 'c' ? claimRow(it.x) : revRow(it.x)).join('')}</div></div>`
+        : `<div class="empty panel"><h3>Gelen kutusu boş</h3><p>Cevap bekleyen soru, işlem bekleyen iade ya da yeni yorum yok.</p></div>`}
+      <p class="muted" style="font-size:13px">Soru ya da iadeye tıklayınca ayrıntısı ve cevap alanı sağdan açılır; ↑ ↓ ile gezersin.</p>`;
+  },
+};
+ACTIONS['gel-f'] = (el) => { S.gelF = el.dataset.v; render({ quiet: true, noload: true }); };
+
+// ---------------------------------------------------------------- ÜRÜN ÇEKMECESİ
+const DZP = { cache: {} };
+DRAWER_KINDS.prod = {
+  rows: () => $$('.pcard[data-pid]'), keyOf: (r) => r.dataset.pid, item: (k) => productById(+k), label: 'Ürün',
+  head(p) {
+    return `<div class="drw-t"><span class="drw-no">${esc(p.name)}</span></div>
+      <div class="drw-who dzp-who">${p.category ? `<span class="tag tag-mute">${esc(p.category)}</span>` : ''}<span class="tag tag-${p.print_type}">${p.print_type}</span>${stockClass(p) ? '<span class="tag tag-warn">stok açığı</span>' : ''}</div>`;
+  },
+  body(p) { return `<div class="dzp" data-dzp="${p.id}">${dzpHTML(p, DZP.cache[p.id])}</div>`; },
+  foot(p) {
+    return `<a class="btn btn-ghost btn-sm" href="#/urun?id=${p.id}">${icon('expand')} Tam sayfa</a><button type="button" class="btn btn-ghost btn-sm" data-act="edit-product" data-id="${p.id}">${icon('edit')} Düzenle</button>
+      <span class="spacer"></span>${hasPlates(p) ? `<button type="button" class="btn btn-primary btn-sm" data-act="dzp-send" data-id="${p.id}">${icon('send')} Hemen baskı ver</button>` : `<button type="button" class="btn btn-primary btn-sm" data-act="print-product" data-id="${p.id}">${icon('layers')} Bas</button>`}`;
+  },
+  bind(root) {
+    const id = +root.querySelector('[data-dzp]')?.dataset.dzp; if (!id) return;
+    Promise.all([api('GET', `/api/products/${id}/detail`), api('GET', `/api/products/${id}/plates`).catch(() => ({ plates: [] })), S.profit ? null : loadProfit().catch(() => null)])
+      .then(([d, pl]) => { DZP.cache[id] = { d, plates: pl.plates || [] }; const box = $(`#drw [data-dzp="${id}"]`); if (box) box.innerHTML = dzpHTML(productById(id) || d.product, DZP.cache[id]); })
+      .catch(() => { const box = $(`#drw [data-dzp="${id}"]`); if (box) box.innerHTML = '<p class="muted">Ayrıntılar okunamadı.</p>'; });
+  },
+};
+function dzpSpark(weeks) {
+  const v = (weeks || []).map((w) => w.sold || 0); if (!v.length) return '';
+  const w = 300, h = 64, mx = Math.max(1, ...v), pts = v.map((y, i) => [i / Math.max(1, v.length - 1) * w, h - 6 - y / mx * (h - 16)]);
+  const dd = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' ');
+  return `<svg class="dzp-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><path class="a" d="${dd} L${w} ${h} L0 ${h}Z"/><path class="l" d="${dd}"/></svg>
+    <div class="dzp-wk"><span>${esc(weeks[0].label)}</span><span>bu hafta</span></div>`;
+}
+function dzpHTML(p, c) {
+  const fc = stockForecast(p);
+  const stock = `<section class="dzp-sec dzp-stock"><div><b class="num ${stockClass(p) ? 'warn-text' : ''}" data-dzp-st>${p.stock}</b><span>stokta${p.min_stock ? ` · en az ${p.min_stock}` : ''}${p.in_production ? ` · <span class="inprod">+${p.in_production} baskıda</span>` : ''}</span></div>
+    <div class="qbtns"><button class="minus" data-act="dzp-stock" data-id="${p.id}" data-d="-1" aria-label="Stoktan 1 düş">${icon('minus')}</button><button data-act="dzp-stock" data-id="${p.id}" data-d="1" aria-label="Stoğa 1 ekle">${icon('plus')}</button></div></section>`;
+  if (!c) return `${stock}<div class="dzp-skel"><i></i><i></i><i></i></div>`;
+  const { d, plates } = c, st = d.stats || {}, ty = d.ty, bb = d.buybox;
+  const daily = st.sold_30 / 30, daysLeft = daily > 0 ? Math.floor(p.stock / daily) : null;
+  const sales = `<section class="dzp-sec"><h4>Satış</h4><div class="dzp-kv3"><div><b>${st.sold_7 ?? 0}</b><small>7 gün</small></div><div><b>${st.sold_30 ?? 0}</b><small>30 gün</small></div><div><b class="${daysLeft != null && daysLeft < 7 ? 'bad-text' : ''}">${daysLeft == null ? '–' : daysLeft > 365 ? '365+' : daysLeft}</b><small>gün yeter</small></div></div>${dzpSpark(d.weeks)}
+    ${fc.suggested != null && fc.suggested !== (p.min_stock || 0) ? `<p class="dzp-note">${icon('chart')} Önerilen en az stok <b>${fc.suggested}</b> <button type="button" class="linkish" data-act="pd-min" data-id="${p.id}" data-v="${fc.suggested}">uygula</button></p>` : ''}</section>`;
+  const byM = {}; plates.forEach((x) => { (byM[x.model] ||= []).push(x); });
+  const files = `<section class="dzp-sec"><h4>Baskı dosyaları</h4>${plates.length ? Object.entries(byM).map(([m, xs]) => `<div class="dzp-plt"><b>${esc(m)}</b>${xs.sort((a, b) => a.qty - b.qty).map((x) => `<span class="dzp-q" title="${esc(`${x.orig_name || ''} · ${fmtDur(x.minutes)} · ${fmtGram(x.grams)}`)}">×${x.qty}<i>${(x.filaments || []).map((f) => `<em style="${swatchStyle(f.color)}"></em>`).join('')}</i></span>`).join('')}</div>`).join('')
+    : `<p class="muted" style="margin:0">Yazıcı dosyası yok. <a href="#/urun?id=${p.id}">Ürün sayfasından</a> .gcode.3mf ekleyince “Hemen baskı ver” açılır.</p>`}</section>`;
+  const tyS = ty ? `<section class="dzp-sec"><h4>Trendyol</h4>
+    ${bb ? `<div class="dzp-bb ${bb.buybox_order === 1 ? 'win' : 'lose'}">${icon('crown')}<span class="grow"><b>${bb.buybox_order === 1 ? 'Buybox sende' : `Buybox ${bb.buybox_order || '?'}. sırada`}</b>${bb.buybox_price ? `<small>buybox fiyatı ${fmtTL(bb.buybox_price)}</small>` : ''}</span><b class="num">${fmtTL(ty.sale_price)}</b></div>` : `<div class="dzp-bb"><span class="grow"><b>Satış fiyatı</b></span><b class="num">${fmtTL(ty.sale_price)}</b></div>`}
+    <div class="dzp-kv"><span>Termin</span><b>${ty.delivery != null ? `${ty.delivery} gün` : '–'}</b><span>Durum</span><b class="${ty.on_sale ? 'ok-text' : 'bad-text'}">${ty.on_sale ? 'satışta' : 'satışta değil'}</b>${ty.list_price && ty.list_price > ty.sale_price ? `<span>Liste fiyatı</span><b>${fmtTL(ty.list_price)}</b>` : ''}</div>
+    ${ty.url ? `<a class="linkish" href="${esc(ty.url)}" target="_blank" rel="noopener">Trendyol'da aç ↗</a>` : ''}</section>` : '';
+  let profit = '';
+  const pr = S.profit ? productProfit(p) : null, r = pr?.r;
+  if (r) {
+    const parts = [[r.material, 'Malzeme', 'var(--pei)'], [r.pack + r.acc, 'Ambalaj', 'var(--focus)'], [r.elec, 'Elektrik', 'var(--resin)'], [r.cargo + r.fee, 'Kargo + hizmet', 'var(--ink-3)'], [r.commission, 'Komisyon', 'var(--bad)'], [r.vat, 'KDV', 'var(--line)'], [Math.max(0, r.orderProfit), 'Kâr', 'var(--ok)']].filter((x) => x[0] > 0.004);
+    const tot = parts.reduce((a, x) => a + x[0], 0) || 1;
+    profit = `<section class="dzp-sec"><h4>Birim kâr</h4><div class="dzp-pf"><b class="num ${r.profit < 0 ? 'bad-text' : 'ok-text'}">${fmtTL(r.profit)}</b><small class="muted">satış ${fmtTL(r.price)}${r.qty > 1 ? ` · ${r.qty} adetlik sipariş` : ''} · %${Math.round((r.margin || 0) * 100)} marj</small></div>
+      <div class="dzp-cost">${parts.map((x, i) => `<i style="width:${x[0] / tot * 100}%;background:${x[2]};--i:${i}" title="${x[1]} ${fmtTL(x[0])}"></i>`).join('')}</div>
+      <div class="dzp-lg">${parts.map((x) => `<span><i style="background:${x[2]}"></i>${x[1]} ${fmtTL(x[0] / (r.qty || 1))}</span>`).join('')}</div></section>`;
+  }
+  const ST = { success: ['başarılı', 'ok'], partial: ['kısmen', 'warn'], failed: ['başarısız', 'bad'], cancelled: ['iptal', 'mute'], printing: ['baskıda', 'warn'] };
+  const jobs = (d.jobs || []).slice(0, 4);
+  const hist = jobs.length ? `<section class="dzp-sec"><h4>Son baskılar</h4>${jobs.map((j) => `<div class="dzp-job"><span>${fmtWhen(j.started_at)}</span><span class="grow">${j.quantity} adet${j.printer ? ' · ' + esc(j.printer) : ''}</span><span class="tag tag-${(ST[j.status] || ['', 'mute'])[1]}">${(ST[j.status] || [j.status])[0]}</span></div>`).join('')}</section>` : '';
+  return `${stock}${sales}${tyS}${profit}${files}${hist}`;
+}
+Object.assign(ACTIONS, {
+  'dzp-send': (el) => { drawerClose(); openSend(+el.dataset.id); },
+  'dzp-stock': async (el) => {
+    const id = +el.dataset.id, dd = +el.dataset.d;
+    try { const r = await api('POST', `/api/products/${id}/stock`, { delta: dd, reason: dd < 0 ? 'sale' : 'manual' }); const p = productById(id); if (p) { p.stock = r.stock; rerenderProductCard?.(p); }
+      const b = $(`#drw [data-dzp="${id}"] [data-dzp-st]`); if (b) { b.textContent = r.stock; b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump'); }
+      toast(`${p?.name}: stok ${r.stock}`, { action: 'Geri al', onAction: () => quickStock(id, -dd) });
+    } catch (e) { fail(e); }
+  },
+});
+// Ürün kartında ada (ya da kartın boş yerine) tıklayınca çekmece; görsel yine düzenleyiciyi açar. Ctrl/orta tık: tam sayfa.
+document.addEventListener('click', (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || S.psel) return;
+  const card = e.target.closest('.pcard[data-pid]'); if (!card || !card.closest('#view')) return;
+  const nm = e.target.closest('a.name');
+  if (!nm && (e.target.closest('button, a, input, select, label, .thumb') || !e.target.closest('.body'))) return;
+  e.preventDefault(); e.stopPropagation();
+  const k = card.dataset.pid; DRW.kind === 'prod' && DRW.key === k ? drawerClose() : drawerOpen('prod', k);
+}, true);
+
+// ---------------------------------------------------------------- SADE MOD (cihaz başına)
+const dzSadeOn = () => { try { return localStorage.getItem('sade') === '1'; } catch { return false; } };
+function dzSadeSet(on) {
+  try { localStorage.setItem('sade', on ? '1' : '0'); } catch { /* */ }
+  document.documentElement.dataset.sade = on ? '1' : '';
+  location.hash = on ? '#/sade' : '#/bugun';
+}
+ACTIONS['dz-sade'] = () => dzSadeSet(true);
+ACTIONS['dz-tam'] = () => dzSadeSet(false);
+PAGES.sade = {
+  title: () => { const h = new Date().getHours(); return h < 12 ? 'Günaydın' : h < 18 ? 'İyi günler' : 'İyi akşamlar'; },
+  async load() { await PAGES.bugun.load(); },
+  after() { dzLive('sade'); },
+  html() {
+    const t = nowS(), m = S.mor || {}, lanes = dzLanes(), todo = dzTodo();
+    const cut = S.settings?.ship_cutoff, cutT = cut ? dayAt(t, cut) : null;
+    const idleSug = lanes.map((l) => ({ l, b: l.blocks.find((b) => b.k === 'gap' && b.key) })).find((x) => x.b);
+    const wq = lanes.map((l) => ({ l, b: l.blocks.find((b) => b.k === 'q' && b.first) })).find((x) => x.b);
+    const due = lanes.map((l) => l.blocks.find((b) => b.k === 'due')).find(Boolean);
+    const sub = `${new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' })}${cutT && cutT > t && m.orders_today ? ` · kargo ${cut}'de, ${fmtDur((cutT - t) / 60)} var` : ''}`;
+    const big = (cls, act, ic, title, s, n = '', i = 0) => `<button type="button" class="dz-big ${cls}" ${act} style="--i:${i}">${icon(ic)}${n !== '' ? `<span class="n num">${n}</span>` : ''}<b>${title}</b><small>${s}</small></button>`;
+    return `<div class="dz-sade"><div class="dz-sh"><p class="muted">${esc(sub)}</p><button type="button" class="btn btn-sm" data-act="dz-tam">${icon('grid')} Tam panel</button></div>
+      <div class="dz-bigs">
+        ${big('a', 'data-act="dz-go" data-href="#/hazirla"', 'pack', 'Paketle', m.orders_today ? `${m.orders_today} paket bugün çıkacak` : 'bugün çıkacak paket yok', m.orders_today || '', 0)}
+        ${wq ? big('b', `data-act="dz-qsend" data-id="${wq.b.qid}"`, 'check', 'Tabla boşaltıldı', `${esc(wq.l.name)}: sıradaki ${esc(wq.b.label)} başlar`, '', 1)
+          : due ? big('b', `data-act="tl-job" data-id="${due.job}"`, 'check', 'Baskı bitti', `${esc(due.label)} · sonucu gir`, '', 1)
+          : big('b', idleSug ? `data-act="dz-plan" data-key="${esc(idleSug.b.key)}" data-pr="${esc(idleSug.l.name)}"` : 'data-act="dz-np"', 'send', 'Bas', idleSug ? `${esc(idleSug.l.name)} boşta · ${esc(idleSug.b.sub.replace(/^öneri: /, ''))}` : 'yeni baskı başlat', '', 1)}
+        ${big('c', 'data-act="dz-go" data-href="#/yazicilar"', 'print', 'Yazıcılar', `${lanes.filter((l) => !l.idle).length} basıyor · ${lanes.filter((l) => l.idle).length} boşta`, '', 2)}
+      </div>
+      <div class="panel dz-sade-pr"><div class="panel-b">${dzMiniPrinters(lanes)}</div></div>
+      ${todo.length ? `<h3 class="dz-sade-h">Sırada</h3><div id="dz-todo">${dzTodoHTML(todo, 4)}</div>` : ''}</div>`;
+  },
+};
+ACTIONS['dz-np'] = () => openNewPrint();
+// sade moddayken açılış sayfası sade ekran
+(function () {
+  if (!dzSadeOn()) return;
+  document.documentElement.dataset.sade = '1';
+  if (location.hash === '#/bugun') { try { history.replaceState(null, '', '#/sade'); } catch { /* */ } }
+})();
+
+// ---------------------------------------------------------------- komut çubuğu (Ctrl K): "anka 4 p2s", "kalemlik stok +2", "termin yoğun"
+const ckBuildBase = ckBuild;
+// eslint-disable-next-line no-global-assign
+ckBuild = function () {
+  const out = ckBuildBase();
+  const q = trLower(CK.q).trim(); if (!q) return out;
+  const words = q.split(/\s+/).filter(Boolean), cmds = [];
+  const prs = dzPrinterNames();
+  const prHit = prs.find((n) => words.some((w) => w.length >= 2 && trLower(n).split(/\s+/).some((x) => x === w || (w.length >= 3 && x.startsWith(w)))));
+  const num = words.map((w) => w.match(/^([+-]?)(\d{1,3})$/)).find(Boolean);
+  const rest = words.filter((w) => !/^[+-]?\d{1,3}$/.test(w) && !(prHit && trLower(prHit).split(/\s+/).some((x) => x === w || (w.length >= 3 && x.startsWith(w)))) && !['stok', 'bas', 'termin', 'x'].includes(w));
+  const prodQ = rest.join(' ');
+  const prod = prodQ.length >= 2 ? S.products.filter((p) => !p.archived).map((p) => ({ p, sc: Math.max(ckScore(p.name, prodQ) * 2, ...rest.map((w) => ckScore(p.name, w))) })).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc)[0]?.p : null;
+  if (words.includes('termin')) {
+    const profs = S.tm?.profiles || [];
+    const want = words.filter((w) => w !== 'termin').join(' ');
+    profs.filter((p) => !want || trLower(p.name).includes(want)).slice(0, 4).forEach((p) => cmds.push({ t: `Termin profilini uygula: ${p.name}`, sub: `${Object.keys(p.items).length} ürün${p.changes ? ` · ${p.changes} ürünün termini değişir` : ' · Trendyol\'daki ile aynı'}`, icon: 'clock',
+      run: async () => { location.hash = '#/termin'; await new Promise((r) => setTimeout(r, 700)); ACTIONS['tm-apply']?.({ dataset: { id: p.id } }); } }));
+    if (!profs.length) cmds.push({ t: 'Termin profilleri', sub: 'Terminler sayfasını aç', icon: 'clock', run: () => { location.hash = '#/termin'; } });
+  }
+  if (prod && words.includes('stok') && num) {
+    const dd = (num[1] === '-' ? -1 : 1) * +num[2];
+    cmds.push({ t: `${prod.name}: stok ${dd > 0 ? '+' : ''}${dd}`, sub: `şu an ${prod.stock} → ${prod.stock + dd}`, thumb: prod.thumbnail, run: () => quickStock(prod.id, dd) });
+  } else if (prod && (num || prHit || words.includes('bas'))) {
+    const qty = num ? +num[2] : undefined, pr = prHit || undefined;
+    const viaSend = hasPlates(prod) && (!pr || dzIsBambu(pr));
+    cmds.push({ t: `${prod.name}${qty ? ` ×${qty}` : ''}${pr ? ` → ${pr}` : ''} bas`, sub: viaSend ? 'Bas penceresi renk eşlemesiyle açılır' : 'Yeni baskı penceresi', thumb: prod.thumbnail,
+      run: () => (viaSend ? openSend(prod.id, { printer: pr, qty }) : planStart({ pid: prod.id, printer: pr, qty })) });
+  }
+  return cmds.length ? [...cmds.map((c) => ({ ...c, group: 'Komut' })), ...out] : out;
+};
+// termin profilleri komut için arka planda bir kez
+const ckOpenBase = openCmdk;
+// eslint-disable-next-line no-global-assign
+openCmdk = function () { ckOpenBase(); if (!S.tm) api('GET', '/api/termin').then((d) => { S.tm = d; if (CK.open) ckRender(); }).catch(() => {}); };
+CK_ACTIONS.push({ t: 'Sade moda geç', icon: 'sun', run: () => dzSadeSet(true), when: () => !dzSadeOn() }, { t: 'Tam panele dön', icon: 'grid', run: () => dzSadeSet(false), when: () => dzSadeOn() },
+  { t: 'Menü: üstte / solda', icon: 'list', run: () => { const v = document.documentElement.dataset.navl === 'top' ? 'rail' : 'top'; try { localStorage.setItem('navl', v); } catch { /* */ } document.documentElement.dataset.navl = v; fitBoxes(); toast(v === 'top' ? 'Menü üstte' : 'Menü solda (ince şerit)'); } });

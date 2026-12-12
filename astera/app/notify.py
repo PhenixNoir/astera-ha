@@ -16,7 +16,7 @@ bambu = None
 _last_tick = 0
 on_new = None          # sunucu verir: telefona push yollar
 on_event = None        # sunucu verir: yeni bildirim açılınca Home Assistant'a olay (ha.from_notification)
-PUSH_PREFIXES = ("pe:", "tmext:", "perr:", "job:", "tylate:", "bb:", "idle:", "week:", "claim:", "qna:", "rev:", "ship:")
+PUSH_PREFIXES = ("pe:", "tmext:", "pqw:", "perr:", "job:", "tylate:", "bb:", "idle:", "week:", "claim:", "qna:", "rev:", "ship:")
 plan_fn = None          # sunucu verir: üretim planı (boşa çıkan yazıcıya öneri için)
 weekly_fn = None        # sunucu verir: weekly_summary(start, end)
 _busy_prev = None       # önceki kontrolde meşgul olan yazıcılar
@@ -81,6 +81,24 @@ def _upsert(key, kind, level, title, body, action):
         global _push
         _push = True
         _push_ids.append(cur.lastrowid)
+
+
+def _queue_wait():
+    """Yazıcı boş, kuyrukta sıradaki tabla bekliyor: bildirimden tek dokunuşla (telefonda da) başlatılır."""
+    wanted = {}
+    try:
+        b = kuyruk.board()
+    except Exception:  # noqa
+        b = {}
+    for p in b.get("printers") or []:
+        w = p.get("waiting") or []
+        if not p.get("free") or not w:
+            continue
+        x = w[0]
+        wanted[f"pqw:{p['name']}"] = ("printer", "warn", f"{p['name']} boş: sıradaki tabla bekliyor",
+                                     f"{x.get('product_name') or 'Tabla'} ×{x.get('qty')} · tabla boşsa tek dokunuşla başlat",
+                                     {"t": "pqsend", "id": x["id"], "printer": p["name"]})
+    _sync_group("pqw:", wanted)
 
 
 def _sync_group(prefix, wanted, sticky=False):
@@ -654,7 +672,7 @@ def tick(force=False):
     _last_tick = time.time()
     with _lock:
         try:
-            for f in (_printers, _jobs, _trendyol, _buybox, _stock, _idle, _weekly, _claims, _questions, _custom_orders, _todos, _pack, _maint, _reviews, _ship, _days):
+            for f in (_printers, _jobs, _queue_wait, _trendyol, _buybox, _stock, _idle, _weekly, _claims, _questions, _custom_orders, _todos, _pack, _maint, _reviews, _ship, _days):
                 try:
                     f()
                 except Exception as e:  # noqa — bir kontrolün hatası diğerlerini durdurmasın

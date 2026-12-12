@@ -1,5 +1,15 @@
 # Sürüm notları
 
+## 1.17.0 — Yeni düzen
+- Menü üstte: Bugün, Siparişler, Üretim, Ürünler, Müşteri, Atölye, Para (Ayarlar → Görünüm'den sola alınabilir; telefonda altta).
+- Bugün: günün akışı (yazıcı şeritleri, kargo saati, terminler) + önem sırasına göre yapılacaklar; Pano ikinci sekmede.
+- Üretim panosu: Basılmalı listesinden yazıcı şeridine sürükle-bırak ile baskı.
+- Ürün çekmecesi: stok, satış, Trendyol/buybox/termin, birim kâr, baskı dosyaları tek yerde.
+- Müşteri → Gelen kutusu: sorular, iadeler, yorumlar tek listede.
+- Sade mod (cihaz başına), komut çubuğunda "anka 4 p1s", "kalemlik stok +2", "termin yoğun".
+- Renk eşlemesindeki makaradan gram otomatik düşer.
+- Sıradaki tabla bekliyor bildirimi; telefonda "Tabla boş · başlat" düğmesiyle tek dokunuş.
+
 ## 1.16.25
 - Terminler: "Şu anki terminlerden profil" — Trendyol'daki güncel terminler tek tuşla profile kaydedilir.
 - Trendyol'da panel dışında (elle) değişen terminler için bildirim ve Terminler sayfasında liste; panelin kendi gönderdikleri uyarı vermez.

@@ -5646,7 +5646,7 @@ _STATIC_CACHE = {}   # dosya → (mtime, boyut, sürüm, ham, sıkıştırılmı
 def _asset_ver():
     """app.js + app.css değişince değişen kısa sürüm; index.html'deki adreslere ?v= olarak eklenir."""
     parts = []
-    for n in ("app.js", "app.css"):
+    for n in ("app.js", "app.css", "duzen.js"):
         try:
             st = os.stat(os.path.join(STATIC_DIR, n))
             parts.append(f"{st.st_mtime_ns}:{st.st_size}")
@@ -5665,7 +5665,7 @@ def _static_bytes(fp, st, is_index, want_gz):
         with open(fp, "rb") as f:
             raw = f.read()
         if is_index:
-            raw = raw.replace(b'/static/app.js"', f'/static/app.js?v={ver}"'.encode()).replace(b'/static/app.css"', f'/static/app.css?v={ver}"'.encode())
+            raw = raw.replace(b'/static/app.js"', f'/static/app.js?v={ver}"'.encode()).replace(b'/static/app.css"', f'/static/app.css?v={ver}"'.encode()).replace(b'/static/duzen.js"', f'/static/duzen.js?v={ver}"'.encode())
         hit = (st.st_mtime_ns, st.st_size, ver, raw, None)
         if len(_STATIC_CACHE) > 400:
             _STATIC_CACHE.clear()

@@ -223,7 +223,10 @@ const S = {
 };
 
 const NAV = [
+  { r: 'bugun', label: 'Bugün', icon: 'clock', title: 'Bugün' },
   { r: '', label: 'Pano', icon: 'home', title: 'Pano' },
+  { r: 'uretim', label: 'Üretim panosu', icon: 'plan', title: 'Üretim' },
+  { r: 'gelen', label: 'Gelen kutusu', icon: 'chat', title: 'Gelen kutusu' },
   { r: 'urunler', label: 'Ürünler', icon: 'box', title: 'Ürünler' },
   { r: 'baskilar', label: 'Baskılar', icon: 'layers', title: 'Baskılar' },
   { r: 'plan', label: 'Plan', icon: 'plan', title: 'Üretim planı' },
@@ -247,11 +250,12 @@ const NAV = [
 ];
 // Menü grupları: solda ince ikon şeridi, grubun sayfaları içeriğin üstünde sekme. "sayfa?kaynak" = Siparişler'in Trendyol / Özel görünümü
 const NAV_GROUPS = [
-  { k: 'pano', label: 'Pano', icon: 'home', tabs: [''] },
-  { k: 'siparis', label: 'Siparişler', icon: 'clip', tabs: ['siparisler?ty', 'siparisler?custom', 'hazirla', 'iadeler', 'sorular', 'yorumlar', 'musteriler'] },
-  { k: 'uretim', label: 'Üretim', icon: 'layers', tabs: ['baskilar', 'plan', 'makineler', 'filament', 'ambalaj'] },
-  { k: 'yazici', label: 'Yazıcılar', icon: 'print', tabs: ['yazicilar', 'kuyruk'] },
+  { k: 'bugun', label: 'Bugün', icon: 'home', tabs: ['bugun', ''] },
+  { k: 'siparis', label: 'Siparişler', icon: 'clip', tabs: ['siparisler?ty', 'siparisler?custom', 'hazirla', 'iadeler'] },
+  { k: 'uretim', label: 'Üretim', icon: 'layers', tabs: ['uretim', 'yazicilar', 'baskilar', 'kuyruk', 'plan'] },
   { k: 'urun', label: 'Ürünler', icon: 'box', tabs: ['urunler', 'satis', 'buybox', 'termin'] },
+  { k: 'musteri', label: 'Müşteri', icon: 'chat', tabs: ['gelen', 'sorular', 'yorumlar', 'musteriler'] },
+  { k: 'atolye', label: 'Atölye', icon: 'wrench', tabs: ['filament', 'ambalaj', 'makineler'] },
   { k: 'para', label: 'Para', icon: 'coin', tabs: ['kar', 'finans', 'istatistik'] },
 ];
 const NAV_SRC = { ty: ['Trendyol', 'cart', 'ty'], custom: ['Özel siparişler', 'clip', 'custom'] };
@@ -297,7 +301,7 @@ const USE_MODES = [
   ['stock', 'Stok için üretiyorum', 'Kendi ürünlerimi basıp rafta tutuyorum.', 'box', ['Ürünler ve stok', 'Plan: neyi kaç tane basmalı', 'Elle satış ve barkod']],
   ['farm', 'Çok makine yönetiyorum', 'Birden fazla yazıcı; doluluk ve sıra önemli.', 'layers', ['Makine bağlantıları', 'Canlı durum ve ısı', 'Başarısızlık analizi']],
 ];
-const PAGE_MODES = { plan: ['stock', 'farm', 'ty'], hazirla: ['ty'], musteriler: ['ty', 'custom'], siparisler: ['ty', 'custom'], iadeler: ['ty'], sorular: ['ty'], satis: ['ty', 'stock'], buybox: ['ty'], kar: ['ty', 'custom'], finans: ['ty'] };
+const PAGE_MODES = { gelen: ['ty', 'custom'], plan: ['stock', 'farm', 'ty'], hazirla: ['ty'], musteriler: ['ty', 'custom'], siparisler: ['ty', 'custom'], iadeler: ['ty'], sorular: ['ty'], satis: ['ty', 'stock'], buybox: ['ty'], kar: ['ty', 'custom'], finans: ['ty'] };
 const useModes = () => S.settings?.use_modes || [];
 const pageInUse = (r) => { const m = useModes(); return !m.length || !PAGE_MODES[r] || PAGE_MODES[r].some((x) => m.includes(x)); };
 const navVisible = () => navAll().filter((n) => !(U('nav.hidden') || []).includes(n.r) && pageInUse(n.r));
@@ -371,6 +375,7 @@ function ordMarkSeen() {
 function navBadge(r, src) {
   const nf = (pre) => (S.notif?.items || []).filter((x) => !x.resolved_at && String(x.key).startsWith(pre)).length;
   if (r === 'satis') return { n: S.dash?.ty_unmatched || 0 };
+  if (r === 'gelen') { const c = nf('claim:'); return { n: nf('qna:') + c, cls: c ? 'bad' : '' }; }
   if (r === 'baskilar') return { n: dueJobs().length };
   if (r === 'iadeler') return { n: nf('claim:'), cls: 'bad' };
   if (r === 'sorular') return { n: nf('qna:') };
@@ -407,7 +412,7 @@ function renderNav() {
   const on = S.notif?.orders_new ? ordNewCounts() : {}, popTy = on.ty > (S.mpPrev?.ty ?? on.ty);
   const groups = NAV_GROUPS.map((g) => {
     const tabs = navTabs(g); if (!tabs.length) return null;
-    const bs = tabs.filter((t) => !(t.r === 'siparisler' && t.src)).map((t) => navBadge(t.r)).concat(tabs.some((t) => t.src === 'custom') ? [navBadge('siparisler', 'custom')] : []);
+    const bs = tabs.filter((t) => !(t.r === 'siparisler' && t.src) && t.r !== 'gelen').map((t) => navBadge(t.r)).concat(tabs.some((t) => t.src === 'custom') ? [navBadge('siparisler', 'custom')] : []);
     const n = bs.reduce((a, b) => a + (b.n || 0), 0), cls = bs.some((b) => b.n && b.cls === 'bad') ? 'bad' : bs.some((b) => b.n && b.cls === 'mp-ty') ? 'mp-ty' : '';
     const go = tabs.find((t) => t.spec === last[g.k]) || tabs[0];
     return { g, tabs, href: navTabHref(go), badge: { n, cls } };
@@ -654,7 +659,8 @@ function fitBoxes() {
   const bbh = bb ? bb.offsetHeight : 0;
   document.documentElement.style.setProperty('--bbh', `${bbh}px`);
   const sn = document.getElementById('subnav'), snh = sn && !sn.hidden ? sn.offsetHeight + 14 : 0;
-  if (tb) { document.documentElement.style.setProperty('--tbh', `${tb.offsetHeight + bbh + snh}px`); document.documentElement.style.setProperty('--tbh0', `${tb.offsetHeight}px`); }
+  const tn = desk && document.documentElement.dataset.navl === 'top' ? (document.querySelector('.rail')?.offsetHeight || 0) : 0;
+  if (tb) { document.documentElement.style.setProperty('--tbh', `${tb.offsetHeight + bbh + snh + tn}px`); document.documentElement.style.setProperty('--tbh0', `${tb.offsetHeight}px`); }
   const Z = ZF();
   $$('.fitbox').forEach((el) => {
     if (!desk) { el.style.maxHeight = ''; return; }
@@ -1243,6 +1249,36 @@ function renderNotifs() {
   const c = $('#nb-count'); if (c) { c.hidden = !d.active; c.textContent = d.active > 99 ? '99+' : d.active; }
   $('#notif-bell')?.classList.toggle('has', !!d.active);
 }
+// Bildirimin işini yapar (panelden ya da Bugün ekranından): okundu say, ilgili pencereyi / sayfayı aç
+async function nfRun(n) {
+  if (!n.resolved_at && n.action?.t !== 'pqsend') { n.resolved_at = Math.floor(Date.now() / 1000); n.resolved_by = 'user'; S.notif.active = Math.max(0, S.notif.active - 1); renderNotifs(); api('POST', `/api/notifications/${n.id}/resolve`).catch(() => {}); }
+  const a = n.action || {};
+  if (!window.matchMedia('(min-width: 1600px)').matches) notifOpen(false);
+  if (a.t === 'bambu') { if (!S.bambu) await loadBambu(); const ev = S.bambu?.events?.find((x) => x.id === a.id); if (ev) openFromBambu(ev); else toast('Bu baskı artık beklemiyor'); }
+  else if (a.t === 'job') { await loadJobs(); if (S.jobs.some((j) => j.id === a.id && j.status === 'printing')) openResult(a.id); else toast('Bu baskının sonucu zaten girilmiş'); }
+  else if (a.t === 'jobs') {   // dosyadaki nesnelerden kendiliğinden başlatılan baskı(lar): düzeltme penceresi
+    ldStale('jobs'); await loadJobs();
+    const ids = (a.ids || []).filter((id) => S.jobs.some((j) => j.id === id && j.status === 'printing'));
+    if (!ids.length) toast('Bu baskı artık açık değil');
+    else if (ids.length === 1) openJobChange(ids[0]);
+    else openJobMenu(ids[0]);
+  }
+  else if (a.t === 'product') openProductEditor(a.id);
+  else if (a.t === 'plan') planStart(a);
+  else if (a.t === 'spool') { location.hash = '#/filament'; setTimeout(() => openSpoolEditor(a.id), 400); }
+  else if (a.t === 'order' && (a.pkg || a.pkgs?.length)) openOrderFromNotif(a.pkg || a.pkgs[0]);
+  else if (a.t === 'corder') {
+    S.oSrc = 'custom'; try { localStorage.setItem('oSrc', 'custom'); } catch { /* */ }
+    if (route() === 'siparisler') await render(); else { location.hash = '#/siparisler'; await new Promise((r) => setTimeout(r, 700)); }
+    if (!S.orders?.some((o) => o.id === a.id)) await loadOrders();
+    if (S.orders.some((o) => o.id === a.id)) openOrderEditor(a.id); else toast('Sipariş bulunamadı');
+  }
+  else if (a.t === 'pqsend') {
+    if (!confirm(`${a.printer || 'Yazıcı'}: tabla boş mu? Sıradaki tabla gönderilecek.`)) return;
+    try { await api('POST', `/api/pq/${a.id}/send`, { empty: true }); api('POST', `/api/notifications/${n.id}/resolve`).catch(() => {}); toast(`${a.printer || 'Yazıcı'}: sıradaki tabla gönderildi`); ldStale('jobs'); loadNotifs(); if (route() === 'kuyruk' || route() === 'bugun' || route() === 'uretim') render({ quiet: true }); } catch (e) { fail(e); }
+  }
+  else if (a.href) location.hash = a.href;
+}
 function notifOpen(open) { document.body.classList.toggle('nf-open', open); }
 function notifBind() {
   $('#notif-bell')?.addEventListener('click', () => notifOpen(!document.body.classList.contains('nf-open')));
@@ -1256,29 +1292,7 @@ function notifBind() {
     const b = e.target.closest('[data-nf]'); if (!b) return;
     if (Date.now() - (S.nfSwiped || 0) < 400) return;   // kaydırma bitti, tıklama sayılmasın
     const n = S.notif?.items.find((x) => x.id === +b.dataset.nf); if (!n) return;
-    if (!n.resolved_at) { n.resolved_at = Math.floor(Date.now() / 1000); n.resolved_by = 'user'; S.notif.active = Math.max(0, S.notif.active - 1); renderNotifs(); api('POST', `/api/notifications/${n.id}/resolve`).catch(() => {}); }
-    const a = n.action || {};
-    if (!window.matchMedia('(min-width: 1600px)').matches) notifOpen(false);
-    if (a.t === 'bambu') { if (!S.bambu) await loadBambu(); const ev = S.bambu?.events?.find((x) => x.id === a.id); if (ev) openFromBambu(ev); else toast('Bu baskı artık beklemiyor'); }
-    else if (a.t === 'job') { await loadJobs(); if (S.jobs.some((j) => j.id === a.id && j.status === 'printing')) openResult(a.id); else toast('Bu baskının sonucu zaten girilmiş'); }
-    else if (a.t === 'jobs') {   // dosyadaki nesnelerden kendiliğinden başlatılan baskı(lar): düzeltme penceresi
-      ldStale('jobs'); await loadJobs();
-      const ids = (a.ids || []).filter((id) => S.jobs.some((j) => j.id === id && j.status === 'printing'));
-      if (!ids.length) toast('Bu baskı artık açık değil');
-      else if (ids.length === 1) openJobChange(ids[0]);
-      else openJobMenu(ids[0]);
-    }
-    else if (a.t === 'product') openProductEditor(a.id);
-    else if (a.t === 'plan') planStart(a);
-    else if (a.t === 'spool') { location.hash = '#/filament'; setTimeout(() => openSpoolEditor(a.id), 400); }
-    else if (a.t === 'order' && (a.pkg || a.pkgs?.length)) openOrderFromNotif(a.pkg || a.pkgs[0]);
-    else if (a.t === 'corder') {
-      S.oSrc = 'custom'; try { localStorage.setItem('oSrc', 'custom'); } catch { /* */ }
-      if (route() === 'siparisler') await render(); else { location.hash = '#/siparisler'; await new Promise((r) => setTimeout(r, 700)); }
-      if (!S.orders?.some((o) => o.id === a.id)) await loadOrders();
-      if (S.orders.some((o) => o.id === a.id)) openOrderEditor(a.id); else toast('Sipariş bulunamadı');
-    }
-    else if (a.href) location.hash = a.href;
+    await nfRun(n);
   });
   nfSwipeBind();
 }
@@ -9798,6 +9812,8 @@ PAGES.ayarlar = {
         <div class="field"><span>Mod</span><div class="seg" id="theme-seg">${[['auto', 'Sistem'], ['light', 'Açık'], ['dark', 'Koyu']].map(([v, l]) => `<button data-v="${v}" class="${theme === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <div class="field"><span>Koyu tema tonu</span><div class="swatches" id="tone-pick">${THEME_TONES.map(([v, l, c]) => `<button type="button" class="tone-sw${themeOpt('tone') === v ? ' on' : ''}" data-v="${v}" style="--c1:${c[0]};--c2:${c[1]};--c3:${c[2]}"><i></i><span>${l}</span></button>`).join('')}</div></div>
         <div class="row">
+          <div class="field"><span>Menü</span><div class="seg" id="navl-seg">${[['top', 'Üstte'], ['rail', 'Solda (ince şerit)']].map(([v, l]) => `<button data-v="${v}" class="${(document.documentElement.dataset.navl || 'top') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Bilgisayarda ana menünün yeri; telefonda menü her zaman altta.</small></div>
+          <div class="field"><span>Sade mod <span class="faint">(bu cihaz)</span></span><div class="seg" id="sade-seg">${[['0', 'Tam panel'], ['1', 'Sade']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('sade') || '0') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Sade: açılışta büyük düğmeli ekran (Paketle, Bas, Tabla boşaltıldı, yazıcılar).</small></div>
           <div class="field"><span>Yoğunluk <span class="faint">(Sıkı: aynı ekrana yaklaşık 1,5 kat fazla satır; Ctrl+K → “Sıkı görünüm”)</span></span><div class="seg" id="density-seg">${[['comfy', 'Rahat'], ['compact', 'Sıkı']].map(([v, l]) => `<button data-v="${v}" class="${uiOpt('density', 'comfy') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Sıkı: satırlar ve boşluklar daralır, ekrana daha çok şey sığar.</small></div>
           <div class="field"><span>Yazı ve arayüz boyutu</span><div class="seg" id="uisize-seg">${UI_SIZES.map(([v, l]) => `<button data-v="${v}" class="${uiOpt('uisize', '100') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         </div>
@@ -9852,6 +9868,8 @@ PAGES.ayarlar = {
     };
     $('#theme-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('theme', b.dataset.v); themeSwitch(e, applyTheme); $$('#theme-seg button').forEach((x) => x.classList.toggle('on', x === b)); };
     $('#tone-pick').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('tone', b.dataset.v); themeSwitch(e, applyTheme); $$('#tone-pick button').forEach((x) => x.classList.toggle('on', x === b)); if (!document.documentElement.dataset.theme && !matchMedia('(prefers-color-scheme: dark)').matches) toast('Ton koyu modda görünür'); };
+    $('#navl-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('navl', b.dataset.v); } catch { /* */ } document.documentElement.dataset.navl = b.dataset.v; $$('#navl-seg button').forEach((x) => x.classList.toggle('on', x === b)); fitBoxes(); };
+    $('#sade-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; dzSadeSet(b.dataset.v === '1'); };
     $('#density-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('density', b.dataset.v); applyTheme(); $$('#density-seg button').forEach((x) => x.classList.toggle('on', x === b)); };
     $('#uisize-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('uisize', b.dataset.v); applyTheme(); $$('#uisize-seg button').forEach((x) => x.classList.toggle('on', x === b)); };
     $('#accent-pick').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('accent', b.dataset.v); themeSwitch(e, applyTheme); $$('#accent-pick button').forEach((x) => x.classList.toggle('on', x === b)); };
@@ -12659,6 +12677,8 @@ async function morningCard() {
 }
 
 (async function boot() {
+  // açılış sayfası Bugün (Pano, Bugün'ün ikinci sekmesi)
+  if (!location.hash || location.hash === '#' || location.hash === '#/') { try { history.replaceState(null, '', '#/bugun'); } catch { /* */ } }
   applyTheme(); applyUI();
   await syncTime();
   await Promise.all([loadSettings().catch(() => {}), loadProducts().catch(() => {}), loadCategories()]);

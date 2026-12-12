@@ -404,6 +404,34 @@ def _ascii(s):
     return s[:40] or "baski"
 
 
+def _assign_mapped_spools(jid, q, pl):
+    """Renk eşlemesi + AMS yuvası kayıtları: dosyadaki her filamentin hangi makaradan basılacağı bellidir.
+    Gram o makaraya yazılır; baskı bitince oradan düşer (renkten tahmin gerekmez)."""
+    try:
+        slots = (json.loads(_get("ams_slots", "{}") or "{}") or {}).get(q["printer"]) or {}
+        amap = json.loads(q["ams_map"] or "{}") or {}
+        fil = json.loads(pl["filaments"] or "[]") or []
+    except (ValueError, TypeError):
+        return
+    if not slots or not fil:
+        return
+    per = {}
+    for f in fil:
+        try:
+            i, g = int(f.get("slot") or 0), float(f.get("g") or 0)
+        except (TypeError, ValueError):
+            continue
+        if i < 1 or g <= 0:
+            continue
+        tray = int(amap[str(i)]) if str(i) in amap else i - 1
+        sid = slots.get(str(tray))
+        if not sid or not _db().execute("SELECT 1 FROM spools WHERE id=? AND archived=0", (int(sid),)).fetchone():
+            continue
+        per[int(sid)] = per.get(int(sid), 0) + g
+    for sid, g in per.items():
+        _db().execute("INSERT INTO job_spools(job_id,spool_id,grams) VALUES(?,?,?)", (jid, sid, round(g, 1)))
+
+
 def send(qid, empty_ok, _locked=False):
     """Kuyruktaki tablayı yazıcıya gönderir. Tabla boş onayı olmadan gönderilmez."""
     if not empty_ok:
@@ -436,6 +464,11 @@ def send(qid, empty_ok, _locked=False):
              f"Panel → {q['printer']}: {pl['orig_name'] or 'tabla'}", t, t + ((pl["minutes"] or 60) + PREP_MIN) * 60))
         jid = cur.lastrowid
         _db().execute("UPDATE print_queue SET status='sending', job_id=?, sent_at=?, error=NULL WHERE id=?", (jid, t, qid))
+        if cfg.get("ams", True):
+            try:
+                _assign_mapped_spools(jid, q, pl)
+            except Exception as e:  # noqa — eşlenemezse renkten tahmin (after_create) devreye girer
+                print("Eşlenen makara atama hatası:", e)
         _db().commit()
         if after_create:
             try:

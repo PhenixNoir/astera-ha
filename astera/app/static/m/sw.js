@@ -1,5 +1,5 @@
 // Astera Mobil — service worker: uygulama kabuğunu önbelleğe alır, telefona gelen bildirimleri gösterir.
-const CACHE = 'astera-m-v7';
+const CACHE = 'astera-m-v8';
 const SHELL = ['/m/', '/static/m/m.js', '/static/pbar.js', '/static/m/m.css', '/static/app.css', '/static/m/icon-192.png', '/static/m/badge-96.png'];
 
 self.addEventListener('install', (e) => {
@@ -30,7 +30,9 @@ self.addEventListener('push', (e) => {
       data: { id: n.id, kind: n.kind, action: n.action },
       // iade: uzun ve güçlü titreşim; soru: kısa çift titreşim; diğerleri: olağan
       vibrate: n.kind === 'claim' ? [600, 200, 600, 200, 600, 200, 600] : n.kind === 'question' ? [120, 90, 120] : [300, 120, 300, 120, 300],
-      silent: false, renotify: true, requireInteraction: n.level === 'bad' || n.kind === 'claim',
+      silent: false, renotify: true, requireInteraction: n.level === 'bad' || n.kind === 'claim' || n.action?.t === 'pqsend',
+      // sıradaki tabla: bildirimdeki düğmeyle tek dokunuşta başlar (tabla boş onayı düğmenin kendisi)
+      actions: n.action?.t === 'pqsend' ? [{ action: 'pqgo', title: 'Tabla boş · başlat' }] : [],
     })));
   })());
 });
@@ -38,9 +40,23 @@ self.addEventListener('push', (e) => {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const d = e.notification.data || {}, a = d.action || {};
+  if (e.action === 'pqgo' && a.t === 'pqsend') {
+    e.waitUntil((async () => {
+      let ok = false, msg = '';
+      try {
+        const r = await fetch(`/api/pq/${a.id}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ empty: true }) });
+        const j = await r.json().catch(() => ({})); ok = r.ok; msg = j.error || '';
+      } catch { msg = 'Sunucuya ulaşılamadı'; }
+      if (ok && d.id) fetch(`/api/notifications/${d.id}/resolve`, { method: 'POST' }).catch(() => {});
+      return self.registration.showNotification(ok ? `${a.printer || 'Yazıcı'}: baskı gönderildi` : 'Baskı gönderilemedi', {
+        body: ok ? 'Sıradaki tabla yazıcıya gitti.' : (msg || 'Panelden tekrar deneyin'), icon: '/static/m/icon-192.png', badge: '/static/m/badge-96.png', tag: 'pqgo' + a.id });
+    })());
+    return;
+  }
   let url = '/m/#bildirim';
   if (a.t === 'job') url = `/m/#baskilar?job=${a.id}`;
   else if (a.t === 'bambu') url = `/m/#baskilar?ev=${encodeURIComponent(a.id)}`;
+  else if (a.t === 'pqsend') url = '/m/#baskilar';
   else if (a.t === 'plan' || d.kind === 'printer' || d.kind === 'print_done') url = '/m/#baskilar';
   else if (a.t === 'spool') url = '/m/#filament';
   else if (a.t === 'product') url = '/m/#stok';
