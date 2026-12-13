@@ -445,6 +445,10 @@ def migrate():
             c.execute(f"ALTER TABLE custom_orders ADD COLUMN {col} {typ}")
             if col == "order_date":
                 c.execute("UPDATE custom_orders SET order_date=date(created_at,'unixepoch','localtime') WHERE order_date IS NULL")
+    # no: özel sipariş numarası (PO-1001 …); eski siparişler geliş sırasıyla numaralanır
+    if "no" not in _columns("custom_orders"):
+        c.execute("ALTER TABLE custom_orders ADD COLUMN no TEXT")
+    po_backfill(c)
     c.commit()
 
 
@@ -507,6 +511,40 @@ class ApiError(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
+
+
+PO_START = 1001
+
+
+def po_backfill(c):
+    """Numarası olmayan özel siparişlere geliş sırasıyla numara verir."""
+    if not c.execute("SELECT 1 FROM custom_orders WHERE no IS NULL OR no='' LIMIT 1").fetchone():
+        return
+    pre = (c.execute("SELECT value FROM settings WHERE key='po_prefix'").fetchone() or ["PO-"])[0]
+    nx = int((c.execute("SELECT value FROM settings WHERE key='po_next'").fetchone() or [PO_START])[0])
+    for (oid,) in c.execute("SELECT id FROM custom_orders WHERE no IS NULL OR no='' ORDER BY COALESCE(order_date,''), created_at, id").fetchall():
+        while c.execute("SELECT 1 FROM custom_orders WHERE no=?", (_po_fmt(pre, nx),)).fetchone():
+            nx += 1
+        c.execute("UPDATE custom_orders SET no=? WHERE id=?", (_po_fmt(pre, nx), oid))
+        nx += 1
+    c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('po_next', ?)", (str(nx),))
+
+
+def _po_fmt(prefix, n):
+    return f"{prefix}{int(n):04d}"
+
+
+def next_po():
+    """Sıradaki özel sipariş numarasını verir ve sayacı ilerletir (DB_LOCK altında çağrılır)."""
+    pre = get_setting("po_prefix") if get_setting("po_prefix") is not None else "PO-"
+    try:
+        nx = int(get_setting("po_next") or PO_START)
+    except ValueError:
+        nx = PO_START
+    while db().execute("SELECT 1 FROM custom_orders WHERE no=?", (_po_fmt(pre, nx),)).fetchone():
+        nx += 1
+    set_setting("po_next", str(nx + 1))
+    return _po_fmt(pre, nx)
 
 
 def get_setting(key, default=None):
@@ -3481,6 +3519,7 @@ def api_order_create(req):
     data.setdefault("order_date", time.strftime("%Y-%m-%d"))
     t = now()
     data["stage"], data["stage_at"] = stage, t
+    data["no"] = next_po()
     cols = list(data.keys()) + ["created_at", "updated_at"]
     cur = db().execute(f"INSERT INTO custom_orders({','.join(cols)}) VALUES({','.join('?' * len(cols))})",
                        list(data.values()) + [t, t])
@@ -4293,14 +4332,20 @@ def api_backup_make(req):
 @route("POST", "/api/demo/start")
 def api_demo_start(req):
     try:
-        return demo.start()
+        r = demo.start()
+        po_backfill(db())
+        db().commit()
+        return r
     except ValueError as e:
         raise ApiError(str(e))
 
 
 @route("POST", "/api/demo/end")
 def api_demo_end(req):
-    return demo.end()
+    r = demo.end()
+    if not db().execute("SELECT 1 FROM custom_orders LIMIT 1").fetchone():   # örnek siparişlerin numaraları geri alınır
+        set_setting("po_next", str(PO_START))
+    return r
 
 
 # ---------- Google Drive yedeği
@@ -4413,18 +4458,36 @@ def restore_named(name):
     return {"ok": True, "before": before["name"]}
 
 
+def _po_settings():
+    pre = get_setting("po_prefix")
+    return {"po_prefix": "PO-" if pre is None else pre, "po_next": int(get_setting("po_next") or PO_START)}
+
+
 @route("GET", "/api/settings")
 def api_settings(req):
-    return {**trendyol.public_settings(), "lan_ips": lan_addresses()}
+    return {**trendyol.public_settings(), **_po_settings(), "lan_ips": lan_addresses()}
 
 
 @route("PUT", "/api/settings")
 def api_settings_save(req):
     b = req.json()
+    if "po_prefix" in b:
+        pre = str(b["po_prefix"] or "").strip()
+        if len(pre) > 8 or not re.fullmatch(r"[\w\-#/.]*", pre):
+            raise ApiError("Önek en fazla 8 karakter olmalı (harf, rakam, - # / .)")
+        set_setting("po_prefix", pre)
+    if "po_next" in b:
+        try:
+            n = int(b["po_next"])
+        except (TypeError, ValueError):
+            raise ApiError("Sıradaki numara bir sayı olmalı")
+        if not 1 <= n <= 9_999_999:
+            raise ApiError("Sıradaki numara 1 ile 9.999.999 arasında olmalı")
+        set_setting("po_next", str(n))
     trendyol.save_settings(b)
     if "printers" in b:
         bambu.reload()
-    return {**trendyol.public_settings(), "lan_ips": lan_addresses()}
+    return {**trendyol.public_settings(), **_po_settings(), "lan_ips": lan_addresses()}
 
 
 @route("POST", "/api/trendyol/back")

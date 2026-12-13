@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.17.10
+
+- Özel siparişlere kendiliğinden **sipariş numarası** (PO-1001, PO-1002…). Var olan siparişler geliş sırasıyla numaralanır.
+- Numara pano kartlarında (tıklayınca kopyalanır), sipariş penceresinin başlığında, sağ tık menüsünde ve Ctrl K aramasında ("PO-1002" ya da "1002").
+- Ayarlar → Mağaza ve Kargo → Sipariş numarası: önek ve sıradaki numara değiştirilebilir (yalnız yeni siparişleri etkiler).
+
 ## 1.17.9
 
 - Paketleme masası: soldaki sıradaki paketler listesi artık üstteki **Sırala** seçimine uyuyor (tarih, son teslim, tutar, kâr, adet, müşteri, şehir). Barkodu bekleyen yarım paketler yine en üstte; açık sipariş sıralama değişince değişmiyor.

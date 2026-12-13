@@ -3793,11 +3793,13 @@ function customOrdersHTML(src) {
       ${sm ? `<button type="button" class="btn btn-sm btn-ghost" data-act="co-smart" data-v="">${icon('x')} Filtreyi kaldır</button>` : ''}</div>
     ${S.coView === 'cal' ? coCalHTML(base) : coBoardHTML(cols, inCol, sm)}`;
 }
+// Özel sipariş numarası (PO-1001): kartta küçük etiket; tıklayınca kopyalanır
+const poChip = (o) => (o?.no ? `<span class="po-no" data-act="po-copy" data-no="${esc(o.no)}" title="Sipariş numarası · kopyalamak için tıkla">${esc(o.no)}</span>` : '');
 function orderCardCompact(o) {
   const day = o.updated_at ? new Date(o.updated_at * 1000).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }) : '';
   const rem = oRem(o);
   return `<article class="ocard compact" data-act="edit-order" data-id="${o.id}" draggable="true" style="view-transition-name:o-${o.id}">
-    <span class="who">${esc(o.first_name)} ${esc(o.last_name || '')}</span>
+    <span class="who">${poChip(o)}${esc(o.first_name)} ${esc(o.last_name || '')}</span>
     <span class="what">${esc(o.title || o.details || '')}</span>
     <span class="muted">${day}</span>
     ${rem > 0.004 && o.status !== 'cancelled' || o.tags?.length || o.delivery_method ? `<span class="oc-x">${rem > 0.004 && o.status !== 'cancelled' ? payBadge(o) : ''}${delivChip(o)}${tagChips(o)}</span>` : ''}</article>`;
@@ -3811,7 +3813,7 @@ function orderCard(o) {
   return `<article class="ocard${stLate(o) ? ' late' : ''}" data-act="edit-order" data-id="${o.id}" draggable="true" style="view-transition-name:o-${o.id}">
     ${o.image ? `<div class="img" style="${thumbStyle(o.image)}"></div>` : ''}
     ${o.tags?.length || stLate(o) ? `<div class="oc-x">${lateBadge(o)}${tagChips(o)}</div>` : ''}
-    <div class="who">${esc(o.first_name)} ${esc(o.last_name || '')}</div>
+    <div class="who">${esc(o.first_name)} ${esc(o.last_name || '')}${poChip(o)}</div>
     ${o.title || o.details ? `<div class="what">${esc(o.title || o.details)}</div>` : ''}
     <div class="dates">${o.order_date ? `<span class="muted">Geldi ${fmtDay(o.order_date)}</span>` : ''}${dueLabel(o).html}</div>
     ${o.items?.length ? `<div class="o-items">${o.items.slice(0, 4).map((k) => `<span>${esc(k.name)}${k.qty > 1 ? ` <b>×${k.qty}</b>` : ''}</span>`).join('')}${o.items.length > 4 ? `<span class="faint">+${o.items.length - 4} kalem</span>` : ''}</div>` : ''}
@@ -4091,7 +4093,7 @@ function openOrderEditor(id) {
   const hasItems = OE.items.length > 0;
   const totalG = hasItems && !OE.item_opts.priced && o.grams ? Math.round(o.grams * (o.quantity || 1) * 10) / 10 : '';
   openModal(`
-    <div class="modal-h"><h2>${id ? 'Özel sipariş' : 'Yeni özel sipariş'}</h2>${id ? `<span class="tag oe-st" style="--c:${stColor(stOf(o))}">${stOf(o).icon} ${esc(stOf(o).name)}${stDays(o) ? ` · ${stDays(o)} gündür` : ''}</span>` : ''}${o.pm_folder ? `<span class="pm-chip" title="Astera Print Manager klasörü: ${esc(o.pm_folder)}">${icon('file')} ${esc(o.pm_folder.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop())}<small>Print Manager</small></span>` : ''}<button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
+    <div class="modal-h"><h2>${id ? 'Özel sipariş' : 'Yeni özel sipariş'}</h2>${id && o.no ? poChip(o) : ''}${id ? `<span class="tag oe-st" style="--c:${stColor(stOf(o))}">${stOf(o).icon} ${esc(stOf(o).name)}${stDays(o) ? ` · ${stDays(o)} gündür` : ''}</span>` : ''}${o.pm_folder ? `<span class="pm-chip" title="Astera Print Manager klasörü: ${esc(o.pm_folder)}">${icon('file')} ${esc(o.pm_folder.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop())}<small>Print Manager</small></span>` : ''}<button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
     <div class="modal-b oe">
       <div class="oe-left">
         <div class="drop oe-drop ${o.image ? 'has' : ''}" id="o-drop" style="${o.image ? `--img:url('${esc(o.image)}')` : ''}" tabindex="0" role="button" aria-label="Referans görseli yükle"><div class="hint">${icon('upload')}<span>Görsel / referans</span><small class="paste-hint">Ctrl+V ile yapıştırın</small></div></div>
@@ -8327,7 +8329,7 @@ function tyCtxItems(p) {
 function coCtxItems(o) {
   const cur = stOf(o), rem = oRem(o), tags = (S.oflow?.flow?.tags || []).map((t) => t.name);
   const setTags = async (t) => { try { await api('PUT', `/api/orders/${o.id}`, { tags: t }); render(); } catch (e) { fail(e); } };
-  return { title: `<b>${esc(o.first_name)} ${esc(o.last_name || '')}</b>${o.title ? ' · ' + esc(o.title) : ''}`, items: [
+  return { title: `${o.no ? `<span class="faint">${esc(o.no)}</span> ` : ''}<b>${esc(o.first_name)} ${esc(o.last_name || '')}</b>${o.title ? ' · ' + esc(o.title) : ''}`, items: [
     { icon: icon('edit'), label: 'Aç', run: () => openOrderEditor(o.id) },
     { icon: '➜', label: 'Aşamaya taşı', hint: cur.name, sub: [...stList(), ST_CANCEL].filter((s) => s.key !== cur.key).map((s) => ({ icon: s.icon, label: s.name, danger: s.key === 'cancelled', run: () => coMove(o, s.key) })) },
     !o.active_job_id && orderLeft(o) > 0 && o.status !== 'cancelled' ? { icon: icon('print'), label: 'Baskıya al', run: () => openNewPrint({ orderId: o.id }) } : null,
@@ -9704,7 +9706,7 @@ function labelSetHTML() {
 // Ayarlar grupları: her panel başlığına göre bir gruba düşer
 const SET_GROUPS = [['genel', 'Genel', 'gear'], ['magaza', 'Mağaza ve Kargo', 'pack'], ['trendyol', 'Trendyol', 'cart'], ['uretim', 'Üretim', 'layers'],
   ['bildirim', 'Bildirimler', 'bell'], ['hb', 'Hepsiburada', 'cart'], ['ha', 'Home Assistant', 'home'], ['uzak', 'Uzaktan erişim', 'lock'], ['veri', 'Veri ve Yedek', 'download']];
-const SET_MAP = [[/^Uygulama|^Tema|^Görünüm/, 'genel'], [/^Kargo|^Stok ne zaman|^Sipariş notları|^Düşük kâr/, 'magaza'], [/^Trendyol/, 'trendyol'], [/^Kategoriler|^Makineler|^Filament kurutma|^Özel günler/, 'uretim'],
+const SET_MAP = [[/^Uygulama|^Tema|^Görünüm/, 'genel'], [/^Kargo|^Stok ne zaman|^Sipariş notları|^Sipariş numarası|^Düşük kâr/, 'magaza'], [/^Trendyol/, 'trendyol'], [/^Kategoriler|^Makineler|^Filament kurutma|^Özel günler/, 'uretim'],
   [/^Bildirimler|^Haftalık/, 'bildirim'], [/^Home Assistant|^Elektrik/, 'ha'], [/^Hepsiburada/, 'hb'], [/^Telefon|^Uzak/, 'uzak'], [/^Yedek|^Arşiv|^Hata raporu/, 'veri']];
 const setGroup = () => { try { const g = localStorage.getItem('setGrp'); return SET_GROUPS.some((x) => x[0] === g) ? g : 'genel'; } catch { return 'genel'; } };
 function setGroupsBind() {
@@ -9741,6 +9743,14 @@ PAGES.ayarlar = {
       ${stockStageHTML()}
       ${rulesHTML()}
       ${tyConnHTML()}
+      <section class="panel"><div class="panel-h"><h2>Sipariş numarası (özel siparişler)</h2></div><div class="panel-b" style="display:grid;gap:10px">
+        <p class="muted" style="margin:0;font-size:13.5px">Her yeni özel siparişe kendiliğinden sıradaki numara verilir. Numara kartlarda, sipariş penceresinde ve aramada görünür.</p>
+        <div class="row" style="align-items:flex-end;gap:10px;flex-wrap:wrap">
+          <label class="field" style="max-width:120px"><span>Önek</span><input class="input" id="po-pre" value="${esc(S.settings.po_prefix ?? 'PO-')}" maxlength="8" placeholder="PO-"></label>
+          <label class="field" style="max-width:150px"><span>Sıradaki numara</span><input class="input" id="po-next" type="number" inputmode="numeric" min="1" value="${S.settings.po_next || 1001}"></label>
+          <span class="po-prev">Sıradaki: <b id="po-ex"></b></span>
+          <button class="btn btn-primary btn-sm" data-act="po-save">Kaydet</button></div>
+        <small class="muted">Numara en az 4 hane olur (PO-0042); 9999'dan sonra 5 haneye geçer. Var olan siparişlerin numarası değişmez.</small></div></section>
       <section class="panel"><div class="panel-h"><h2>Uygulama · kullanım şekli</h2></div><div class="panel-b" style="display:grid;gap:10px">
         <p class="muted" style="margin:0;font-size:13.5px">Seçtiğin işlere göre menüde ilgili sayfalar görünür. Hiçbiri seçili değilse hepsi görünür.</p>
         <div class="use-pick" id="use-pick">${USE_MODES.map(([v, t, , ic]) => `<button type="button" class="chip${useModes().includes(v) ? ' on' : ''}" data-v="${v}" aria-pressed="${useModes().includes(v)}">${icon(ic)} ${t}</button>`).join('')}</div>
@@ -9850,6 +9860,8 @@ PAGES.ayarlar = {
     </div></div></div>`;
   },
   after() {
+    const poEx = () => { const el = $('#po-ex'); if (el) el.textContent = `${$('#po-pre').value.trim()}${String(Math.max(1, parseInt($('#po-next').value) || 1)).padStart(4, '0')}`; };
+    $('#po-pre')?.addEventListener('input', poEx); $('#po-next')?.addEventListener('input', poEx); if ($('#po-ex')) poEx();
     $('#bp-skip')?.addEventListener('change', async (e) => {
       try { S.settings = await api('PUT', '/api/settings', { bp_marker_skip: e.target.checked }); toast(e.target.checked ? 'Tabla işareti uyarısı geçilecek' : 'Tabla işareti uyarısında yazıcı bekleyecek'); }
       catch (err) { e.target.checked = !e.target.checked; fail(err); }
@@ -10174,6 +10186,10 @@ const ACTIONS = {
   'pq-mv': async (el) => { try { await api('POST', `/api/pq/${el.dataset.id}/move`, { d: +el.dataset.d }); await pqRefresh(); } catch (e) { fail(e); } },
   'pq-cancel': async (el) => { if (!el.dataset.arm) { el.dataset.arm = '1'; el.classList.add('arm'); toast('Tablayı kuyruktan çıkarmak için tekrar basın'); return; } try { await api('DELETE', `/api/pq/${el.dataset.id}`); await pqRefresh(); loadProducts(); } catch (e) { fail(e); } },
   'pq-retry': async (el) => { try { await api('POST', `/api/pq/${el.dataset.id}/retry`); toast('Kuyruğun başına eklendi; tabla boşsa başlatın'); await pqRefresh(); } catch (e) { fail(e); } },
+  'po-copy': (el) => copyText(el.dataset.no, el.dataset.no),
+  'po-save': async () => {
+    try { S.settings = { ...S.settings, ...(await api('PUT', '/api/settings', { po_prefix: $('#po-pre').value.trim(), po_next: parseInt($('#po-next').value) })) }; toast('Sipariş numarası ayarı kaydedildi'); } catch (e) { fail(e); }
+  },
   'pq-dup': async (el) => {
     const id = el.dataset.id; el.disabled = true;
     const go = async () => { const r = await api('POST', `/api/pq/${id}/dup`, { n: 1 }); await pqRefresh(); return r; };
@@ -12141,7 +12157,7 @@ function ckBuild() {
   add('Ürünler', S.products.map((p) => ({ key: `p:${p.id}`, t: p.name, sub: `${p.category ? p.category + ' · ' : ''}stok ${p.stock}${p.in_production ? ` · +${p.in_production} baskıda` : ''}`, thumb: p.thumbnail,
     sc: Math.max(ckScore(p.name, q) * 2, ckScore(p.barcodes, q), ckScore(p.file_name, q)), run: () => { location.hash = `#/urun?id=${p.id}`; }, alt: () => openNewPrint(p.id), altLabel: 'Bas', alt2: () => openProductEditor(p.id) })), 8);
   add('Baskıda', (S.jobs || []).filter((j) => j.status === 'printing').map((j) => ({ t: `${j.product_name} ×${j.quantity}`, sub: `${j.printer || 'makinesiz'} · ${j.ends_at <= nowS() ? 'sonuç bekliyor' : 'bitiş ' + fmtClock(j.ends_at)}`, thumb: j.thumbnail, sc: ckScore(j.product_name + ' ' + (j.printer || ''), q), run: () => (j.ends_at <= nowS() ? openResult(j.id) : openJobMenu(j.id)) })), 4);
-  add('Özel siparişler', (S.orders || []).map((o) => ({ t: `${o.first_name} ${o.last_name || ''}`.trim(), sub: `${o.title || o.details || ''} · ${stOf(o).name}`, thumb: o.image, sc: Math.max(ckScore(`${o.first_name} ${o.last_name || ''}`, q), ckScore(o.title, q), ckScore(o.phone, q)), run: () => openOrderEditor(o.id) })), 4);
+  add('Özel siparişler', (S.orders || []).map((o) => ({ t: `${o.first_name} ${o.last_name || ''}`.trim(), sub: `${o.no ? o.no + ' · ' : ''}${o.title || o.details || ''} · ${stOf(o).name}`, thumb: o.image, sc: Math.max(ckScore(`${o.first_name} ${o.last_name || ''}`, q), ckScore(o.title, q), ckScore(o.phone, q), ckScore(o.no, q) * 2, q.replace(/\D/g, '').length >= 3 && (o.no || '').replace(/\D/g, '').endsWith(q.replace(/\D/g, '')) ? 5 : 0), run: () => openOrderEditor(o.id) })), 4);
   add('Makaralar', (S.spools || []).map((x) => ({ t: `#${x.code} ${x.color_name || colorName(x.color_hex) || ''}`, sub: `${[x.brand, x.material].filter(Boolean).join(' · ')} · ${Math.round(x.remaining)} g`, swatch: x.color_hex, sc: Math.max(ckScore(x.code, q) * 2, ckScore(x.color_name || colorName(x.color_hex), q), ckScore(x.brand, q)), run: () => { location.hash = '#/filament'; setTimeout(() => openSpoolEditor(x.id), 350); } })), 4);
   add('Ortak parça / diğer amaçlı', [...(S.components || []), ...(S.misc || [])].map((c) => ({ t: c.name, sub: c.kind === 'misc' ? 'Diğer amaçlı' : `Ortak parça · havuzda ${c.stock}`, thumb: c.thumbnail, sc: ckScore(c.name + ' ' + (c.file_name || ''), q), run: () => openCompEditor(c.id), alt: () => openNewPrint({ componentId: c.id }), altLabel: 'Bas' })), 4);
   return out;
