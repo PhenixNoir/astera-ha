@@ -5138,8 +5138,12 @@ def _tm_products():
     for r in db().execute("SELECT id, barcodes FROM products WHERE COALESCE(archived,0)=0"):
         bcs = [ty[c]["barcode"] for c in split_codes(r["barcodes"]) if c in ty]
         if bcs:
-            ds = sorted({ty[b.lower()]["delivery"] for b in bcs if ty[b.lower()]["delivery"] is not None})
-            out[r["id"]] = {"barcodes": bcs, "delivery": ds}
+            # arşivdeki ilanlar termin hesabına ve gönderime girmez (satışta değiller); hepsi arşivdeyse yine de gösterilir
+            act = [b for b in bcs if not ty[b.lower()]["archived"]] or bcs
+            ds = sorted({ty[b.lower()]["delivery"] for b in act if ty[b.lower()]["delivery"] is not None})
+            out[r["id"]] = {"barcodes": act, "delivery": ds,
+                            "by": [{"barcode": b, "delivery": ty[b.lower()]["delivery"], "title": ty[b.lower()]["title"],
+                                    "on_sale": ty[b.lower()]["on_sale"], "archived": ty[b.lower()]["archived"]} for b in bcs]}
     return out
 
 

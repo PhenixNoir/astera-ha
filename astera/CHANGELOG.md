@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.17.12
+
+- Termin: ürüne bağlı arşivdeki Trendyol ilanları artık "Trendyol'da şu an" hesabına ve profil gönderimine girmiyor (yanlış "1–2 gün" görünmüyor).
+- Termin ekranında bir ürünün barkodlarının terminleri farklıysa hangisinin kaç gün olduğu satırın altında yazıyor.
+- Termin gönderiminde Trendyol bir barkodun sonucunu bildirmezse artık "başarılı" sayılmıyor; 90 saniye sonra Trendyol'daki gerçek termin okunuyor.
+
 ## 1.17.11
 
 - Baskı dosyasındaki **duraklatmalar** okunuyor (G-code taranmadan, dilimleyicinin katman listesinden): yükleme onayında, plaka hücresinde ve Bas penceresindeki planda "⏸ 12. katman" etiketi. Eski dosyalar açılışta bir kez taranır.

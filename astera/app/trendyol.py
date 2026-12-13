@@ -1546,22 +1546,29 @@ def set_delivery_bulk(pairs):
         d = _sf(lambda h: _request("/integration/product/sellers/{sid}/products/delivery-info-bulk-update", None, method="POST",
                                    body=body, extra_headers=h))
         res = _batch_all(d.get("batchRequestId"), len(part))
-        if res["done"] is False:
-            pending += len(part)
         for b, dd in part:
             st = res["items"].get(str(b))
             if st and st[0] == "FAILED":
                 failed.append({"barcode": b, "reason": st[1] or "Trendyol reddetti"})
-            elif res["done"] is False and not st:
-                continue   # sonucu henüz yok: bekliyor
-            else:
+            elif st and st[0] == "SUCCESS":
                 ok.append(b)
+            else:
+                pending += 1   # Trendyol bu barkod için sonuç bildirmedi: başarılı sayılmaz, ürün tazelemesinde gerçeği okunur
         with _lock:
             for b, dd in part:
                 if b in ok:
                     _db().execute("UPDATE ty_products SET delivery=? WHERE barcode=?", (int(dd), b))
             _db().commit()
+    if pending:   # sonucu belirsiz olanlar: biraz sonra ürünler tazelenip Trendyol'daki gerçek termin okunur
+        threading.Timer(90, _resync_quiet).start()
     return {"sent": len(pairs), "ok": ok, "failed": failed, "pending": pending}
+
+
+def _resync_quiet():
+    try:
+        sync_products()
+    except Exception as e:  # noqa
+        print("Termin sonrası ürün tazeleme hatası:", e)
 
 
 def _batch_all(bid, n, tries=15):

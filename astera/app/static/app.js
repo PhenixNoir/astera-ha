@@ -13320,6 +13320,10 @@ const TM_COLORS = ['#3ccf7e', '#ff7a45', '#6ea0ff', '#E3B008', '#c77dff', '#ff5d
 const tmColor = (p, i) => p.color || TM_COLORS[i % TM_COLORS.length];
 const tmCur = (pid) => S.tm?.products?.[pid]?.delivery || [];
 const tmCurTxt = (pid) => { const d = tmCur(pid); return !d.length ? 'bilinmiyor' : d.length === 1 ? `${d[0]} gün` : `${d[0]}–${d[d.length - 1]} gün`; };
+// Ürünün Trendyol barkodları ve her birinin termini (birden çok ilan/varyant bağlıysa hangisinin farklı olduğu görünsün)
+const tmByTxt = (pid) => (S.tm?.products?.[pid]?.by || []).map((x) => `${x.barcode}: ${x.delivery ?? '?'} gün${x.archived ? ' (arşivde)' : x.on_sale === 0 ? ' (satışta değil)' : ''}`).join('\n');
+const tmMixHTML = (pid) => { const by = S.tm?.products?.[pid]?.by || []; if (by.length < 2 || new Set(by.map((x) => x.delivery)).size < 2) return '';
+  return `<span class="tm-mix" title="${esc(tmByTxt(pid))}">${by.length} barkod, terminleri farklı: ${by.map((x) => `${esc(x.barcode)} → ${x.delivery ?? '?'} gün${x.archived ? ' (arşivde)' : x.on_sale === 0 ? ' (satışta değil)' : ''}`).join(' · ')}</span>`; };
 function tmDist(items) {
   const m = {}; Object.values(items).forEach((d) => { m[d] = (m[d] || 0) + 1; });
   return Object.entries(m).sort((a, b) => a[0] - b[0]);
@@ -13357,7 +13361,7 @@ function tmEditorHTML() {
       return `<div class="tm-row${d != null ? ' in' : ''}${e.sel.has(p.id) ? ' sel' : ''}" style="--i:${Math.min(i, 14)}" data-tm="${p.id}">
         <label class="tm-cb"><input type="checkbox" data-act="tm-sel" data-id="${p.id}" ${e.sel.has(p.id) ? 'checked' : ''} aria-label="Seç"></label>
         <span class="mp-im${p.thumbnail ? '' : ' none'}" style="${thumbStyle(p.thumbnail)}"></span>
-        <span class="mp-g"><b>${esc(p.name)}</b><small>${[p.category, `Trendyol'da şu an ${tmCurTxt(p.id)}`].filter(Boolean).map(esc).join(' · ')}</small></span>
+        <span class="mp-g"><b>${esc(p.name)}</b><small title="${esc(tmByTxt(p.id))}">${[p.category, `Trendyol'da şu an ${tmCurTxt(p.id)}`].filter(Boolean).map(esc).join(' · ')}</small>${tmMixHTML(p.id)}</span>
         ${d != null ? `${tmStep(p.id, d)}<span class="tm-diff${ch ? '' : ' same'}">${ch ? `${cur.length ? cur.join('/') : '?'} → ${d}` : 'aynı'}</span>`
           : `<button class="btn btn-sm" data-act="tm-add" data-id="${p.id}">${icon('plus')} Ekle</button><span class="tm-diff same">profilde değil</span>`}</div>`;
     }).join('') : '<div class="mp-empty">Ürün bulunamadı</div>'}</div>
