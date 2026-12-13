@@ -233,7 +233,7 @@ const NAV = [
   { r: 'plan', label: 'Plan', icon: 'plan', title: 'Üretim planı' },
   { r: 'kuyruk', label: 'Kuyruk', icon: 'send', title: 'Baskı kuyruğu' },
   { r: 'yazicilar', label: 'Yazıcılar', icon: 'print', title: 'Yazıcılar' },
-  { r: 'hazirla', label: 'Hazırla', icon: 'pack', title: 'Hazırlanacaklar' },
+  { r: 'hazirla', label: 'Gerekenler', icon: 'pack', title: 'Gerekenler' },
   { r: 'siparisler', label: 'Siparişler', icon: 'clip', title: 'Siparişler' },
   { r: 'iadeler', label: 'İadeler', icon: 'return', title: 'İadeler' },
   { r: 'sorular', label: 'Sorular', icon: 'chat', title: 'Müşteri soruları' },
@@ -297,7 +297,7 @@ function navAll() {
 }
 // Kullanım şekli (ilk açılışta seçilir, Ayarlar → Genel'den değişir): seçilmeyen işlere ait sayfalar menüde görünmez
 const USE_MODES = [
-  ['ty', 'Pazar yerinde satıyorum', 'Trendyol siparişleri gelir; basıp gönderirim.', 'cart', ['Siparişler, Hazırla, İadeler, Sorular', 'Kâr, Finans, Buybox', 'Trendyol bağlantısı']],
+  ['ty', 'Pazar yerinde satıyorum', 'Trendyol siparişleri gelir; basıp gönderirim.', 'cart', ['Siparişler, Gerekenler, İadeler, Sorular', 'Kâr, Finans, Buybox', 'Trendyol bağlantısı']],
   ['custom', 'Özel sipariş alıyorum', 'Müşteriye özel figür, parça, boyama işleri.', 'clip', ['Özel sipariş panosu', 'Kalem ve parça takibi', 'Termin takibi']],
   ['stock', 'Stok için üretiyorum', 'Kendi ürünlerimi basıp rafta tutuyorum.', 'box', ['Ürünler ve stok', 'Plan: neyi kaç tane basmalı', 'Elle satış ve barkod']],
   ['farm', 'Çok makine yönetiyorum', 'Birden fazla yazıcı; doluluk ve sıra önemli.', 'layers', ['Makine bağlantıları', 'Canlı durum ve ısı', 'Başarısızlık analizi']],
@@ -445,7 +445,7 @@ function renderNav() {
 const HINTS = [
   { id: 'cmdk', sel: '#cmdk-btn', t: 'Hızlı arama', x: 'Ctrl+K ile ürün, sipariş, müşteri ya da sayfa ara; "yeni baskı", "yedek al" gibi komutları buradan çalıştır.' },
   { id: 'plan', sel: '#subnav a[href="#/plan"], #nav a[data-g="uretim"]', t: 'Plan', x: 'Satış hızına ve stoğa bakıp hangi üründen kaç tane basman gerektiğini sıralar.' },
-  { id: 'hazirla', sel: '#subnav a[href="#/hazirla"]', t: 'Hazırla', x: 'Bugün çıkacak siparişlerin ürünlerini tek listede toplar; rafta olmayanları gösterir.' },
+  { id: 'hazirla', sel: '#subnav a[href="#/hazirla"]', t: 'Gerekenler', x: 'Bugün çıkacak siparişlerin ürünlerini tek listede toplar; rafta olmayanları gösterir.' },
   { id: 'kar', sel: '#subnav a[href="#/kar"], #nav a[data-g="para"]', t: 'Kâr', x: 'Komisyon, kargo, malzeme ve elektrik düşülmüş gerçek kârını ürün ürün gösterir.' },
   { id: 'pbar', sel: '#pbar .pb', t: 'Makine durumu', x: 'Bağlı makinelerin üzerine gelince kalan süre, nozul ve tabla sıcaklığı görünür.' },
   { id: 'rclick-ord', sel: '.tyo-row', route: 'siparisler', t: 'Sağ tık', x: 'Sipariş satırına sağ tıkla: hazırla, barkod bas, sipariş numarasını kopyala. Tıklayınca ayrıntı sağdan açılır; ↑ ↓ ile gezersin.' },
@@ -947,7 +947,7 @@ function atDeskHTML() {
   }
   const cutH = cut && cut > t ? `<div class="at-cutc"><span>kargoya</span>${dlChip(cut)}</div>` : '';
   head = head ? head.replace('<div class="at-ch">', `<div class="at-ch">${cutH}`) : cutH ? `<div class="at-ch">${cutH}</div>` : '';
-  return `<div class="at-h"><h2>Kargo masası</h2><a class="btn btn-ghost btn-sm" href="#/hazirla">Hazırla</a></div>${head}<div class="at-pkgs">${list}</div>${packBarHTML()}`;
+  return `<div class="at-h"><h2>Kargo masası</h2><a class="btn btn-ghost btn-sm" href="#/hazirla">Gerekenler</a></div>${head}<div class="at-pkgs">${list}</div>${packBarHTML()}`;
 }
 function atCorkHTML() {
   if (!S.todos) return '<div class="at-h"><h2>Mantar pano</h2></div><div class="pick-item skel" style="height:90px"></div>';
@@ -6599,7 +6599,7 @@ async function tyNoteSave(no, note) {
     toast(r.note ? 'Not kaydedildi' : 'Not silindi');
   } catch (e) { fail(e); }
 }
-const tnRedraw = () => { document.activeElement?.blur(); if (DRW.kind === 'ty' && DRW.key) drawerOpen('ty', DRW.key); setTimeout(() => { const t = $('#tn-ta'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); tnGrow(t); } }, 30); };
+const tnRedraw = () => { document.activeElement?.blur(); if (DRW.kind === 'ty' && DRW.key) drawerOpen('ty', DRW.key); else if (typeof masaOn === 'function' && masaOn()) tyoRes(); setTimeout(() => { const t = $('#tn-ta'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); tnGrow(t); } }, 30); };
 const tnGrow = (t) => { t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; };
 const TN_ACTIONS = {
   'tn-q': (el) => { const t = $('#tn-ta'); if (!t) return; const v = el.dataset.v; t.value = t.value.trim() ? `${t.value.trim()} · ${v}` : v; t.focus(); t.setSelectionRange(t.value.length, t.value.length); tnGrow(t); },
@@ -6611,7 +6611,7 @@ const TN_ACTIONS = {
 // Kalem kontrolü: 3 ve daha fazla kalemli siparişte her kalemin yanında kutucuk; hepsi işaretlenmeden
 // ayrıntı panelinden "Hazırlanıyor'a çek" ve "Barkod" uyarır. Liste aşağı taşıyorsa "N kalem daha" balonu çıkar.
 const OCK_MIN = 3;
-const ocChkOn = (p) => ['new', 'picking'].includes(p.tab) && p.lines.filter((l) => !TY_CANCEL.has(l.status)).length >= OCK_MIN;
+const ocChkOn = (p) => ['new', 'picking'].includes(p.tab) && (S.masaChk || p.lines.filter((l) => !TY_CANCEL.has(l.status)).length >= OCK_MIN);
 function ocChkLoad() { try { return JSON.parse(localStorage.getItem('ocChk') || '{}') || {}; } catch { return {}; } }
 function ocChkSave(pkg, keys) {
   const m = ocChkLoad(); delete m[pkg]; if (keys.length) m[pkg] = keys;
@@ -8090,7 +8090,7 @@ function pickBar(i) {
 }
 function pickListHTML() {
   const d = S.pick;
-  if (!d.items.length) return `<div class="empty panel"><h3>Hazırlanacak sipariş yok</h3><p>Trendyol'da Yeni durumunda sipariş görünmüyor. Panelde Yeni siparişiniz varsa Tanılama'yı çalıştırın.</p><button class="btn" data-act="ty-diag">Tanılama</button></div>${packedTodayHTML()}`;
+  if (!d.items.length) return `<div class="empty panel"><h3>Gereken ürün yok</h3><p>Trendyol'da Yeni durumunda sipariş görünmüyor. Panelde Yeni siparişiniz varsa Tanılama'yı çalıştırın.</p><button class="btn" data-act="ty-diag">Tanılama</button></div>${packedTodayHTML()}`;
   const a = analyzePick(d);
   const unmatched = a.items.filter((i) => i.product_id == null).length;
   const banner = unmatched ? `<div class="notice">${icon('barcode')}<div><b>${unmatched} ürün</b> hiçbir ürününüzle eşleşmedi. Satırı açıp hangi ürününüz olduğunu seçin; Trendyol barkodu o ürüne kaydedilir ve bundan sonra hep tanınır.</div></div>` : '';
@@ -9183,7 +9183,7 @@ function dashNewBody() {
 function tyDashHTML() {
   if (!S.settings?.ty_seller_id) return '';
   return `<section class="panel ty-dash"><div class="panel-h"><h2>Trendyol siparişleri</h2>
-      <div style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" data-act="pick-refresh" id="pick-refresh" aria-label="Yenile">${icon('refresh')}</button><a class="btn btn-ghost btn-sm" href="#/hazirla">Hazırla sayfası</a></div></div>
+      <div style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" data-act="pick-refresh" id="pick-refresh" aria-label="Yenile">${icon('refresh')}</button><a class="btn btn-ghost btn-sm" href="#/hazirla">Gerekenler sayfası</a></div></div>
     <div class="panel-b" id="ty-dash-body">${S.pick ? tyDashBody() : '<div class="pick-item skel" style="height:64px"></div>'}</div></section>`;
 }
 function fillTyDash() { const el = $('#ty-dash-body'); if (el && S.pick) el.innerHTML = tyDashBody(); atFill('side'); }
@@ -9250,7 +9250,7 @@ PAGES.satis = {
           <button class="btn btn-sm" data-act="ty-sync" ${st.ty_seller_id ? '' : 'disabled'}>${icon('refresh')} Şimdi kontrol et</button></div></div>
         <div class="panel-b" style="display:grid;gap:16px">
           <div class="ty-status">${status}</div>
-          <div class="notice" style="background:var(--sheet-2)">${icon('cart')}<div>Yeni siparişler stoğa dokunmaz. Siparişi paketleyip Trendyol'da <b>Hazırlanıyor</b>'a çektiğinizde stok düşer ve sipariş <b>Paketlendi</b> olarak görünür. Kontrol ${st.ty_interval_min} dakikada bir yapılır; Hazırla sayfasındaki <b>Yenile</b> hemen kontrol eder.</div></div>
+          <div class="notice" style="background:var(--sheet-2)">${icon('cart')}<div>Yeni siparişler stoğa dokunmaz. Siparişi paketleyip Trendyol'da <b>Hazırlanıyor</b>'a çektiğinizde stok düşer ve sipariş <b>Paketlendi</b> olarak görünür. Kontrol ${st.ty_interval_min} dakikada bir yapılır; Gerekenler sayfasındaki <b>Yenile</b> hemen kontrol eder.</div></div>
           ${S.tyUnmatched.length ? `<div><p style="margin:0 0 10px;font-weight:600">Eşleşmeyen sipariş satırları (${S.tyUnmatched.length})</p>
             <p class="muted" style="margin:0 0 10px;font-size:14px">Bu satırların barkodu hiçbir ürününüzde yok. Ürünü seçin; barkod o ürüne kaydedilir. Sipariş paketlenmişse stok hemen düşer, Yeni ise paketlenince düşer.</p>
             <div class="unmatched">${S.tyUnmatched.map((l) => `<div class="um"><div><div class="t">${esc(l.product_name || '')} <span class="muted">×${l.quantity}</span></div>
@@ -9341,7 +9341,7 @@ async function openTyDiag() {
     $('#diag-body').innerHTML = `
       <p style="margin:0">Son 14 günde Trendyol'un döndürdüğü paket sayıları:</p>
       <div class="tbl-wrap"><table class="tbl"><tbody>${Object.entries(r.by_status).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num"><b>${esc(v)}</b></td></tr>`).join('')}</tbody></table></div>
-      ${typeof created === 'number' && created > 0 ? `<div class="notice" style="background:var(--ok-wash)">${icon('check')}<div>Trendyol ${created} Yeni paket döndürüyor. Hazırla sayfası ve aktarım artık bunları görmeli.</div></div>` : ''}
+      ${typeof created === 'number' && created > 0 ? `<div class="notice" style="background:var(--ok-wash)">${icon('check')}<div>Trendyol ${created} Yeni paket döndürüyor. Gerekenler sayfası ve aktarım artık bunları görmeli.</div></div>` : ''}
       <p class="muted" style="margin:0;font-size:13.5px">Bu çıktıda API anahtarı veya müşteri adı/adresi yoktur. "Çıktıyı kopyala" ile kopyalayıp sohbete yapıştırabilirsiniz.</p>
       <pre class="diag-pre">${esc(S.diagText)}</pre>`;
     $('#diag-copy').disabled = false;
@@ -10137,6 +10137,7 @@ const ACTIONS = {
   ...TN_ACTIONS,
   ...REC_ACTIONS,
   'close': () => closeModal(),
+  'close-modal': () => closeModal(),
   'diag-dl': () => diagDownload(),
   'demo-end': () => demoEnd(),
   'hints-reset': async () => { try { S.settings = await api('PUT', '/api/settings', { hints_reset: true, hints_off: false }); toast('İpuçları yeniden gösterilecek'); render(); } catch (e) { fail(e); } },
@@ -11422,7 +11423,7 @@ async function openSend(pid, opts = {}) {
     await cmLoad();
     can.forEach((x) => { const fp = pl.plates.filter((y) => y.model === x.model).sort((a, b) => (b.filaments?.length || 0) - (a.filaments?.length || 0) || b.qty - a.qty)[0]; if (fp) cmInit(x.name, pid, fp.filaments); });
   } catch (e) { return fail(e); }
-  openModal(`<div class="modal-h"><h2>${icon('send')} Bas</h2><button class="icon-btn" data-act="close-modal" aria-label="Kapat">${icon('x')}</button></div>
+  openModal(`<div class="modal-h"><h2>${icon('send')} Bas</h2><button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
     <div class="modal-b sd" id="sd-body">${sdBody()}</div>
     <div class="modal-f sd-f"><label class="switch sd-empty"><input type="checkbox" id="sd-empty"> <span>Tablalar boş</span></label><span class="spacer"></span>
       <button class="btn btn-ghost" data-act="sd-manual">Elle kayıt</button><button class="btn btn-primary btn-lg" id="sd-go" data-act="sd-go" disabled>${icon('send')} Başlat</button></div>`, 'sd-modal');
@@ -12958,7 +12959,7 @@ async function tyBack(ids) {
   const pk = (S.tyOrders?.packages || []).filter((p) => ids.includes(p.package_id));
   const one = pk.length === 1 ? pk[0] : null;
   openModal(`<div class="modal-h"><h2>Yeni'ye geri al</h2><button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
-    <div class="modal-b" style="display:grid;gap:10px"><p style="margin:0">${one ? `<b>#${esc(one.order_number)}</b>${one.customer ? ` · ${esc(one.customer)}` : ''}` : `<b>${pk.length} sipariş</b>`} burada tekrar <b>Yeni</b> sekmesinde ve Hazırla listesinde görünecek.</p>
+    <div class="modal-b" style="display:grid;gap:10px"><p style="margin:0">${one ? `<b>#${esc(one.order_number)}</b>${one.customer ? ` · ${esc(one.customer)}` : ''}` : `<b>${pk.length} sipariş</b>`} burada tekrar <b>Yeni</b> sekmesinde ve Gerekenler listesinde görünecek.</p>
       <p class="muted" style="margin:0;font-size:13px">Trendyol / Hepsiburada'daki durum değişmez (orada Hazırlanıyor kalır). Stoktan düşülen ürünler geri eklenmez, çünkü sipariş yine hazırlanacak. Hazırlayınca “Hazırlandı” de; pazaryerine bir şey gönderilmez.</p></div>
     <div class="modal-f"><div class="right"><button class="btn" data-act="close">Vazgeç</button><button class="btn btn-primary" id="bk-go">↩ Yeni'ye geri al</button></div></div>`, 'narrow');
   $('#bk-go').onclick = async () => { const b = $('#bk-go'); b.disabled = true;

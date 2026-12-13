@@ -1,5 +1,16 @@
 # Sürüm notları
 
+## 1.17.6
+
+- Siparişler → Trendyol → Yeni artık **paketleme masası**: her seferinde tek sipariş, büyük ürün görselleriyle. Ürünleri işaretle → Hazırlanıyor'a çek → barkodu bas → sıradaki kendiliğinden açılır. Üstte adım şeridi.
+- Solda sıradaki paketler (barkod bekleyen yarım paket en üstte) ve bugün çıkanlar.
+- Kargo saati şeridi: kalan süre, bugün çıkacak / gecikmiş / eksik ürün / bugün çıkan, sıradakilerin kârı; yeni sipariş sesi aç/kapat.
+- Toplu işlem: seçilenleri Hazırlanıyor'a çek, barkodlarını toplu bas.
+- Rafta eksik ürüne "Hemen bas" düğmesi.
+- "Masa | Liste" düğmesiyle eski listeye dönülebilir; ← → ile önceki / sonraki sipariş.
+- "Hazırla" sekmesinin adı **Gerekenler** oldu; ürün görselleri büyüdü.
+- Bas penceresindeki × (kapat) düğmesi çalışmıyordu, düzeldi.
+
 ## 1.17.5
 - Bas penceresi: baskı seçenekleri (tabla seviyeleme, akış / titreşim kalibrasyonu, timelapse, ilk katman denetimi, plaka); son seçim hatırlanır.
 - Yazıcılar: karta tıklayınca ayrıntı penceresi (baskı durumu, hız, ışık, kamera, nozul / tabla sıcaklığı ayarı, fanlar, AMS nem ve kalan, tabla işareti algılama, eksen sıfırlama).

@@ -631,3 +631,115 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('button, a, input, select, label, .yz-cbtn')) return;
   pdOpen(c.dataset.yzn);
 });
+
+// ================================================================== Paketleme masası (Siparişler → Trendyol → Yeni)
+// Her seferinde tek sipariş, büyük görsellerle: ürünleri işaretle → Hazırlanıyor'a çek → barkodu bas → sıradaki açılır.
+// Sipariş içeriği çekmecedeki ile aynıdır (tyoBody): notlar, kurallar, kargo, kâr ve düğmeler oradan gelir.
+const masaOn = () => lsGet('tyoView', 'masa') === 'masa' && S.oSrc === 'ty' && S.tyo.tab === 'new';
+const msDl = (p) => effDeadline(p.deadline) || 9e12;
+function masaQueue() {
+  const d = S.tyOrders; if (!d) return [];
+  const q = d.packages.filter((p) => tyoBase(p) && (p.tab === 'new' || (p.tab === 'picking' && p.can_label && !p.label_at && !p.back_at)));
+  // önce barkodu bekleyenler (yarım kalmış paket), sonra son teslime göre
+  return q.sort((a, b) => (a.tab === 'picking' ? 0 : 1) - (b.tab === 'picking' ? 0 : 1) || msDl(a) - msDl(b) || a.order_date - b.order_date);
+}
+const msToday = (t) => { if (!t) return false; const d = new Date(t * 1000), n = new Date(); return d.toDateString() === n.toDateString(); };
+const msDone = () => (S.tyOrders?.packages || []).filter((p) => p.tab === 'picking' && p.label_at && msToday(p.label_at));
+function msCutS() { const cut = S.settings?.ship_cutoff || '17:00', [h, m] = cut.split(':').map(Number), c = new Date(); c.setHours(h, m || 0, 0, 0); return Math.floor(c.getTime() / 1000); }
+function msCutLeft() { const s = msCutS() - nowS(); if (s <= 0) return 'kargo saati geçti'; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return `${h ? `${h} sa ` : ''}${m} dk kaldı`; }
+function masaStrip(Q) {
+  const due = Q.filter((p) => dueToday(effDeadline(p.deadline))), late = Q.filter((p) => effDeadline(p.deadline) && effDeadline(p.deadline) < nowS());
+  const miss = Q.reduce((a, p) => a + Object.values(ordShort(p).by).filter((x) => x.miss).length, 0);
+  const kar = Q.reduce((a, p) => a + (orderProfit(p)?.profit || 0), 0);
+  const done = msDone().length, all = done + due.length;
+  const snd = U('nf.sound') !== false;
+  return `<div class="ms-cut"><span class="ms-clk">${icon('parcel')}<b>${esc(S.settings?.ship_cutoff || '17:00')}</b><span>kargo · <b id="ms-cd">${msCutLeft()}</b></span></span>
+    <span class="ms-bar" title="Bugün çıkan ${done} / ${all}"><i style="width:${all ? Math.round(done / all * 100) : 100}%"></i></span>
+    <span class="ms-sum"><span><b>${due.length}</b> bugün çıkacak</span>${late.length ? `<span class="bad"><b>${late.length}</b> gecikmiş</span>` : ''}${miss ? `<span class="bad"><b>${miss}</b> eksik ürün</span>` : ''}<span><b>${done}</b> bugün çıktı</span><span>sıradakilerin kârı <b>${fmtTL(kar)}</b></span></span>
+    <button type="button" class="ms-snd${snd ? ' on' : ''}" data-act="masa-snd" title="Yeni sipariş düşünce kısa ses">${icon('bell')}<span>${snd ? 'Ses açık' : 'Ses kapalı'}</span></button></div>`;
+}
+function masaHTML() {
+  const Q = masaQueue();
+  if (!Q.find((p) => p.package_id === S.masaCur)) S.masaCur = Q[0]?.package_id;
+  const p = Q.find((x) => x.package_id === S.masaCur);
+  [...S.tyo.sel].forEach((k) => { if (!Q.some((x) => x.package_id === k)) S.tyo.sel.delete(k); });
+  const nsel = S.tyo.sel.size, done = msDone();
+  const thumbs = (x) => x.lines.filter((l) => !TY_CANCEL.has(l.status)).slice(0, 3).map((l) => `<span class="ms-th" style="${thumbStyle(l.thumbnail)}">${l.quantity > 1 ? `<i>×${l.quantity}</i>` : ''}</span>`).join('');
+  const q = `<aside class="ms-q"><div class="ms-qh"><b>Sıradaki paketler</b><span class="ms-n">${Q.length}</span>${Q.length > 1 ? `<label class="ms-all" title="Hepsini seç"><input type="checkbox" id="ms-all" ${nsel && nsel === Q.length ? 'checked' : ''}> Toplu</label>` : ''}</div>
+    <div class="ms-ql">${Q.map((x, i) => { const un = x.lines.filter((l) => !TY_CANCEL.has(l.status)).reduce((a, l) => a + l.quantity, 0), sh = Object.values(ordShort(x).by).some((y) => y.miss);
+      return `<div class="ms-qi${x === p ? ' cur' : ''}${x.tab === 'picking' ? ' half' : ''}" data-act="masa-go" data-id="${esc(x.package_id)}" style="--i:${Math.min(i, 12)}" role="button" tabindex="0">
+        <input type="checkbox" class="ms-sel" data-ms-sel="${esc(x.package_id)}" ${S.tyo.sel.has(x.package_id) ? 'checked' : ''} aria-label="Seç">
+        <span class="ms-ths">${thumbs(x)}</span>
+        <span class="ms-qt"><b>${esc(x.customer || x.order_number)}${tyRuleGift(x) ? ' 🎁' : ''}</b><small>${un} ürün · ${x.tab === 'picking' ? '<span class="ms-wait">barkod bekliyor</span>' : dlChip(effDeadline(x.deadline))}${sh ? ' · <span class="ms-miss">eksik</span>' : ''}</small></span></div>`; }).join('')}</div>
+    ${done.length ? `<div class="ms-qh ms-dh"><b>Bugün çıkanlar</b><span class="ms-n">${done.length}</span></div><div class="ms-ql">${done.slice(0, 30).map((x) => `<div class="ms-qi done" data-act="masa-open" data-id="${esc(x.package_id)}" role="button" tabindex="0"><span class="ms-ok">${icon('check')}</span><span class="ms-qt"><b>${esc(x.customer || x.order_number)}</b><small>${fmtWhen(x.label_at)}</small></span></div>`).join('')}</div>` : ''}</aside>`;
+  const bulk = nsel ? (() => { const sel = Q.filter((x) => S.tyo.sel.has(x.package_id)), np = sel.filter((x) => x.can_pick).length, nl = sel.filter((x) => x.tab === 'picking' && x.can_label).length;
+    return `<div class="ms-bulk"><b>${nsel} sipariş seçili</b><span class="spacer"></span>${np ? `<button class="btn btn-sm" data-act="masa-pick-sel">${icon('pack')} Hazırlanıyor'a çek (${np})</button>` : ''}${nl ? `<button class="btn btn-sm btn-primary" data-act="masa-label-sel">${icon('print')} Barkodları bas (${nl})</button>` : ''}<button class="btn btn-sm btn-ghost" data-act="masa-unsel">Bırak</button></div>`; })() : '';
+  let t;
+  if (!p) t = `<section class="ms-t ms-empty"><div class="ms-fin">${icon('check')}</div><h2>${done.length ? 'Hepsi paketlendi' : 'Paketlenecek sipariş yok'}</h2><p class="muted">${done.length ? `Bugün ${done.length} paket çıktı. Kargo ${esc(S.settings?.ship_cutoff || '17:00')}.` : "Trendyol'da Yeni sipariş görünmüyor."}</p></section>`;
+  else {
+    const step = p.tab === 'picking' ? 3 : 1, idx = Q.indexOf(p);
+    S.masaChk = true; let body; try { body = tyoBody(p); } finally { S.masaChk = false; }
+    t = `<section class="ms-t" data-pkg="${esc(p.package_id)}">
+      <div class="ms-steps" data-step="${step}">${[['Ürünleri kontrol et', 1], ["Hazırlanıyor'a çek", 2], ['Barkodu bas', 3]].map(([l, n], i) => `${i ? '<span class="ln"></span>' : ''}<span class="st" data-n="${n}"><i>${n}</i>${l}</span>`).join('')}</div>
+      <div class="ms-who"><div><small class="muted">${chBadge(p)}#${esc(p.order_number)}${p.city ? ` · ${esc(p.city)}${p.district ? ` / ${esc(p.district)}` : ''}` : ''}${p.repeat?.prev?.length ? ` · ${p.repeat.prev.length + 1}. siparişi` : ''}</small><h2>${esc(p.customer || 'Müşteri')}</h2></div>
+        <span class="spacer"></span>${p.tab === 'picking' ? '<span class="ms-wait big">Hazırlandı · barkod bekliyor</span>' : dlChip(effDeadline(p.deadline))}
+        <span class="ms-nav"><button class="icon-btn" data-act="masa-step" data-d="-1" ${idx > 0 ? '' : 'disabled'} aria-label="Önceki">${icon('chevron-left')}</button><span class="faint">${idx + 1}/${Q.length}</span><button class="icon-btn" data-act="masa-step" data-d="1" ${idx < Q.length - 1 ? '' : 'disabled'} aria-label="Sonraki">${icon('chevron-right')}</button></span></div>
+      ${body}</section>`;
+  }
+  return `<div class="msk${p ? '' : ' none'}">${masaStrip(Q)}${bulk}<div class="ms-w">${q}${t}</div></div>`;
+}
+// sipariş kartında hediye/not kuralı var mı (kuyruktaki 🎁 işareti)
+function tyRuleGift(p) { try { return orderRuleHits(p).some((h) => h.tone === 'gift') || !!p.gift; } catch { return false; } }
+function masaSteps() {
+  const t = $('.ms-t[data-pkg]'); if (!t) return;
+  const s = t.querySelector('.ms-steps'); let step = +s.dataset.step;
+  if (step < 3) { const it = t.querySelectorAll('.oc-item[data-ock]'), ck = t.querySelectorAll('.oc-item.ck[data-ock]'); step = it.length && ck.length === it.length ? 2 : 1; }
+  s.querySelectorAll('.st').forEach((x) => { const n = +x.dataset.n; x.classList.toggle('ok', n < step); x.classList.toggle('on', n === step); });
+  t.querySelector('.oc-acts .oc-btn.pri')?.classList.toggle('ms-glow', step >= 2);
+}
+function masaBind() {
+  const t = $('.ms-t[data-pkg]');
+  if (t) {
+    ocEnhance(t, t.dataset.pkg);
+    // eksik ürüne "Hemen bas"
+    t.querySelectorAll('.oc-item.out[data-ocp]').forEach((it) => {
+      const pr = productById(+it.dataset.ocp); if (!pr || it.querySelector('.ms-bas')) return;
+      it.querySelector('.oc-tx')?.insertAdjacentHTML('afterend', `<button type="button" class="btn btn-sm btn-primary ms-bas" data-act="masa-bas" data-pid="${pr.id}">${icon('send')} ${hasPlates(pr) ? 'Hemen bas' : 'Baskı ver'}</button>`);
+    });
+    t.querySelector('.oc-items')?.addEventListener('click', () => setTimeout(masaSteps, 0));
+    masaSteps();
+  }
+  $('#ms-all')?.addEventListener('change', (e) => { masaQueue().forEach((x) => (e.target.checked ? S.tyo.sel.add(x.package_id) : S.tyo.sel.delete(x.package_id))); tyoRes(); });
+  $$('[data-ms-sel]').forEach((cb) => { cb.addEventListener('click', (e) => e.stopPropagation()); cb.addEventListener('change', () => { cb.checked ? S.tyo.sel.add(cb.dataset.msSel) : S.tyo.sel.delete(cb.dataset.msSel); tyoRes(); }); });
+  clearInterval(S.msCdT); S.msCdT = setInterval(() => { const el = $('#ms-cd'); if (!el) return clearInterval(S.msCdT); el.textContent = msCutLeft(); }, 30000);
+}
+const _tyoResults = tyoResults, _tyoBindRes = tyoBindRes, _tyoPage = tyoPage;
+tyoResults = function () { return masaOn() ? masaHTML() : _tyoResults(); };
+tyoBindRes = function () { if (masaOn()) return masaBind(); return _tyoBindRes(); };
+tyoPage = function (src) {
+  const h = _tyoPage(src); if (!S.tyOrders) return h;
+  const v = lsGet('tyoView', 'masa');
+  const seg = `<div class="seg ms-view" role="group" aria-label="Görünüm">${[['masa', 'Masa', 'pack'], ['liste', 'Liste', 'list']].map(([k, l, ic]) => `<button type="button" data-act="masa-view" data-v="${k}" class="${v === k ? 'on' : ''}">${icon(ic)}<span>${l}</span></button>`).join('')}</div>`;
+  return h.replace('<span class="spacer"></span>', `${S.tyo.tab === 'new' ? seg : ''}<span class="spacer"></span>`);
+};
+function masaGo(id) {
+  S.masaCur = id; const sc = scrollY;
+  const el = $('#tyo-res'); if (!el) return; el.innerHTML = tyoResults(); tyoBindRes(); tick(); scrollTo(0, sc);
+  const t = $('.ms-t'); if (t && FX()) { t.classList.remove('ms-in'); void t.offsetWidth; t.classList.add('ms-in'); }
+}
+Object.assign(ACTIONS, {
+  'masa-view': (el) => { lsSet('tyoView', el.dataset.v); S.tyo.sel.clear(); tyoRedraw(); },
+  'masa-go': (el, e) => { if (e?.target?.closest('input,button:not([data-act="masa-go"]),a,[data-zoom]')) return; masaGo(el.dataset.id); },
+  'masa-step': (el) => { const Q = masaQueue(), i = Q.findIndex((x) => x.package_id === S.masaCur), n = Q[i + +el.dataset.d]; if (n) masaGo(n.package_id); },
+  'masa-open': (el) => drawerOpen('ty', el.dataset.id),
+  'masa-pick-sel': () => tyoPick(masaQueue().filter((p) => p.can_pick && S.tyo.sel.has(p.package_id)).map((p) => p.package_id)),
+  'masa-label-sel': (el) => { const ids = masaQueue().filter((p) => p.tab === 'picking' && p.can_label && S.tyo.sel.has(p.package_id)).map((p) => p.package_id); ids.forEach((i) => S.tyo.sel.delete(i)); tyLabel(ids, el); },
+  'masa-unsel': () => { S.tyo.sel.clear(); tyoRes(); },
+  'masa-bas': (el) => { const pr = productById(+el.dataset.pid); if (!pr) return; hasPlates(pr) ? openSend(pr.id) : openNewPrint(pr.id); },
+  'masa-snd': () => { const on = U('nf.sound') === false; uipSet('nf.sound', on); if (on) { try { soundOrder(); } catch { /* */ } } toast(on ? 'Yeni sipariş gelince ses çalar' : 'Sipariş sesi kapatıldı'); tyoRes(); },
+});
+// masada ← → ile önceki / sonraki sipariş, Enter ile sıradaki adım (çekmece kapalıyken)
+document.addEventListener('keydown', (e) => {
+  if (!masaOn() || route() !== 'siparisler' || DRW.kind || $('.modal-bg, .modal.open, #modal:not(.hidden)') || e.target.closest('input, textarea, select, [contenteditable]')) return;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const b = $(`[data-act="masa-step"][data-d="${e.key === 'ArrowRight' ? 1 : -1}"]`); if (b && !b.disabled) { e.preventDefault(); b.click(); } }
+});
