@@ -95,6 +95,8 @@ def init(db, lock, get_setting, set_setting, now, data_dir, upload_dir):
     pcols = {r[1] for r in c.execute("PRAGMA table_info(product_plates)")}
     if "bed_type" not in pcols:  # dosyanın dilimlendiği plaka (soğuk / dokulu PEI …)
         c.execute("ALTER TABLE product_plates ADD COLUMN bed_type TEXT")
+    if "pauses" not in pcols:    # dosyadaki duraklatmalar [{z, layer, kind}] (custom_gcode_per_layer.xml'den)
+        c.execute("ALTER TABLE product_plates ADD COLUMN pauses TEXT")
     if "opts" not in cols:      # baskı seçenekleri: tabla seviyeleme, akış / titreşim kalibrasyonu, timelapse, ilk katman denetimi
         c.execute("ALTER TABLE print_queue ADD COLUMN opts TEXT")
     c.commit()
@@ -183,7 +185,52 @@ def parse(data):
     th = names.get(f"metadata/plate_{plate}.png")
     if th:
         info["thumb"] = z.read(th)
+    info["pauses"] = _pauses(z, names, plate, ps)
     return info
+
+
+# Bambu Studio / OrcaSlicer katman komutları (Metadata/custom_gcode_per_layer.xml); type sırası CustomGCode::Type'tan
+_CG_TYPES = {"0": "color", "1": "pause", "2": "tool", "3": "template", "4": "custom",
+             "colorchange": "color", "pauseprint": "pause", "toolchange": "tool", "template": "template", "custom": "custom"}
+_PAUSE_CMDS = re.compile(r"(?im)^\s*(M400\s+U1|M601|M0|M1|PAUSE)\b")
+
+
+def _num(v, default=None):
+    if isinstance(v, list):
+        v = v[0] if v else None
+    try:
+        return float(str(v).split(",")[0])
+    except (TypeError, ValueError):
+        return default
+
+
+def _pauses(z, names, plate, ps):
+    """Dosyadaki duraklatmalar (G-code taranmaz; dilimleyicinin kaydettiği katman listesinden):
+    [{z, layer, kind}] — kind: 'pause' (Duraklat) ya da 'custom' (içinde duraklatma komutu olan özel G-code)."""
+    n = names.get("metadata/custom_gcode_per_layer.xml")
+    if not n:
+        return []
+    try:
+        root = ET.fromstring(z.read(n))
+    except ET.ParseError:
+        return []
+    lh, first = _num(ps.get("layer_height"), 0.2) or 0.2, _num(ps.get("initial_layer_print_height"), None)
+    first = first or lh
+    out = []
+    for pl in root.iter("plate"):
+        pi = pl.find("plate_info")
+        if pi is not None and str(pi.get("id") or "1") != str(plate):
+            continue
+        for ly in pl.iter("layer"):
+            kind = _CG_TYPES.get(str(ly.get("type") or "").strip().lower())
+            code = ly.get("gcode") or ly.get("extra") or ""
+            if kind == "pause" or (kind in ("custom", "template") and _PAUSE_CMDS.search(code.replace("\\n", "\n"))):
+                zz = _num(ly.get("top_z"))
+                if zz is None:
+                    continue
+                layer = max(1, round((zz - first) / lh) + 1) if lh > 0 else None
+                out.append({"z": round(zz, 2), "layer": layer, "kind": "pause" if kind == "pause" else "custom"})
+    return sorted(out, key=lambda x: x["z"])
 
 
 def inspect(product_id, data):
@@ -200,12 +247,40 @@ def inspect(product_id, data):
     return {"model": info["model"], "model_raw": info["model_raw"], "known_model": info["model"] in MODELS, "objects": obj, "set_size": ss,
             "qty": qty if qty and qty <= MAX_QTY else None, "qty_raw": qty, "max_qty": MAX_QTY, "bed": info.get("bed"),
             "minutes": info["minutes"], "grams": info["grams"], "filaments": info["filaments"], "plates_sliced": info["plates_sliced"],
-            "taken": taken, "thumb": ("data:image/png;base64," + __import__("base64").b64encode(info["thumb"]).decode()) if info.get("thumb") else None}
+            "taken": taken, "pauses": info.get("pauses") or [], "thumb": ("data:image/png;base64," + __import__("base64").b64encode(info["thumb"]).decode()) if info.get("thumb") else None}
+
+
+def pauses_backfill():
+    """Duraklatma bilgisi olmayan eski plakalar: dosyadan yalnız katman listesi okunur (açılışta bir kez)."""
+    with _lock:
+        rows = _db().execute("SELECT id, path FROM product_plates WHERE pauses IS NULL").fetchall()
+    for r in rows:
+        try:
+            with open(os.path.join(PLATE_DIR, os.path.basename(r["path"])), "rb") as f:
+                z = zipfile.ZipFile(f)
+                names = {n.lower(): n for n in z.namelist()}
+                gc = sorted(int(m.group(1)) for n in names if (m := re.fullmatch(r"metadata/plate_(\d+)\.gcode", n)))
+                ps = {}
+                if "metadata/project_settings.config" in names:
+                    try:
+                        ps = json.loads(z.read(names["metadata/project_settings.config"]).decode("utf-8", "ignore"))
+                    except ValueError:
+                        ps = {}
+                pz = _pauses(z, names, gc[0] if gc else 1, ps)
+        except (OSError, zipfile.BadZipFile, KeyError):
+            pz = []
+        with _lock:
+            _db().execute("UPDATE product_plates SET pauses=? WHERE id=?", (json.dumps(pz), r["id"]))
+            _db().commit()
 
 
 def _clean_plate(r):
     d = dict(r)
     d["bed"] = bed_info(d.get("bed_type") or "")
+    try:
+        d["pauses"] = json.loads(d.get("pauses") or "[]")
+    except ValueError:
+        d["pauses"] = []
     try:
         d["filaments"] = json.loads(d.get("filaments") or "[]")
     except ValueError:
@@ -262,11 +337,11 @@ def save_plate(product_id, model, qty, data, orig_name):
             _db().execute("DELETE FROM product_plates WHERE id=?", (old["id"],))
             _rm(old)
         cur = _db().execute(
-            """INSERT INTO product_plates(product_id,model,qty,path,orig_name,plate,minutes,grams,filaments,n_filaments,objects,thumb,size,md5,created_at,bed_type)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO product_plates(product_id,model,qty,path,orig_name,plate,minutes,grams,filaments,n_filaments,objects,thumb,size,md5,created_at,bed_type,pauses)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (product_id, model, qty, name, (orig_name or "")[:160], info["plate"], info["minutes"], info["grams"],
              json.dumps(info["filaments"]), info["n_filaments"], info["objects"], thumb, len(data), hashlib.md5(data).hexdigest(), _now(),
-             (info.get("bed") or {}).get("raw")))
+             (info.get("bed") or {}).get("raw"), json.dumps(info.get("pauses") or [])))
         _db().commit()
         row = _db().execute("SELECT * FROM product_plates WHERE id=?", (cur.lastrowid,)).fetchone()
     d = _clean_plate(row)

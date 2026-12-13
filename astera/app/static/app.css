@@ -6397,3 +6397,8 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
 .ocard.compact .who .po-no { float: none; margin: 0 6px 0 0; }
 .modal-h .po-no { font-size: 13px; padding: 5px 8px; margin-left: 4px; }
 .po-prev { font-size: 13px; color: var(--ink-3); padding-bottom: 9px; } .po-prev b { font-family: ui-monospace, Consolas, monospace; color: var(--ink); }
+/* dosyadaki duraklatmalar */
+.pl-pz { font-style: normal; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: color-mix(in srgb, var(--pei) 16%, transparent); color: var(--pei); white-space: nowrap; }
+.cm-share .pz-ok { color: var(--ok); display: inline; }
+.cm-share .pz-ok svg { width: 13px; height: 13px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 2.4; }
+.cm-share .pz-no { color: var(--bad); }

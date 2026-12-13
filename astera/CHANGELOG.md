@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.17.11
+
+- Baskı dosyasındaki **duraklatmalar** okunuyor (G-code taranmadan, dilimleyicinin katman listesinden): yükleme onayında, plaka hücresinde ve Bas penceresindeki planda "⏸ 12. katman" etiketi. Eski dosyalar açılışta bir kez taranır.
+- Bir AMS yuvasına birden çok renk verildiğinde uyarı artık dosyada duraklatma olup olmadığını söylüyor (varsa hangi katmanda; yoksa nasıl ekleneceği).
+- Gerekenler: bazı sipariş numaralarının üstüne gelince önizleme açılmıyordu (sipariş yüklü listede yoksa); artık sunucudan tazeden alınıyor.
+
 ## 1.17.10
 
 - Özel siparişlere kendiliğinden **sipariş numarası** (PO-1001, PO-1002…). Var olan siparişler geliş sırasıyla numaralanır.

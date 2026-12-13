@@ -6272,6 +6272,7 @@ def main():
         kuyruk.init(db, DB_LOCK, get_setting, set_setting, now, DATA_DIR, UPLOAD_DIR)
     kuyruk.after_create = auto_assign_spools
     kuyruk.on_failed = _queue_job_failed
+    threading.Thread(target=kuyruk.pauses_backfill, name="pauses", daemon=True).start()
     with DB_LOCK:
         notify.init(db, DB_LOCK, get_setting, set_setting, bambu)
         push.init(db, DB_LOCK, get_setting, set_setting)

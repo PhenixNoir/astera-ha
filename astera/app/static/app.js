@@ -6492,7 +6492,17 @@ async function opvShow(link, x, y) {
   if (!S.tyOrders) { try { await loadTyOrders(); } catch { return; } }
   try { if (!S.profit) await loadProfit(); } catch { /* kâr gösterilmez */ }
   if (OPV.el !== link || !link.isConnected) return;
-  const p = S.tyOrders?.packages.find((q) => String(q.order_number) === String(no)); if (!p) return;
+  const find = (d) => d?.packages?.find((q) => String(q.order_number) === String(no));
+  // yüklü liste başka bir tarih aralığına ait ya da sipariş sonradan gelmiş olabilir: açık siparişleri tazeden al (20 sn önbellek)
+  let p = find(S.tyOrders) || find(OPV.act?.d);
+  if (!p) {
+    if (!OPV.act || Date.now() - OPV.act.at > 20000) { try { OPV.act = { at: Date.now(), d: await api('GET', '/api/trendyol/orders?from=1&to=2') }; } catch { return; } }
+    p = find(OPV.act.d);
+    if (!p && Date.now() - (OPV.all?.at || 0) > 60000) { try { OPV.all = { at: Date.now(), d: await api('GET', `/api/trendyol/orders?from=1&to=${Date.now() + 86400000}`) }; } catch { /* */ } }
+    p = p || find(OPV.all?.d);
+    if (OPV.el !== link || !link.isConnected) return;
+  }
+  if (!p) return;
   const live = p.lines.filter((l) => !TY_CANCEL.has(l.status)), lines = live.length ? live : p.lines;
   const dl = effDeadline(p.deadline), r = S.profit ? orderProfit(p) : null;
   const date = new Date(p.order_date).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -11114,7 +11124,7 @@ function platesPanelHTML(p) {
     if (S.plUp === `${m}|${q}`) return `<td><div class="plc busy"><span class="spin-sm"></span><span>okunuyor…</span></div></td>`;
     if (!x) return `<td><button type="button" class="plc add" data-act="pl-up" data-m="${esc(m)}" data-q="${q}" data-drop-pl="${esc(m)}|${q}" aria-label="${esc(m)} · ${q} adet dosyası yükle">${icon('upload')}<span>Yükle</span></button></td>`;
     return `<td><div class="plc on" data-drop-pl="${esc(m)}|${q}" title="${esc(x.orig_name || '')}${x.objects ? ` · tablada ${x.objects} nesne` : ''}">
-      <b>${minTxt(x.minutes)}</b><span>${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}${x.bed?.label ? `<em class="pl-bed ${x.bed.temp === 'soğuk' ? 'cold' : 'hot'}" title="Dosyanın dilimlendiği plaka">${esc(x.bed.label)}</em>` : ''}
+      <b>${minTxt(x.minutes)}</b><span>${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}${x.bed?.label ? `<em class="pl-bed ${x.bed.temp === 'soğuk' ? 'cold' : 'hot'}" title="Dosyanın dilimlendiği plaka">${esc(x.bed.label)}</em>` : ''}${pzChip(x.pauses)}
       <small>${esc((x.orig_name || '').replace(/\.gcode\.3mf$/i, ''))}</small>
       <button type="button" class="icon-btn plc-x" data-act="pl-del" data-id="${x.id}" aria-label="Dosyayı sil">${icon('x')}</button></div></td>`;
   };
@@ -11156,6 +11166,7 @@ async function plInspect(file) {
         <div class="pli-f"><small>${set ? 'Set' : 'Adet'}</small><div class="stepper"><button type="button" data-pq="-1" aria-label="Azalt">${icon('minus')}</button><input id="pli-q" type="number" min="1" max="${r.max_qty}" value="${qty}"><button type="button" data-pq="1" aria-label="Artır">${icon('plus')}</button></div></div>
         <div class="pli-f"><small>Plaka</small>${r.bed?.label ? `<b class="pl-bed big ${r.bed.temp === 'soğuk' ? 'cold' : 'hot'}">${esc(r.bed.label)}${r.bed.temp ? ` · ${r.bed.temp} plaka` : ''}</b>` : '<span class="muted">dosyada yazmıyor</span>'}</div>
         <div class="pli-f"><small>Süre · gram</small><b>${minTxt(r.minutes)} · ${r.grams ? fmtGram(r.grams) : '–'}</b>${filDots(r.filaments)}</div>
+        <div class="pli-f"><small>Duraklatma</small>${r.pauses?.length ? `<b>⏸ ${esc(pzTxt(r.pauses))}</b>` : '<span class="muted">yok</span>'}</div>
       </div>
       ${warns.length ? `<div class="pli-w">${warns.map((w) => `<p>${icon('alert')} ${w}</p>`).join('')}</div>` : ''}
       <p class="pli-taken" id="pli-taken"></p></div>
@@ -11261,9 +11272,12 @@ function cmAuto(printer) {
   });
   c.map = map;
 }
-function cmInit(printer, pid, filaments) {
+// Dosyadaki duraklatmalar (dilimleyicinin katman listesinden): kısa metin ve küçük etiket
+const pzTxt = (pz) => (pz || []).map((x) => `${x.layer ? `${x.layer}. katman` : ''} (${String(x.z).replace('.', ',')} mm)`).join(', ');
+const pzChip = (pz) => (pz?.length ? `<em class="pl-pz" title="Dosyada duraklatma: ${esc(pzTxt(pz))}">⏸ ${pz.length > 1 ? pz.length + ' duraklatma' : `${pz[0].layer ? pz[0].layer + '. katman' : 'duraklatma'}`}</em>` : '');
+function cmInit(printer, pid, filaments, pauses) {
   const old = CM[printer];
-  CM[printer] = { pid, fil: cmFil(pid, filaments), map: {}, sel: null };
+  CM[printer] = { pid, fil: cmFil(pid, filaments), map: {}, sel: null, pauses: pauses || [] };
   if (old?.touched && old.pid === pid) { CM[printer].map = old.map; CM[printer].touched = true; } else cmAuto(printer);
 }
 const cmMissing = (printer) => { const c = CM[printer]; return c ? c.fil.filter((f) => c.map[f.slot] == null) : []; };
@@ -11302,7 +11316,7 @@ function cmHTML(printer) {
         const sh = t && shared.some((x) => x.tray === t.tray);
         return `<button type="button" class="cm-f${c.sel === f.slot ? ' sel' : ''}${t ? '' : ' miss'}${sh ? ' shared' : ''}" data-cmf="${f.slot}"><span class="cdot" style="--c:${esc(f.color || '#888')}"></span><span class="t"><b>${f.slot}. ${esc(f.name)}</b><small>${esc(f.brand)}${f.g ? ` · ${f.g} g` : ''}</small></span><span class="cm-b"${t ? ` data-cmx="${f.slot}" title="Eşlemeyi kaldır"` : ''}>${t ? `${cmLite(printer) ? '' : t.unit ? `${t.unit + 1}·` : ''}${t.k + 1}<i class="cm-bx">×</i>` : '!'}</span></button>`; }).join('')}
       ${shared.map((x) => { const t = trays.find((y) => y.tray === x.tray);
-        return `<p class="cm-share">${icon('alert')}<span><b>${cmLite(printer) ? '' : t?.unit ? `AMS ${t.unit + 1} · ` : ''}${(t?.k ?? 0) + 1}. yuvada ${x.fils.length} renk:</b> ${x.fils.map((f) => esc(f.name)).join(' → ')}. Sıra gelince makarayı elle değiştir; yazıcı kendiliğinden durmaz, dilimleyicide o katmana duraklatma ekli olmalı.</span></p>`; }).join('')}
+        return `<p class="cm-share">${icon('alert')}<span><b>${cmLite(printer) ? '' : t?.unit ? `AMS ${t.unit + 1} · ` : ''}${(t?.k ?? 0) + 1}. yuvada ${x.fils.length} renk:</b> ${x.fils.map((f) => esc(f.name)).join(' → ')}. ${c.pauses?.length ? `Sıra gelince makarayı elle değiştir. <b class="pz-ok">${icon('check')} Dosyada duraklatma var: ${esc(pzTxt(c.pauses))}</b>; yazıcı orada durup bekler.` : `Sıra gelince makarayı elle değiştir. <b class="pz-no">Dosyada duraklatma yok:</b> yazıcı durmadan devam eder. Bambu Studio'da renk geçişinin olduğu katmana sağ tık → “Duraklat” ekleyip yeniden dilimle.`}</span></p>`; }).join('')}
       ${(() => { const ch = trays.filter((t) => { const f = c.fil.find((x) => c.map[x.slot] === t.tray); return f && t.color && colDist(f.color, t.color) > 20; });
         return ch.length ? `<p class="cm-chg">${icon('refresh')}<span>Başlatınca yazıcıdaki AMS ayarı da güncellenir: ${ch.map((t) => { const f = c.fil.find((x) => c.map[x.slot] === t.tray); return `${t.k + 1}. yuva <i class="cdot" style="--c:${esc(t.color)}"></i> → <i class="cdot" style="--c:${esc(f.color)}"></i> ${esc(f.name)}`; }).join(', ')}. Panel bu sırayı hatırlar.</span></p>` : ''; })()}
       ${!known ? '<p class="cm-warn">Yuvalarda ne takılı bilinmiyor: makaraya dokunup kayıtlı makaralardan seçin. Seçilmezse dosyadaki sırayla basılır.</p>'
@@ -11417,7 +11431,7 @@ async function npSendUI() {
         <div class="np-opts">${sdOptsHTML()}</div>` : ''}`;
     if (NP.send.on) {
       if (!S.amsSlots) { await cmLoad(); if (!NP?.send) return; }
-      if (!CM[NP.printer] || CM[NP.printer].pid !== p.id || CM[NP.printer].plateId !== x.id) { cmInit(NP.printer, p.id, x.filaments); CM[NP.printer].plateId = x.id; }
+      if (!CM[NP.printer] || CM[NP.printer].pid !== p.id || CM[NP.printer].plateId !== x.id) { cmInit(NP.printer, p.id, x.filaments, x.pauses); CM[NP.printer].plateId = x.id; }
       box.insertAdjacentHTML('beforeend', cmHTML(NP.printer)); cmBind(box);
     }
     $('#np-send-on').onchange = (e) => { NP.send.on = e.target.checked; npSendUI(); };
@@ -11463,7 +11477,7 @@ async function openSend(pid, opts = {}) {
     const sel = opts.printer && can.some((x) => x.name === opts.printer) ? [opts.printer] : can.filter((x) => x.free).map((x) => x.name);
     SD = { pid, qty: opts.qty || short || big, printers: pr.printers, can: new Set(can.map((x) => x.name)), sel: new Set(sel.length ? sel : [can[0].name]), plates: pl.plates, plan: null, empty: false };
     await cmLoad();
-    can.forEach((x) => { const fp = pl.plates.filter((y) => y.model === x.model).sort((a, b) => (b.filaments?.length || 0) - (a.filaments?.length || 0) || b.qty - a.qty)[0]; if (fp) cmInit(x.name, pid, fp.filaments); });
+    can.forEach((x) => { const fp = pl.plates.filter((y) => y.model === x.model).sort((a, b) => (b.filaments?.length || 0) - (a.filaments?.length || 0) || b.qty - a.qty)[0]; if (fp) cmInit(x.name, pid, fp.filaments, fp.pauses); });
   } catch (e) { return fail(e); }
   openModal(`<div class="modal-h"><h2>${icon('send')} Bas</h2><button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
     <div class="modal-b sd" id="sd-body">${sdBody()}</div>
@@ -11494,14 +11508,19 @@ function sdPlanHTML() {
   const n = pl.plates.length;
   return `<div class="sd-sum"><b>${pl.target} adet → ${pl.split.join(' + ')}</b> = ${n} tabla · ~${fmtDur(pl.makespan)}${pl.printers.length > 1 ? ' (paralel)' : ''} · ${fmtGram(pl.grams)}${pl.extra ? ` <span class="tag tag-warn">+${pl.extra} fazla basılacak</span>` : ''}</div>
     ${pl.printers.map((b) => { const pr = SD.printers.find((x) => x.name === b.name); return `<div class="sd-pp"><div class="sd-pp-h"><b>${esc(b.name)}</b><span class="muted">${b.plates.length} tabla · ${fmtDur(b.minutes)}${b.queued_before ? ` · önce ${fmtDur(b.queued_before)} iş var` : ''}</span></div>
-      <ol>${b.plates.map((x, k) => `<li><span class="q">${x.qty} adet</span><span class="muted">${minTxt(x.minutes)} · ${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}${(() => { const bd = (SD.plates || []).find((y) => y.id === x.plate_id)?.bed; return bd?.label ? `<em class="pl-bed ${bd.temp === 'soğuk' ? 'cold' : 'hot'}">${esc(bd.label)}</em>` : ''; })()}${(S.onPr?.[b.name] || []).includes(x.plate_id) ? `<span class="tag tag-mute sd-onpr" title="Bu dosya yazıcının hafıza kartında var; yeniden yüklenmez">${icon('check')} yazıcıda</span>` : ''}<span class="tag ${k === 0 && pr?.free && !b.queued_before ? 'tag-ok' : 'tag-mute'}">${k === 0 && pr?.free && !b.queued_before ? 'hemen başlar' : 'sırada'}</span></li>`).join('')}</ol>${cmHTML(b.name)}</div>`; }).join('')}`;
+      <ol>${b.plates.map((x, k) => `<li><span class="q">${x.qty} adet</span><span class="muted">${minTxt(x.minutes)} · ${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}${(() => { const bd = (SD.plates || []).find((y) => y.id === x.plate_id)?.bed; const pp = (SD.plates || []).find((y) => y.id === x.plate_id); return (bd?.label ? `<em class="pl-bed ${bd.temp === 'soğuk' ? 'cold' : 'hot'}">${esc(bd.label)}</em>` : '') + pzChip(pp?.pauses); })()}${(S.onPr?.[b.name] || []).includes(x.plate_id) ? `<span class="tag tag-mute sd-onpr" title="Bu dosya yazıcının hafıza kartında var; yeniden yüklenmez">${icon('check')} yazıcıda</span>` : ''}<span class="tag ${k === 0 && pr?.free && !b.queued_before ? 'tag-ok' : 'tag-mute'}">${k === 0 && pr?.free && !b.queued_before ? 'hemen başlar' : 'sırada'}</span></li>`).join('')}</ol>${cmHTML(b.name)}</div>`; }).join('')}`;
 }
 let sdT = 0;
 function sdPlan() {
   clearTimeout(sdT);
   sdT = setTimeout(async () => {
     const want = JSON.stringify([SD.qty, [...SD.sel]]);
-    try { const r = await api('POST', '/api/pq/plan', { product_id: SD.pid, qty: SD.qty, printers: [...SD.sel] }); if (SD && want === JSON.stringify([SD.qty, [...SD.sel]])) SD.plan = r; }
+    try { const r = await api('POST', '/api/pq/plan', { product_id: SD.pid, qty: SD.qty, printers: [...SD.sel] }); if (SD && want === JSON.stringify([SD.qty, [...SD.sel]])) {
+      SD.plan = r;
+      // renk eşlemesindeki duraklatma bilgisi: o yazıcıya planlanan tablaların dosyalarından
+      (r.by_printer || r.printers || []).forEach((b) => { if (!CM[b.name]) return; const ids = new Set((b.plates || []).map((x) => x.plate_id)), seen = new Set();
+        CM[b.name].pauses = (SD.plates || []).filter((y) => ids.has(y.id)).flatMap((y) => y.pauses || []).filter((x) => !seen.has(x.z) && seen.add(x.z)); });
+    } }
     catch (e) { if (SD) SD.plan = { ok: false, error: e.message }; }
     const el = $('#sd-plan'); if (el) el.innerHTML = sdPlanHTML(); sdBtn();
   }, 150);
