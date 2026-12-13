@@ -641,8 +641,10 @@ function masaQueue() {
   const d = S.tyOrders; if (!d) return [];
   // barkod bekleyen: yalnız bugün hazırlananlar (Trendyol panelinden hazırlanıp barkodu orada basılanlar günlerce kuyrukta kalmasın)
   const q = d.packages.filter((p) => tyoBase(p) && (p.tab === 'new' || (p.tab === 'picking' && p.can_label && !p.label_at && !p.back_at && msToday(p.packed_at) && !S.msSkip?.has(p.package_id))));
-  // önce barkodu bekleyenler (yarım kalmış paket), sonra son teslime göre
-  return q.sort((a, b) => (a.tab === 'picking' ? 0 : 1) - (b.tab === 'picking' ? 0 : 1) || msDl(a) - msDl(b) || a.order_date - b.order_date);
+  // önce barkodu bekleyenler (yarım kalmış paket)
+  // üstteki Sırala seçimi geçerli; varsayılanda son teslime göre
+  const by = tyoCmp() || ((a, b) => msDl(a) - msDl(b) || a.order_date - b.order_date);
+  return q.sort((a, b) => (a.tab === 'picking' ? 0 : 1) - (b.tab === 'picking' ? 0 : 1) || by(a, b) || b.order_date - a.order_date);
 }
 const msToday = (t) => { if (!t) return false; const d = new Date(t * 1000), n = new Date(); return d.toDateString() === n.toDateString(); };
 const msDone = () => (S.tyOrders?.packages || []).filter((p) => ['picking', 'shipped'].includes(p.tab) && msToday(p.packed_at) && (p.label_at || S.msSkip?.has(p.package_id)));

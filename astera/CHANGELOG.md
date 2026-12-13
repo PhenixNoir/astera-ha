@@ -1,5 +1,9 @@
 # Sürüm notları
 
+## 1.17.9
+
+- Paketleme masası: soldaki sıradaki paketler listesi artık üstteki **Sırala** seçimine uyuyor (tarih, son teslim, tutar, kâr, adet, müşteri, şehir). Barkodu bekleyen yarım paketler yine en üstte; açık sipariş sıralama değişince değişmiyor.
+
 ## 1.17.8
 
 - Yazıcı ekranından başlatılan bir baskıyı panelde kaydederken (Yeni baskı) artık "Yazıcıya gönder" kutusu çıkmıyor; yazıcı zaten basıyor.

@@ -6250,6 +6250,21 @@ async function lowMarginSeen(keys) {
 const TYO_SORTS = [['auto', 'Varsayılan (açıkta son teslim, diğerlerinde yeni)'], ['date_desc', 'Tarih: yeniden eskiye'], ['date_asc', 'Tarih: eskiden yeniye'],
   ['dl', 'Son teslim: en yakın'], ['price_desc', 'Tutar: yüksekten'], ['price_asc', 'Tutar: düşükten'], ['items_desc', 'Kalem / adet: çoktan'],
   ['profit_desc', 'Kâr: yüksekten'], ['profit_asc', 'Kâr: düşükten'], ['customer', 'Müşteri (A–Z)'], ['city', 'Şehir (A–Z)']];
+// Seçili sıralamanın karşılaştırıcısı (liste ve paketleme masası ortak); 'auto' için null
+function tyoCmp() {
+  const dl = (p) => effDeadline(p.deadline) || 9e12;
+  const live = (p) => p.lines.filter((l) => !TY_CANCEL.has(l.status));
+  const amt = (p) => p.pkg_total ?? live(p).reduce((a, l) => a + (l.unit_price || 0) * l.quantity, 0);
+  const units = (p) => live(p).reduce((a, l) => a + l.quantity, 0) * 100 + live(p).length;
+  const prof = (p) => orderProfit(p)?.profit ?? -1e9;
+  const tr = (a, b) => (a || '').localeCompare(b || '', 'tr');
+  return {
+    date_desc: (a, b) => b.order_date - a.order_date, date_asc: (a, b) => a.order_date - b.order_date,
+    dl: (a, b) => dl(a) - dl(b) || a.order_date - b.order_date, price_desc: (a, b) => amt(b) - amt(a), price_asc: (a, b) => amt(a) - amt(b),
+    items_desc: (a, b) => units(b) - units(a), profit_desc: (a, b) => prof(b) - prof(a), profit_asc: (a, b) => prof(a) - prof(b),
+    customer: (a, b) => tr(a.customer, b.customer), city: (a, b) => tr(a.city, b.city) || tr(a.customer, b.customer),
+  }[S.tyo.sort || 'auto'] || null;
+}
 // ---------- Barem önceliği: sepeti ilk kargo bareminin altında kalan siparişler son teslimden önce kargoya verilmezse
 // kargo bir üst baremden kesilir. Açıkken bu siparişler en üste, son teslimi en yakın olan önce.
 const baremOn = () => { try { return localStorage.getItem('tyBarem') === '1'; } catch { return false; } };
@@ -6278,17 +6293,7 @@ function tyoFiltered() {
   const d = S.tyOrders, t = S.tyo.tab;
   const list = d.packages.filter((p) => p.tab === t && tyoBase(p));
   const dl = (p) => effDeadline(p.deadline) || 9e12;
-  const live = (p) => p.lines.filter((l) => !TY_CANCEL.has(l.status));
-  const amt = (p) => p.pkg_total ?? live(p).reduce((a, l) => a + (l.unit_price || 0) * l.quantity, 0);
-  const units = (p) => live(p).reduce((a, l) => a + l.quantity, 0) * 100 + live(p).length;
-  const prof = (p) => orderProfit(p)?.profit ?? -1e9;
-  const tr = (a, b) => (a || '').localeCompare(b || '', 'tr');
-  const by = {
-    date_desc: (a, b) => b.order_date - a.order_date, date_asc: (a, b) => a.order_date - b.order_date,
-    dl: (a, b) => dl(a) - dl(b) || a.order_date - b.order_date, price_desc: (a, b) => amt(b) - amt(a), price_asc: (a, b) => amt(a) - amt(b),
-    items_desc: (a, b) => units(b) - units(a), profit_desc: (a, b) => prof(b) - prof(a), profit_asc: (a, b) => prof(a) - prof(b),
-    customer: (a, b) => tr(a.customer, b.customer), city: (a, b) => tr(a.city, b.city) || tr(a.customer, b.customer),
-  }[S.tyo.sort || 'auto'];
+  const by = tyoCmp();
   if (by) list.sort((a, b) => by(a, b) || b.order_date - a.order_date);
   else if (TYO_ACTIVE.has(t)) list.sort((a, b) => dl(a) - dl(b) || a.order_date - b.order_date);
   else list.sort((a, b) => b.order_date - a.order_date);
