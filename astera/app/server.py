@@ -377,7 +377,8 @@ def migrate():
     for col, typ in (("category", "TEXT"), ("set_size", "INTEGER DEFAULT 1"), ("parts_same_color", "INTEGER DEFAULT 1"),
                      ("group_id", "INTEGER"), ("variant_label", "TEXT"),
                      ("sale_price", "REAL"), ("cargo_fee", "REAL"), ("extra_cost", "REAL"), ("commission_pct", "REAL"),
-                     ("ty_commission", "REAL"), ("ty_title", "TEXT"), ("ty_url", "TEXT"), ("ty_barcode", "TEXT"), ("shelf", "TEXT")):
+                     ("ty_commission", "REAL"), ("ty_title", "TEXT"), ("ty_url", "TEXT"), ("ty_barcode", "TEXT"), ("shelf", "TEXT"),
+                     ("plan_off", "INTEGER DEFAULT 0")):
         if col not in pcols:
             c.execute(f"ALTER TABLE products ADD COLUMN {col} {typ}")
     jcols = _columns("print_jobs")
@@ -856,10 +857,10 @@ def save_materials(pid, materials, optional=False):
 
 PRODUCT_FIELDS = ["name", "print_type", "thumbnail", "grams", "print_minutes", "pieces_per_print",
                   "file_name", "min_stock", "barcodes", "notes", "category", "set_size", "parts_same_color", "variant_label",
-                  "sale_price", "cargo_fee", "extra_cost", "commission_pct", "shelf"]
+                  "sale_price", "cargo_fee", "extra_cost", "commission_pct", "shelf", "plan_off"]
 # Renk varyantlarında ortak tutulan alanlar (renk, görsel, stok, barkod varyanta özeldir)
 VARIANT_SHARED = ["name", "print_type", "grams", "print_minutes", "file_name", "notes", "category", "set_size", "parts_same_color",
-                 "sale_price", "cargo_fee", "extra_cost", "commission_pct"]
+                 "sale_price", "cargo_fee", "extra_cost", "commission_pct", "plan_off"]
 
 
 def clean_product(body, partial=False):
@@ -868,8 +869,9 @@ def clean_product(body, partial=False):
         if f in body:
             out[f] = body[f]
     if not partial or "name" in out:
-        if not (out.get("name") or "").strip():
+        if not str(out.get("name") or "").strip():
             raise ApiError("Ürün adı boş olamaz")
+        out["name"] = str(out["name"])
         out["name"] = out["name"].strip()
     if "print_type" in out and out["print_type"] not in ("FDM", "SLA"):
         raise ApiError("Baskı türü FDM veya SLA olmalı")
@@ -879,6 +881,8 @@ def clean_product(body, partial=False):
     for f in ("print_minutes", "min_stock"):
         if f in out:
             out[f] = int(out[f] or 0)
+    if "plan_off" in out:
+        out["plan_off"] = 1 if out["plan_off"] else 0
     if "pieces_per_print" in out:
         out["pieces_per_print"] = max(1, int(out["pieces_per_print"] or 1))
     for f in ("sale_price", "cargo_fee", "extra_cost", "commission_pct"):
@@ -1847,7 +1851,7 @@ def api_job_create(req):
     """Baskıyı açar; seçilen makaraları (spools: [{spool_id, grams}]) baskıya bağlar."""
     res = _create_job(req)
     attach_spools(res["id"], req.json().get("spools"))
-    return job_rows("j.id=?", (res["id"],))[0]
+    return _job1(res["id"])
 
 
 def attach_spools(jid, items):
@@ -1951,7 +1955,7 @@ def _create_job(req):
         if b.get("bambu_event"):
             bambu.link_event(b["bambu_event"], cur.lastrowid, None, None, component_id=cid,
                              remember_file=b.get("remember_file", True) is not False)
-        return job_rows("j.id=?", (cur.lastrowid,))[0]
+        return _job1(cur.lastrowid)
 
     if b.get("order_id"):
         oid = int(b["order_id"])
@@ -1987,7 +1991,7 @@ def _create_job(req):
         if b.get("bambu_event"):   # yazıcının "ne basıyorsun?" uyarısından açıldıysa baskıyı o yazıcı görevine bağla
             bambu.link_event(b["bambu_event"], cur.lastrowid, None, None, remember_file=False)
         asama.sync(oid)
-        return job_rows("j.id=?", (cur.lastrowid,))[0]
+        return _job1(cur.lastrowid)
 
     pid = int(b.get("product_id") or 0)
     p = db().execute("SELECT * FROM products WHERE id=? AND archived=0", (pid,)).fetchone()
@@ -2021,7 +2025,7 @@ def _create_job(req):
                      (cur.lastrowid, part["id"], part["name"], q))
     if b.get("bambu_event"):
         bambu.link_event(b["bambu_event"], cur.lastrowid, None, pid)
-    return job_rows("j.id=?", (cur.lastrowid,))[0]
+    return _job1(cur.lastrowid)
 
 
 @route("POST", "/api/jobs/{jid}/complete")
@@ -2030,7 +2034,7 @@ def api_job_complete(req, jid):
     res = _complete_job(req, jid)
     if j and j["status"] == "printing":
         consume_spools(j, req.json())
-        res["spools"] = job_rows("j.id=?", (int(jid),))[0]["spools"]
+        res["spools"] = _job1(int(jid))["spools"]
         if j["product_id"] and not j["order_id"]:
             # aksesuar (halka, mıknatıs…): sağlam çıkan adet ya da birleşen set kadar düşer
             units = res.get("assembled") if res.get("assembled") is not None else (res.get("good_quantity") or 0)
@@ -2080,7 +2084,7 @@ def _complete_job(req, jid):
         status = "success" if good >= planned else ("partial" if good > 0 else "failed")
         db().execute("UPDATE print_jobs SET status=?, quantity=?, good_quantity=?, finished_at=? WHERE id=?", (status, planned, good, now(), jid))
         assembled = assemble(j["product_id"], ref=f"baskı #{jid}")
-        res = job_rows("j.id=?", (jid,))[0]
+        res = _job1(jid)
         res["assembled"] = assembled
         pl = load_parts(j["product_id"]).get(j["product_id"], [])
         res["parts_missing"] = parts_summary(pl)["parts_missing"] if pl else 0
@@ -2098,7 +2102,7 @@ def _complete_job(req, jid):
         if good and not (misc and misc["kind"] == "misc"):
             db().execute("UPDATE components SET stock=stock+?, updated_at=? WHERE id=?", (good, now(), j["component_id"]))
             assembled = assemble_component(j["component_id"], ref=f"baskı #{jid}")
-        res = job_rows("j.id=?", (jid,))[0]
+        res = _job1(jid)
         res["assembled_products"] = assembled
         return res
     og = [{"leaf": str(a.get("leaf"))[:16], "qty": max(0, min(999, int(a.get("qty") or 0)))}
@@ -2127,20 +2131,27 @@ def _complete_job(req, jid):
         order_after_job(j["order_id"])
     elif good:
         change_stock(j["product_id"], good, "print", ref=f"baskı #{jid}")
-    return job_rows("j.id=?", (jid,))[0]
+    return _job1(jid)
+
+
+def _job1(jid):
+    rows = job_rows("j.id=?", (int(jid),))
+    if not rows:
+        raise ApiError("Baskı bulunamadı (silinmiş olabilir)", 404)
+    return rows[0]
 
 
 @route("POST", "/api/jobs/{jid}/snooze")
 def api_job_snooze(req, jid):
     minutes = max(1, int(req.json().get("minutes") or 15))
     db().execute("UPDATE print_jobs SET ends_at=? WHERE id=? AND status='printing'", (now() + minutes * 60, int(jid)))
-    return job_rows("j.id=?", (int(jid),))[0]
+    return _job1(int(jid))
 
 
 @route("POST", "/api/jobs/{jid}/finish-now")
 def api_job_finish_now(req, jid):
     db().execute("UPDATE print_jobs SET ends_at=? WHERE id=? AND status='printing'", (now(), int(jid)))
-    return job_rows("j.id=?", (int(jid),))[0]
+    return _job1(int(jid))
 
 
 @route("GET", "/api/products/{pid}/detail")
@@ -2232,7 +2243,7 @@ def api_job_change(req, jid):
         asama.sync(oid)
         if old and old != oid:
             order_after_job(old)
-        return job_rows("j.id=?", (jid,))[0]
+        return _job1(jid)
     if j["order_id"]:
         old_order = j["order_id"]
         db().execute("UPDATE print_jobs SET order_id=NULL, order_items=NULL WHERE id=?", (jid,))
@@ -2277,7 +2288,7 @@ def api_job_change(req, jid):
         obj = next((x[7:] for x in bits if x.startswith("nesne: ")), None)
         # tablada nesne adından tanınmışsa o nesnenin adı, yoksa dosya adı öğretilir ("· onaylandı" gibi ekler hariç)
         bambu.remember(bambu._obj_key(obj) if obj else bits[0].strip(), product_id=pid, component_id=cid)
-    return job_rows("j.id=?", (jid,))[0]
+    return _job1(jid)
 
 
 @route("POST", "/api/jobs/{jid}/printer")
@@ -2291,7 +2302,7 @@ def api_job_printer(req, jid):
     if pr and pr not in {p["name"] for p in _printer_list()}:
         raise ApiError("Makine bulunamadı")
     if pr == (j["printer"] or ""):
-        return job_rows("j.id=?", (int(jid),))[0]
+        return _job1(int(jid))
     db().execute("UPDATE print_jobs SET printer=?, bambu_task=NULL, bambu_state=NULL, bambu_percent=NULL, bambu_layer=NULL WHERE id=?",
                  (pr or None, int(jid)))
     if j["order_id"] and pr:
@@ -2300,7 +2311,7 @@ def api_job_printer(req, jid):
     if ev:
         bambu.link_event(ev["id"], int(jid), None, None, remember_file=False)
     db().commit()
-    return job_rows("j.id=?", (int(jid),))[0]
+    return _job1(int(jid))
 
 
 @route("POST", "/api/jobs/{jid}/ignore")
@@ -2403,8 +2414,10 @@ def build_plan():
         items.append({"kind": "order", "order_id": o["id"], "name": name, "thumbnail": o["image"], "qty": o["quantity"] or 1,
                       "deadline": dl, "print_type": o["print_type"] or "SLA", "minutes": o["print_minutes"] or 0,
                       "grams": (o["grams"] or 0) * (o["quantity"] or 1), "reason": "Özel sipariş"})
-    # 3-4) En az stok ve satış hızına göre stok hedefi
+    # 3-4) En az stok ve satış hızına göre stok hedefi (plan dışı ürünler yalnız sipariş gelince plana girer)
     for p in prods.values():
+        if p.get("plan_off"):
+            continue
         avail = covered.get(p["id"], (p["stock"] or 0) + (p["in_production"] or 0))
         daily = (p.get("sold_30") or 0) / 30
         sugg = math.ceil(daily * days) if (p.get("sold_30") or 0) >= 2 else 0
@@ -5508,7 +5521,7 @@ def api_ty_picking(req):
                "hb_done": hr["done"]}
     if back:
         bd = trendyol.back_done(back)
-        res = dict(res, done=res["done"] + bd["done"], back_done=bd["done"])
+        res = dict(res, done=res["done"] + bd["done"], back_done=bd["done"], deducted=res["deducted"] + (bd.get("deducted") or 0))
         hb_back = [x for x in back if x.startswith("hb-")]
         if hb_back:
             res["hb_done"] = (res.get("hb_done") or []) + hb_back

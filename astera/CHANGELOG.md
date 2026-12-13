@@ -1,5 +1,15 @@
 # Sürüm notları
 
+## 1.17.7
+
+- Ürüne **Üretim planına dahil** ayarı (Ürünü düzenle → En az stok altında). Kapalıyken ürün stok ve satış hızına göre plana girmez; yalnız sipariş gelip rafta yetmeyince girer (figürler, siparişe özel ürünler). Ayar renk varyantlarında ortak.
+- Plan ekranında stok/satış kalemlerine × (plandan çıkar, geri alınabilir); Ürünler → Seç'te toplu "Plan…" seçimi.
+- Paketleme masası: Trendyol panelinden hazırlanıp barkodu orada basılan siparişler artık kuyrukta birikmiyor (yalnız bugün hazırlananlar); "Barkodu başka yerden bastım, sıradakine geç" bağlantısı.
+- Kendiliğinden işleme al açıkken sipariş çıkarınca "N adet stoktan düştü" bilgisi 0 görünüyordu, düzeldi.
+- Özel sipariş sağ tık → "Kalem etiketleri" açılmıyordu, düzeldi.
+- Silinmiş bir baskıda "Şimdi bitir" / "Ertele" sunucu hatası veriyordu; artık "Baskı bulunamadı" der.
+- Bugün sayfasında zaman çizelgesindeki kargo saati etiketi telefonda taşıyordu, düzeldi.
+
 ## 1.17.6
 
 - Siparişler → Trendyol → Yeni artık **paketleme masası**: her seferinde tek sipariş, büyük ürün görselleriyle. Ürünleri işaretle → Hazırlanıyor'a çek → barkodu bas → sıradaki kendiliğinden açılır. Üstte adım şeridi.

@@ -1711,6 +1711,7 @@ function pselBar() {
     <select class="input" id="psel-cat" ${n ? '' : 'disabled'}><option value="">Kategori…</option>${catNames().map((c) => `<option>${esc(c)}</option>`).join('')}<option value="__none">(kategorisiz)</option></select>
     <label class="psel-min">En az stok <input class="input" id="psel-min" type="number" min="0" placeholder="–" ${n ? '' : 'disabled'}></label>
     <button class="btn btn-sm" data-act="psel-min-sugg" ${n ? '' : 'disabled'} title="Satış hızına göre önerilen en az stoğu uygula">Önerilen en az stok</button>
+    <select class="input" id="psel-plan" ${n ? '' : 'disabled'} title="Stok ve satış hızına göre üretim planına girsin mi"><option value="">Plan…</option><option value="1">Plana dahil</option><option value="0">Plan dışı (yalnız siparişle)</option></select>
     <button class="btn btn-sm btn-primary" data-act="psel-print" ${n ? '' : 'disabled'}>${icon('layers')} Sırayla bas</button>
     <button class="btn btn-sm btn-bad" data-act="psel-archive" ${n ? '' : 'disabled'}>${icon('trash')} Arşivle</button>
     <span class="spacer"></span><button class="icon-btn" data-act="psel-mode" aria-label="Seçimi bitir">${icon('x')}</button></div>`;
@@ -1719,6 +1720,7 @@ function pselRefresh() { const l = $('#plist'); if (l) l.innerHTML = productList
 function pselBind() {
   $('#psel-cat')?.addEventListener('change', (e) => { const v = e.target.value; if (v) pselUpdate({ category: v === '__none' ? null : v }, `Kategori: ${v === '__none' ? 'kategorisiz' : v}`); });
   $('#psel-min')?.addEventListener('change', (e) => { const v = e.target.value; if (v !== '') pselUpdate({ min_stock: Math.max(0, parseInt(v) || 0) }, `En az stok ${v}`); });
+  $('#psel-plan')?.addEventListener('change', (e) => { const v = e.target.value; if (v !== '') pselUpdate({ plan_off: v === '1' ? 0 : 1 }, v === '1' ? 'plana dahil' : 'plan dışı'); });
 }
 async function pselUpdate(body, label, perItem) {
   const ids = [...S.psel]; let ok = 0;
@@ -1847,6 +1849,7 @@ async function openProductEditor(id) {
               ${id && ED.in_production ? `<small class="inprod">+${ED.in_production} baskıda</small>` : ''}</div>
             <label class="field"><span>En az stok</span><input class="input" id="f-min" type="number" inputmode="numeric" min="0" value="${ED.min_stock || 0}"><small>Altına düşünce uyarır</small></label>
           </div>
+          <label class="switch plan-sw"><input type="checkbox" id="f-plan" ${ED.plan_off ? '' : 'checked'}><span>Üretim planına dahil<small>Kapalıyken stok ve satış hızına göre plana girmez; yalnız sipariş gelip rafta yetmeyince girer (figürler, siparişe özel ürünler)</small></span></label>
           <div class="field"><span>Ürün türü</span>
             <div class="seg cat" id="f-cat" style="flex-wrap:wrap">${catNames().map((c) => `<button type="button" data-v="${c}" class="${ED.category === c ? 'on' : ''}">${c}</button>`).join('')}</div></div>
           <div class="field"><span>Baskı türü</span>
@@ -2262,7 +2265,7 @@ async function saveProduct() {
     print_minutes: (parseInt($('#f-h').value) || 0) * 60 + (parseInt($('#f-m').value) || 0),
     ...(ED.group_id ? { variant_label: ($('#f-vlabel')?.value || '').trim() || ED.variant_label } : {}),
     category: ED.category || null, set_size: Math.max(1, parseInt($('#f-set').value) || 1), file_name: $('#f-file').value.trim(),
-    stock: parseInt($('#f-stock').value) || 0, min_stock: parseInt($('#f-min').value) || 0,
+    stock: parseInt($('#f-stock').value) || 0, min_stock: parseInt($('#f-min').value) || 0, plan_off: $('#f-plan') && !$('#f-plan').checked ? 1 : 0,
     barcodes: $('#f-barcodes').value.trim(), notes: $('#f-notes').value.trim(), shelf: $('#f-shelf')?.value.trim() ?? undefined,
     materials: catFlags(ED.category).no_materials ? [] : ED.materials.map((m) => ({ color_hex: m.color_hex, color_name: m.color_name || colorName(m.color_hex), brand: (m.brand || '').trim(), grams: m.grams ?? null })),
     sale_price: $('#f-price').value.trim().replace(',', '.'), extra_cost: $('#f-extra').value.trim().replace(',', '.'),
@@ -8330,7 +8333,7 @@ function coCtxItems(o) {
     '-',
     o.phone ? { icon: icon('phone'), label: 'WhatsApp', run: () => window.open(waLink(o.phone), '_blank', 'noopener') } : null,
     { icon: icon('user'), label: 'Müşteri kartı', run: () => ACTIONS['cust-open'](fakeEl({ key: '', co: String(o.id) })) },
-    ...((o.items || []).length ? [{ icon: icon('print'), label: 'Kalem etiketleri', run: () => coLabels(o.id, null, x, y) }] : []),
+    ...((o.items || []).length ? [{ icon: icon('print'), label: 'Kalem etiketleri', run: () => coLabels(o.id, null, S.ctxXY?.[0], S.ctxXY?.[1]) }] : []),
     { icon: icon('note'), label: 'Yapılacak ekle', run: () => openTodoEdit(null, { link_kind: 'co', link_id: String(o.id), link_label: `Özel sipariş · ${o.first_name} ${o.last_name || ''}`, cat: 'mus' }) },
     { icon: icon('copy'), label: 'Çoğalt (aynısından bir tane daha)', run: async () => {
       const keep = ['first_name', 'last_name', 'phone', 'title', 'details', 'quantity', 'price', 'resin', 'file_name', 'print_type', 'image', 'print_minutes', 'tags'];
@@ -8556,6 +8559,7 @@ CTX_EXTRA.push((el) => {
 // ---------- Sağ tık menüsü: yalnız bağlandığı öğelerde tarayıcı menüsünün yerine geçer.
 // Shift + sağ tık her zaman tarayıcının kendi menüsünü açar; telefonda basılı tutunca açılır.
 function ctxMenu(x, y, items, title) {
+  S.ctxXY = [x, y];
   ctxClose(true);
   const norm = (it) => (!it || it === '-' ? it : { label: it.label ?? it.t, icon: it.icon ?? (it.ic ? icon(it.ic) : ''), run: it.run ?? it.fn, danger: it.danger ?? it.bad, off: it.off,
     hint: it.hint ?? it.k, input: it.input, text: it.text, btn: it.btn, placeholder: it.placeholder, sub: it.sub, on: it.on, signed: it.signed, zero: it.zero, btnLabel: it.btn });
@@ -10345,6 +10349,11 @@ const ACTIONS = {
   'bulk-save': () => saveBulk(),
   'reprint': async (el) => { const id = +el.dataset.id; let j = S.jobs.find((x) => x.id === id) || (S.history || []).find((x) => x.id === id) || (S.pd?.jobs || []).find((x) => x.id === id); closeModal(true); reprint(j); },
   'pd-stock': async (el) => { try { await api('POST', `/api/products/${el.dataset.id}/stock`, { delta: +el.dataset.d, reason: +el.dataset.d > 0 ? 'manual' : 'sale' }); await loadProducts(); render(); } catch (e) { fail(e); } },
+  'plan-off': async (el) => {
+    const id = +el.dataset.id, p = productById(id), set = async (v) => { await api('PUT', `/api/products/${id}`, { plan_off: v }); if (p) p.plan_off = v; ldStale('plan', 'products'); await loadPlan(); const y = scrollY; await render(); scrollTo(0, y); };
+    el.closest('.plan-it')?.classList.add('plan-gone');
+    try { await set(1); toast(`${p?.name || 'Ürün'} plandan çıkarıldı · yalnız siparişle üretilir`, { action: 'Geri al', onAction: () => set(0).catch(fail) }); } catch (e) { el.closest('.plan-it')?.classList.remove('plan-gone'); fail(e); }
+  },
   'plan-start': (el) => { const it = S.plan?.items.find((x) => x.key === el.dataset.key); if (it) planStart({ pid: it.product_id, oid: it.order_id, printer: it.printer, qty: it.qty }); },
   'plan-refresh': async () => { await loadPlan(); render(); },
   'pd-min': async (el) => { try { await api('PUT', `/api/products/${el.dataset.id}`, { min_stock: +el.dataset.v }); toast(`En az stok ${el.dataset.v} yapıldı`); await loadProducts(); render(); } catch (e) { fail(e); } },
@@ -10919,7 +10928,7 @@ function planItem(it, primary) {
     <div class="grow"><div class="t">${it.product_id ? `<a class="pd-link" href="#/urun?id=${it.product_id}">${esc(it.name)}</a>` : esc(it.name)} <span class="muted">×${it.qty}${it.has_parts ? ' set' : ''}</span> <span class="tag tag-${kc}">${kl}</span>${dl}</div>
       <div class="s">${esc(sub)}</div>
       ${it.filament_short?.length ? `<div class="s warn-text">Filament yetmeyebilir: ${esc(it.filament_short.join(', '))}</div>` : ''}${it.late ? '<div class="s bad-text">Son teslime yetişmeyebilir</div>' : ''}</div>
-    <div class="plan-when"><small>${when}</small><button class="btn btn-sm${primary ? ' btn-primary' : ''}" data-act="plan-start" data-key="${esc(it.key)}">${icon('layers')} Bas</button></div></li>`;
+    <div class="plan-when"><small>${when}</small><span class="plan-btns">${it.product_id && (it.kind === 'min' || it.kind === 'forecast') ? `<button type="button" class="icon-btn plan-off" data-act="plan-off" data-id="${it.product_id}" title="Bu ürünü plandan çıkar (yalnız siparişle üretilir)" aria-label="Plandan çıkar">${icon('x')}</button>` : ''}<button class="btn btn-sm${primary ? ' btn-primary' : ''}" data-act="plan-start" data-key="${esc(it.key)}">${icon('layers')} Bas</button></span></div></li>`;
 }
 async function planStart(a) {
   if (a.oid) await openNewPrint({ orderId: a.oid }); else if (a.pid) await openNewPrint(a.pid); else return;

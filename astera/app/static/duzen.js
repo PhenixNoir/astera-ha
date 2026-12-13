@@ -59,7 +59,7 @@ function dzLanesHTML(lanes, t0, t1, opts = {}) {
     ${lanes.map((l, li) => `<div class="dz-lane" style="--r:${li}"><span class="dz-ln">${printerThumb(l.name, 'xs')}<span><b>${esc(l.name)}</b>${st(l)}</span></span>
       <div class="dz-trk" data-drop-pr="${esc(l.name)}">${nights.map(([f, e]) => `<i class="dz-night" style="left:${X(f)}%;width:${X(e) - X(f)}%"></i>`).join('')}
         ${l.blocks.map((b, i) => blk({ ...b, pr: l.name }, i)).join('')}<i class="dz-now" style="left:${X(t)}%"></i></div></div>`).join('')}
-    <div class="dz-marks">${(opts.marks || []).filter((m) => m.t > t0 && m.t < t1).map((m) => `<i class="dz-mk ${m.cls || ''}" style="left:${X(m.t)}%"><span>${esc(m.label)}</span></i>`).join('')}</div>
+    <div class="dz-marks">${(opts.marks || []).filter((m) => m.t > t0 && m.t < t1).map((m) => `<i class="dz-mk ${m.cls || ''}${X(m.t) > 60 ? ' rt' : ''}" style="left:${X(m.t)}%"><span>${esc(m.label)}</span></i>`).join('')}</div>
   </div>`;
 }
 // plan / öneri bloğundan baskı başlat: Bambu + dosyası varsa Bas penceresi (renk eşlemesiyle), yoksa Yeni baskı
@@ -639,16 +639,17 @@ const masaOn = () => lsGet('tyoView', 'masa') === 'masa' && S.oSrc === 'ty' && S
 const msDl = (p) => effDeadline(p.deadline) || 9e12;
 function masaQueue() {
   const d = S.tyOrders; if (!d) return [];
-  const q = d.packages.filter((p) => tyoBase(p) && (p.tab === 'new' || (p.tab === 'picking' && p.can_label && !p.label_at && !p.back_at)));
+  // barkod bekleyen: yalnız bugün hazırlananlar (Trendyol panelinden hazırlanıp barkodu orada basılanlar günlerce kuyrukta kalmasın)
+  const q = d.packages.filter((p) => tyoBase(p) && (p.tab === 'new' || (p.tab === 'picking' && p.can_label && !p.label_at && !p.back_at && msToday(p.packed_at) && !S.msSkip?.has(p.package_id))));
   // önce barkodu bekleyenler (yarım kalmış paket), sonra son teslime göre
   return q.sort((a, b) => (a.tab === 'picking' ? 0 : 1) - (b.tab === 'picking' ? 0 : 1) || msDl(a) - msDl(b) || a.order_date - b.order_date);
 }
 const msToday = (t) => { if (!t) return false; const d = new Date(t * 1000), n = new Date(); return d.toDateString() === n.toDateString(); };
-const msDone = () => (S.tyOrders?.packages || []).filter((p) => p.tab === 'picking' && p.label_at && msToday(p.label_at));
+const msDone = () => (S.tyOrders?.packages || []).filter((p) => ['picking', 'shipped'].includes(p.tab) && msToday(p.packed_at) && (p.label_at || S.msSkip?.has(p.package_id)));
 function msCutS() { const cut = S.settings?.ship_cutoff || '17:00', [h, m] = cut.split(':').map(Number), c = new Date(); c.setHours(h, m || 0, 0, 0); return Math.floor(c.getTime() / 1000); }
 function msCutLeft() { const s = msCutS() - nowS(); if (s <= 0) return 'kargo saati geçti'; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return `${h ? `${h} sa ` : ''}${m} dk kaldı`; }
 function masaStrip(Q) {
-  const due = Q.filter((p) => dueToday(effDeadline(p.deadline))), late = Q.filter((p) => effDeadline(p.deadline) && effDeadline(p.deadline) < nowS());
+  const due = Q.filter((p) => p.tab === 'new' && dueToday(effDeadline(p.deadline))), late = Q.filter((p) => effDeadline(p.deadline) && effDeadline(p.deadline) < nowS());
   const miss = Q.reduce((a, p) => a + Object.values(ordShort(p).by).filter((x) => x.miss).length, 0);
   const kar = Q.reduce((a, p) => a + (orderProfit(p)?.profit || 0), 0);
   const done = msDone().length, all = done + due.length;
@@ -684,7 +685,7 @@ function masaHTML() {
       <div class="ms-who"><div><small class="muted">${chBadge(p)}#${esc(p.order_number)}${p.city ? ` · ${esc(p.city)}${p.district ? ` / ${esc(p.district)}` : ''}` : ''}${p.repeat?.prev?.length ? ` · ${p.repeat.prev.length + 1}. siparişi` : ''}</small><h2>${esc(p.customer || 'Müşteri')}</h2></div>
         <span class="spacer"></span>${p.tab === 'picking' ? '<span class="ms-wait big">Hazırlandı · barkod bekliyor</span>' : dlChip(effDeadline(p.deadline))}
         <span class="ms-nav"><button class="icon-btn" data-act="masa-step" data-d="-1" ${idx > 0 ? '' : 'disabled'} aria-label="Önceki">${icon('chevron-left')}</button><span class="faint">${idx + 1}/${Q.length}</span><button class="icon-btn" data-act="masa-step" data-d="1" ${idx < Q.length - 1 ? '' : 'disabled'} aria-label="Sonraki">${icon('chevron-right')}</button></span></div>
-      ${body}</section>`;
+      ${body}${p.tab === 'picking' ? `<button type="button" class="linkish ms-elsewhere" data-act="masa-lbl-done" data-id="${esc(p.package_id)}">Barkodu başka yerden bastım, sıradakine geç</button>` : ''}</section>`;
   }
   return `<div class="msk${p ? '' : ' none'}">${masaStrip(Q)}${bulk}<div class="ms-w">${q}${t}</div></div>`;
 }
@@ -734,6 +735,7 @@ Object.assign(ACTIONS, {
   'masa-open': (el) => drawerOpen('ty', el.dataset.id),
   'masa-pick-sel': () => tyoPick(masaQueue().filter((p) => p.can_pick && S.tyo.sel.has(p.package_id)).map((p) => p.package_id)),
   'masa-label-sel': (el) => { const ids = masaQueue().filter((p) => p.tab === 'picking' && p.can_label && S.tyo.sel.has(p.package_id)).map((p) => p.package_id); ids.forEach((i) => S.tyo.sel.delete(i)); tyLabel(ids, el); },
+  'masa-lbl-done': async (el) => { const id = el.dataset.id; (S.msSkip ||= new Set()).add(id); try { await api('POST', '/api/trendyol/label-mark', { package_ids: [id] }); const p = S.tyOrders?.packages.find((x) => x.package_id === id); if (p) p.label_at = nowS(); } catch { /* yalnız bu oturumda atlanır */ } tyoRes(); },
   'masa-unsel': () => { S.tyo.sel.clear(); tyoRes(); },
   'masa-bas': (el) => { const pr = productById(+el.dataset.pid); if (!pr) return; hasPlates(pr) ? openSend(pr.id) : openNewPrint(pr.id); },
   'masa-snd': () => { const on = U('nf.sound') === false; uipSet('nf.sound', on); if (on) { try { soundOrder(); } catch { /* */ } } toast(on ? 'Yeni sipariş gelince ses çalar' : 'Sipariş sesi kapatıldı'); tyoRes(); },

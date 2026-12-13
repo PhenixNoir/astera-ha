@@ -6358,3 +6358,17 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
 .pick-name > b { font-size: 18px; }
 .pick-orders { padding-left: 168px; }
 @media (max-width: 760px) { .pick-item summary { grid-template-columns: 88px minmax(0, 1fr); } .pick-item .mini-thumb { width: 88px; height: 88px; } .pick-orders { padding-left: 12px; } }
+
+/* plana dahil / değil */
+.plan-sw { align-items: flex-start; }
+.plan-sw small { display: block; color: var(--ink-3); font-size: 12px; font-weight: 400; margin-top: 2px; max-width: 60ch; }
+.plan-btns { display: inline-flex; align-items: center; gap: 4px; }
+.plan-off { width: 30px; height: 30px; opacity: .45; transition: opacity .15s, color .15s; }
+.plan-it:hover .plan-off, .plan-off:focus-visible { opacity: 1; }
+.plan-off:hover { color: var(--bad); }
+.plan-it.plan-gone { animation: plan-gone .35s ease forwards; }
+@keyframes plan-gone { to { opacity: 0; transform: translateX(-24px); } }
+.pc-planoff { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: var(--sheet-2); color: var(--ink-3); }
+@media (hover: none) { .plan-off { opacity: .8; } }
+.dz-mk.rt span { left: auto; right: 4px; }
+.ms-elsewhere { display: block; margin: 0 18px 12px auto; font-size: 12.5px; color: var(--ink-3); }
