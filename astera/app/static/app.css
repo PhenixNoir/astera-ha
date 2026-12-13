@@ -6372,3 +6372,20 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
 @media (hover: none) { .plan-off { opacity: .8; } }
 .dz-mk.rt span { left: auto; right: 4px; }
 .ms-elsewhere { display: block; margin: 0 18px 12px auto; font-size: 12.5px; color: var(--ink-3); }
+/* Yeni baskı → Yazıcıya gönder: küçük baskı seçenekleri */
+.np-opts { margin: 2px 0 4px; }
+.np-opts .sd-opts { gap: 5px; }
+.np-opts .sd-opt { padding: 4px 9px 4px 6px; font-size: 11.5px; gap: 5px; border-width: 1px; }
+.np-opts .sd-opt i { width: 14px; height: 14px; border-radius: 4px; }
+.np-opts .sd-opt i svg { width: 10px; height: 10px; }
+.np-opts .sd-bed { font-size: 11.5px; }
+.np-opts .sd-bed select { padding: 2px 6px; font-size: 11.5px; height: auto; }
+.np-send-empty small { font-weight: 400; font-size: 11.5px; margin-left: 4px; }
+/* kuyrukta çoğalt */
+.pq-prod .pq-dup { flex: none; width: 38px; height: 38px; opacity: .7; }
+.pq-prod .pq-dup:hover, .pq-ord .pq-dup:hover { opacity: 1; color: var(--pei); }
+.pq-hist .pq-dup { flex: none; margin-left: 6px; }
+.pq-hist .pq-dup svg, .pq-dup svg { width: 16px; height: 16px; }
+.pq-wl li .grow b { white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; }
+.pq-wl .pq-ord { gap: 0; } .pq-wl .pq-ord .icon-btn { width: 36px; }
+@media (max-width: 520px) { .pq-wl .pq-ord .icon-btn { width: 32px; height: 36px; } }

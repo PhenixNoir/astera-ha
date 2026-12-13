@@ -1,5 +1,13 @@
 # Sürüm notları
 
+## 1.17.8
+
+- Yazıcı ekranından başlatılan bir baskıyı panelde kaydederken (Yeni baskı) artık "Yazıcıya gönder" kutusu çıkmıyor; yazıcı zaten basıyor.
+- Bas penceresi ve Yeni baskı → Yazıcıya gönder: "Tabla boş" işaretlenmezse düğme **Kuyruğa ekle** olur; tabla kuyruğa girer, yazıcı boşalınca "Tabla boş · başlat" sorulur. Meşgul yazıcıda "Tabla boş" anahtarı hiç çıkmaz.
+- Basan yazıcıya verilen tabla artık gönderilmeye çalışılmıyor ("Yazıcı şu an basıyor" hatası yok), doğrudan kuyruğa giriyor.
+- Yeni baskı → Yazıcıya gönder kutusunda da baskı seçenekleri (tabla seviyeleme, kalibrasyonlar, timelapse, ilk katman, plaka).
+- Kuyruk: her tablada **Çoğalt** (kopyası sıranın sonuna; "Bir tane daha"), kayıttaki eski tablalarda **Tekrar**. Uzun ürün adları iki satıra sığıyor.
+
 ## 1.17.7
 
 - Ürüne **Üretim planına dahil** ayarı (Ürünü düzenle → En az stok altında). Kapalıyken ürün stok ve satış hızına göre plana girmez; yalnız sipariş gelip rafta yetmeyince girer (figürler, siparişe özel ürünler). Ayar renk varyantlarında ortak.

@@ -414,8 +414,7 @@ def _clean_opts(o):
 
 
 def start(product_id, qty, names, empty_ok, maps=None, opts=None):
-    if not empty_ok:
-        raise ValueError("Önce tablaların boş olduğunu onaylayın")
+    """empty_ok yoksa tablalar yalnız kuyruğa girer; yazıcı boşalınca "tabla boş mu" sorulur."""
     pl = plan(product_id, qty, names)
     if not pl["ok"]:
         raise ValueError(pl["error"])
@@ -441,7 +440,10 @@ def start(product_id, qty, names, empty_ok, maps=None, opts=None):
                 queued.append(cur.lastrowid)
         _db().commit()
     errors = []
+    busy = {p["name"] for p in printers() if not p["online"] or p["state"] in ACTIVE} if first else set()
     for n, qid in first.items():
+        if not empty_ok or n in busy:   # basan / çevrimdışı yazıcıda bekler, bitince tabla onayı sorulur
+            continue
         try:
             send(qid, True, _locked=False)
             sent.append(qid)
@@ -1021,6 +1023,26 @@ def retry(qid):
                         (q["batch"], q["product_id"], q["plate_id"], q["printer"], q["model"], q["qty"], q["minutes"], q["grams"], pos - 1, _now(), q["ams_map"], q["opts"]))
     _db().execute("UPDATE print_queue SET finished_at=? WHERE id=?", (_now() - 13 * 3600, qid))
     return {"ok": True, "id": cur.lastrowid}
+
+
+def dup(qid, n=1):
+    """Kuyruktaki (bekleyen, basılan, biten ya da geçmişteki) tablanın kopyasını aynı yazıcının kuyruğunun sonuna ekler."""
+    n = max(1, min(20, int(n or 1)))
+    with _lock:
+        q = _db().execute("SELECT * FROM print_queue WHERE id=?", (qid,)).fetchone()
+        if not q:
+            raise ValueError("Tabla bulunamadı")
+        if not _db().execute("SELECT 1 FROM product_plates WHERE id=?", (q["plate_id"],)).fetchone():
+            raise ValueError("Tabla dosyası silinmiş")
+        pos = _db().execute("SELECT COALESCE(MAX(pos),0) FROM print_queue WHERE printer=? AND status='waiting'", (q["printer"],)).fetchone()[0]
+        ids = []
+        for k in range(n):
+            cur = _db().execute("""INSERT INTO print_queue(batch,product_id,plate_id,printer,model,qty,minutes,grams,pos,status,created_at,ams_map,opts)
+                                   VALUES(?,?,?,?,?,?,?,?,?,'waiting',?,?,?)""",
+                                (q["batch"], q["product_id"], q["plate_id"], q["printer"], q["model"], q["qty"], q["minutes"], q["grams"], pos + k + 1, _now(), q["ams_map"], q["opts"]))
+            ids.append(cur.lastrowid)
+        _db().commit()
+    return {"ok": True, "ids": ids, "qty": q["qty"] * n}
 
 
 def next_for(printer):

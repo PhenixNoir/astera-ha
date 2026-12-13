@@ -2600,6 +2600,11 @@ def api_pq_retry(req, qid):
     return _kq(kuyruk.retry, int(qid))
 
 
+@route("POST", "/api/pq/{qid}/dup")
+def api_pq_dup(req, qid):
+    return _kq(kuyruk.dup, int(qid), req.json().get("n") or 1)
+
+
 @route("GET", "/api/plan")
 def api_plan(req):
     return build_plan()
