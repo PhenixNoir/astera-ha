@@ -635,7 +635,9 @@ document.addEventListener('click', (e) => {
 // ================================================================== Paketleme masası (Siparişler → Trendyol → Yeni)
 // Her seferinde tek sipariş, büyük görsellerle: ürünleri işaretle → Hazırlanıyor'a çek → barkodu bas → sıradaki açılır.
 // Sipariş içeriği çekmecedeki ile aynıdır (tyoBody): notlar, kurallar, kargo, kâr ve düğmeler oradan gelir.
-const masaOn = () => lsGet('tyoView', 'masa') === 'masa' && S.oSrc === 'ty' && S.tyo.tab === 'new';
+// Ayarlar → Eski sipariş ekranı (bu cihaz): masa ve onunla gelen eklemeler kapanır, liste eskisi gibi
+const ordOld = () => { try { return localStorage.getItem('ordOld') === '1'; } catch { return false; } };
+const masaOn = () => !ordOld() && lsGet('tyoView', 'masa') === 'masa' && S.oSrc === 'ty' && S.tyo.tab === 'new';
 const msDl = (p) => effDeadline(p.deadline) || 9e12;
 function masaQueue() {
   const d = S.tyOrders; if (!d) return [];
@@ -733,7 +735,7 @@ const _tyoResults = tyoResults, _tyoBindRes = tyoBindRes, _tyoPage = tyoPage;
 tyoResults = function () { return masaOn() ? masaHTML() : _tyoResults(); };
 tyoBindRes = function () { if (masaOn()) return masaBind(); return _tyoBindRes(); };
 tyoPage = function (src) {
-  const h = _tyoPage(src); if (!S.tyOrders) return h;
+  const h = _tyoPage(src); if (!S.tyOrders || ordOld()) return h;
   const v = lsGet('tyoView', 'masa');
   const seg = `<div class="seg ms-view" role="group" aria-label="Görünüm">${[['masa', 'Masa', 'pack'], ['liste', 'Liste', 'list']].map(([k, l, ic]) => `<button type="button" data-act="masa-view" data-v="${k}" class="${v === k ? 'on' : ''}">${icon(ic)}<span>${l}</span></button>`).join('')}</div>`;
   return h.replace('<span class="spacer"></span>', `${S.tyo.tab === 'new' ? seg : ''}<span class="spacer"></span>`);
@@ -757,7 +759,7 @@ Object.assign(ACTIONS, {
 });
 // Liste görünümünde çekmece kapalıyken ↓ ilk, ↑ son siparişi açar (açıkken ↑ ↓ çekmecede sıradakine geçer)
 document.addEventListener('keydown', (e) => {
-  if (route() !== 'siparisler' || S.oSrc !== 'ty' || masaOn() || DRW.key || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+  if (ordOld() || route() !== 'siparisler' || S.oSrc !== 'ty' || masaOn() || DRW.key || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
   if ($('#modal-root')?.children.length || e.target.closest('input, textarea, select, [contenteditable]')) return;
   const rows = DRAWER_KINDS.ty.rows(); if (!rows.length) return;
   e.preventDefault(); const r = e.key === 'ArrowDown' ? rows[0] : rows[rows.length - 1]; drawerOpen('ty', DRAWER_KINDS.ty.keyOf(r), 1);

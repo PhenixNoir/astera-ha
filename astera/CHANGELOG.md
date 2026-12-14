@@ -1,5 +1,9 @@
 # Sürüm notları
 
+## 1.17.14
+
+- Ayarlar → Uygulama → **Sipariş ekranı (bu cihaz)**: "Eski sipariş ekranı" seçilirse o bilgisayarda Siparişler → Trendyol her zaman eski liste görünümünde açılır; paketleme masası, Masa/Liste düğmesi ve ↑↓ kısayolu kapanır. Diğer cihazlar etkilenmez.
+
 ## 1.17.13
 
 - Paketleme masası: sipariş hazırlandıktan sonra ekran artık en üste atlamıyor. Soldaki kuyruğun kaydırma konumu korunuyor, hazırlanan sipariş yerinde kalıyor, barkodu basılınca bir alttaki sipariş açılıyor.
