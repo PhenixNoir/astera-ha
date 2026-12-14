@@ -2349,7 +2349,7 @@ async function openNewPrint(arg) {
       </div>
     </div>
     <aside class="np-side" id="np-side" aria-label="Siparişin kalemleri"></aside>
-    <div class="modal-f"><span class="np-fsum" id="np-fsum"></span><div class="right"><button class="btn" data-act="close">Vazgeç</button><button class="btn btn-primary btn-lg" data-act="np-start" id="np-start">Baskıyı başlat</button></div></div>`, 'np-modal');
+    <div class="modal-f"><span class="np-fsum" id="np-fsum"></span><div class="right"><button class="btn" data-act="close">Vazgeç</button><span class="rep hidden" id="np-rep" title="Aynı tablalar art arda kaç kez kuyruğa girsin"><button type="button" class="icon-btn" data-act="rep-step" data-k="np" data-d="-1" aria-label="Azalt">−</button><b id="np-rep-n">1×</b><button type="button" class="icon-btn" data-act="rep-step" data-k="np" data-d="1" aria-label="Artır">+</button></span><button class="btn btn-primary btn-lg" data-act="np-start" id="np-start">Baskıyı başlat</button></div></div>`, 'np-modal');
 
   $('#np-side').addEventListener('click', npSideClick);
   $('#np-side').addEventListener('input', (e) => { const i = e.target.closest('[data-np-leaf]'); if (!i) return; npSideSet(i.dataset.npLeaf, parseInt(i.value) || 0, false); });
@@ -10202,6 +10202,12 @@ const ACTIONS = {
   'po-save': async () => {
     try { S.settings = { ...S.settings, ...(await api('PUT', '/api/settings', { po_prefix: $('#po-pre').value.trim(), po_next: parseInt($('#po-next').value) })) }; toast('Sipariş numarası ayarı kaydedildi'); } catch (e) { fail(e); }
   },
+  'rep-step': (el) => {
+    const k = el.dataset.k, o = k === 'sd' ? SD : NP; if (!o) return;
+    o.rep = Math.max(1, Math.min(20, (o.rep || 1) + +el.dataset.d));
+    const n = $(`#${k}-rep-n`); if (n) { n.textContent = `${o.rep}×`; n.classList.remove('bump'); void n.offsetWidth; n.classList.add('bump'); }
+    k === 'sd' ? sdBtn() : npSendBtn();
+  },
   'pq-dup': async (el) => {
     const id = el.dataset.id; el.disabled = true;
     const go = async () => { const r = await api('POST', `/api/pq/${id}/dup`, { n: 1 }); await pqRefresh(); return r; };
@@ -11445,7 +11451,8 @@ function npSendBtn() {
   const b = $('#np-start'); if (!b) return;
   const on = !!NP?.send?.on;
   const now = on && !NP.send.qOnly && NP.send.empty;
-  b.innerHTML = !on ? 'Baskıyı başlat' : now ? `${icon('send')} Yazıcıya gönder` : `${icon('plus')} Kuyruğa ekle`;
+  const rp = NP.rep || 1; $('#np-rep')?.classList.toggle('hidden', !on);
+  b.innerHTML = (!on ? 'Baskıyı başlat' : now ? `${icon('send')} Yazıcıya gönder` : `${icon('plus')} Kuyruğa ekle`) + (on && rp > 1 ? ` · ${rp} kez` : '');
   b.classList.toggle('np-go-send', on);
   b.disabled = false;
   b.title = on && !now ? 'Tabla kuyruğa girer; yazıcı boşalınca “Tabla boş · başlat” sorulur' : '';
@@ -11456,10 +11463,10 @@ async function npSendGo() {
   b.disabled = true;
   try {
     const m = cmMapOut(NP.printer);
-    const r = await api('POST', '/api/pq/start', { product_id: s.pid, qty: s.plate.qty, printers: [NP.printer], empty: now, maps: m ? { [NP.printer]: m } : {}, opts: sdOpts() });
+    const r = await api('POST', '/api/pq/start', { product_id: s.pid, qty: s.plate.qty, printers: [NP.printer], empty: now, maps: m ? { [NP.printer]: m } : {}, opts: sdOpts(), repeat: NP.rep || 1 });
     const pr = NP.printer; try { localStorage.setItem('lastPrinter', pr); } catch { /* */ }
     closeModal(true);
-    toast(r.errors?.length ? r.errors.join('; ') : r.sent.length ? `${pr}: dosya gönderiliyor` : `${pr}: tabla kuyruğa girdi, yazıcı boşalınca tabla onayı sorulacak`, { action: 'Kuyruk', onAction: () => { location.hash = '#/kuyruk'; }, bad: !!r.errors?.length, ms: 7000 });
+    toast(r.errors?.length ? r.errors.join('; ') : (r.sent.length ? `${pr}: dosya gönderiliyor` : `${pr}: tabla kuyruğa girdi, yazıcı boşalınca tabla onayı sorulacak`) + (r.queued.length && r.sent.length ? ` · ${r.queued.length} tabla sırada` : r.queued.length > 1 ? ` (${r.queued.length} tabla)` : ''), { action: 'Kuyruk', onAction: () => { location.hash = '#/kuyruk'; }, bad: !!r.errors?.length, ms: 7000 });
     await Promise.all([loadJobs(), loadProducts()]); render();
   } catch (e) { b.disabled = false; fail(e); }
 }
@@ -11484,7 +11491,7 @@ async function openSend(pid, opts = {}) {
   openModal(`<div class="modal-h"><h2>${icon('send')} Bas</h2><button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
     <div class="modal-b sd" id="sd-body">${sdBody()}</div>
     <div class="modal-f sd-f"><label class="switch sd-empty"><input type="checkbox" id="sd-empty"> <span>Tablalar boş</span></label><span class="spacer"></span>
-      <button class="btn btn-ghost" data-act="sd-manual">Elle kayıt</button><button class="btn btn-primary btn-lg" id="sd-go" data-act="sd-go" disabled>${icon('send')} Başlat</button></div>`, 'sd-modal');
+      <button class="btn btn-ghost" data-act="sd-manual">Elle kayıt</button><span class="rep" id="sd-rep" title="Aynı tablalar art arda kaç kez kuyruğa girsin"><button type="button" class="icon-btn" data-act="rep-step" data-k="sd" data-d="-1" aria-label="Azalt">−</button><b id="sd-rep-n">1×</b><button type="button" class="icon-btn" data-act="rep-step" data-k="sd" data-d="1" aria-label="Artır">+</button></span><button class="btn btn-primary btn-lg" id="sd-go" data-act="sd-go" disabled>${icon('send')} Başlat</button></div>`, 'sd-modal');
   $('#sd-empty').addEventListener('change', (e) => { SD.empty = e.target.checked; sdBtn(); });
   sdBindQty(); sdPlan(); cmBind($('#sd-body'));
 }
@@ -11556,7 +11563,8 @@ function sdBtn() {
   $('.sd-empty')?.classList.toggle('hidden', !needE);
   const lbl = $('.sd-empty span'); if (lbl) { const f = sel.filter((x) => x.online && (x.free || x.bed_full)); lbl.textContent = f.length === 1 && sel.length > 1 ? `${f[0].name} tablası boş` : f.length === 1 ? 'Tabla boş' : 'Tablalar boş'; }
   const now = needE && SD.empty;
-  b.innerHTML = `${icon(now ? 'send' : 'plus')} ${now ? 'Başlat' : 'Kuyruğa ekle'}`;
+  const rp = SD.rep || 1;
+  b.innerHTML = `${icon(now ? 'send' : 'plus')} ${now ? 'Başlat' : 'Kuyruğa ekle'}${rp > 1 ? ` · ${rp} kez` : ''}`;
   b.title = now ? '' : 'Tablalar kuyruğa girer; yazıcı boşalınca “Tabla boş · başlat” sorulur';
   b.disabled = !(SD.plan?.ok && sel.length);
 }
@@ -11569,9 +11577,9 @@ async function sdGo() {
   const b = $('#sd-go'); b.disabled = true;
   try {
     const maps = {}; [...SD.sel].forEach((n) => { const m = cmMapOut(n); if (m) maps[n] = m; });
-    const r = await api('POST', '/api/pq/start', { product_id: SD.pid, qty: SD.qty, printers: [...SD.sel], empty: !!(SD.needE && SD.empty), maps, opts: sdOpts() });
+    const r = await api('POST', '/api/pq/start', { product_id: SD.pid, qty: SD.qty, printers: [...SD.sel], empty: !!(SD.needE && SD.empty), maps, opts: sdOpts(), repeat: SD.rep || 1 });
     closeModal(true); SD = null;
-    const msg = [`${r.plan.plates.length} tabla planlandı`, r.sent.length ? `${r.sent.length} yazıcıya gönderiliyor` : 'kuyruğa eklendi, yazıcı boşalınca tabla onayı sorulacak', r.queued.length ? `${r.queued.length} tabla bekliyor` : ''].filter(Boolean).join(' · ');
+    const msg = [`${r.sent.length + r.queued.length} tabla${(SD?.rep || 1) > 1 ? ` (${SD.rep} kez)` : ''} planlandı`, r.sent.length ? `${r.sent.length} yazıcıya gönderiliyor` : 'kuyruğa eklendi, yazıcı boşalınca tabla onayı sorulacak', r.queued.length ? `${r.queued.length} tabla bekliyor` : ''].filter(Boolean).join(' · ');
     toast(r.errors.length ? `${msg}. ${r.errors.join('; ')}` : msg, { action: 'Kuyruk', onAction: () => { location.hash = '#/kuyruk'; }, bad: !!r.errors.length, ms: 8000 });
     await Promise.all([loadJobs(), loadProducts()]); render();
   } catch (e) { b.disabled = false; fail(e); }

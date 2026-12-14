@@ -1,5 +1,10 @@
 # Sürüm notları
 
+## 1.17.15
+
+- Bas penceresi ve Yeni baskı → Yazıcıya gönder: **kaç kez** sayacı (− 1× +). Aynı tablalar art arda o kadar kez kuyruğa girer (en fazla 20); "Tabla boş" işaretliyse ilki hemen gönderilir, diğerleri sırada bekler.
+- Bas penceresinin alt satırı tek satıra sığıyor.
+
 ## 1.17.14
 
 - Ayarlar → Uygulama → **Sipariş ekranı (bu cihaz)**: "Eski sipariş ekranı" seçilirse o bilgisayarda Siparişler → Trendyol her zaman eski liste görünümünde açılır; paketleme masası, Masa/Liste düğmesi ve ↑↓ kısayolu kapanır. Diğer cihazlar etkilenmez.

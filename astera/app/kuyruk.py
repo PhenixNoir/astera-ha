@@ -488,8 +488,10 @@ def _clean_opts(o):
     return out or None
 
 
-def start(product_id, qty, names, empty_ok, maps=None, opts=None):
-    """empty_ok yoksa tablalar yalnız kuyruğa girer; yazıcı boşalınca "tabla boş mu" sorulur."""
+def start(product_id, qty, names, empty_ok, maps=None, opts=None, repeat=1):
+    """empty_ok yoksa tablalar yalnız kuyruğa girer; yazıcı boşalınca "tabla boş mu" sorulur.
+    repeat: aynı plan art arda kaç kez kuyruğa girsin (her yazıcının tablaları o kadar tekrarlanır)."""
+    repeat = max(1, min(20, int(repeat or 1)))
     pl = plan(product_id, qty, names)
     if not pl["ok"]:
         raise ValueError(pl["error"])
@@ -502,7 +504,7 @@ def start(product_id, qty, names, empty_ok, maps=None, opts=None):
             had = _db().execute("SELECT COUNT(*) FROM print_queue WHERE printer=? AND status IN ('waiting','sending','printing','finished')",
                                 (b["name"],)).fetchone()[0]
             pos = _db().execute("SELECT COALESCE(MAX(pos),0) FROM print_queue WHERE printer=? AND status='waiting'", (b["name"],)).fetchone()[0]
-            for k, x in enumerate(b["plates"]):
+            for k, x in enumerate(b["plates"] * repeat):
                 am = _clean_map((maps or {}).get(b["name"]))
                 op = _clean_opts((opts or {}).get(b["name"]) if isinstance(opts, dict) and b["name"] in opts else opts)
                 cur = _db().execute(

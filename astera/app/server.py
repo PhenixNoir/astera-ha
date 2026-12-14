@@ -2608,7 +2608,8 @@ def api_pq_start(req):
     b = req.json()
     maps = b.get("maps") if isinstance(b.get("maps"), dict) else None
     opts = b.get("opts") if isinstance(b.get("opts"), dict) else None
-    r = _kq(kuyruk.start, int(b.get("product_id") or 0), b.get("qty"), [str(x) for x in (b.get("printers") or [])][:12], b.get("empty") is True, maps, opts)
+    r = _kq(kuyruk.start, int(b.get("product_id") or 0), b.get("qty"), [str(x) for x in (b.get("printers") or [])][:12], b.get("empty") is True, maps, opts,
+            int(b.get("repeat") or 1) if str(b.get("repeat") or "1").isdigit() else 1)
     return r
 
 
