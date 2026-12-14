@@ -641,10 +641,10 @@ function masaQueue() {
   const d = S.tyOrders; if (!d) return [];
   // barkod bekleyen: yalnız bugün hazırlananlar (Trendyol panelinden hazırlanıp barkodu orada basılanlar günlerce kuyrukta kalmasın)
   const q = d.packages.filter((p) => tyoBase(p) && (p.tab === 'new' || (p.tab === 'picking' && p.can_label && !p.label_at && !p.back_at && msToday(p.packed_at) && !S.msSkip?.has(p.package_id))));
-  // önce barkodu bekleyenler (yarım kalmış paket)
   // üstteki Sırala seçimi geçerli; varsayılanda son teslime göre
   const by = tyoCmp() || ((a, b) => msDl(a) - msDl(b) || a.order_date - b.order_date);
-  return q.sort((a, b) => (a.tab === 'picking' ? 0 : 1) - (b.tab === 'picking' ? 0 : 1) || by(a, b) || b.order_date - a.order_date);
+  // hazırlanan sipariş yerinde kalır (en üste taşınıp ekran atlamasın)
+  return q.sort((a, b) => by(a, b) || b.order_date - a.order_date);
 }
 const msToday = (t) => { if (!t) return false; const d = new Date(t * 1000), n = new Date(); return d.toDateString() === n.toDateString(); };
 const msDone = () => (S.tyOrders?.packages || []).filter((p) => ['picking', 'shipped'].includes(p.tab) && msToday(p.packed_at) && (p.label_at || S.msSkip?.has(p.package_id)));
@@ -663,7 +663,13 @@ function masaStrip(Q) {
 }
 function masaHTML() {
   const Q = masaQueue();
-  if (!Q.find((p) => p.package_id === S.masaCur)) S.masaCur = Q[0]?.package_id;
+  // açık sipariş kuyruktan çıktıysa (barkodu basıldı / iptal): listede ondan sonra gelen açılır, en üstteki değil
+  if (!Q.find((p) => p.package_id === S.masaCur)) {
+    const prev = S.msLastQ || [], i = prev.indexOf(S.masaCur), have = new Set(Q.map((p) => p.package_id));
+    const nxt = i >= 0 ? (prev.slice(i + 1).find((k) => have.has(k)) ?? prev.slice(0, i).reverse().find((k) => have.has(k))) : null;
+    S.masaCur = nxt ?? Q[0]?.package_id;
+  }
+  S.msLastQ = Q.map((p) => p.package_id);
   const p = Q.find((x) => x.package_id === S.masaCur);
   [...S.tyo.sel].forEach((k) => { if (!Q.some((x) => x.package_id === k)) S.tyo.sel.delete(k); });
   const nsel = S.tyo.sel.size, done = msDone();
@@ -701,6 +707,13 @@ function masaSteps() {
   t.querySelector('.oc-acts .oc-btn.pri')?.classList.toggle('ms-glow', step >= 2);
 }
 function masaBind() {
+  // kuyruğun kaydırma konumu yenilemede korunur; açık sipariş görünür alanda tutulur
+  const q = $('.ms-q');
+  if (q) {
+    if (S.msQTop) q.scrollTop = S.msQTop;
+    q.addEventListener('scroll', () => { S.msQTop = q.scrollTop; }, { passive: true });
+    const cur = q.querySelector('.ms-qi.cur'); if (cur) { const a = cur.getBoundingClientRect(), b = q.getBoundingClientRect(); if (a.top < b.top || a.bottom > b.bottom) cur.scrollIntoView({ block: 'nearest' }); }
+  }
   const t = $('.ms-t[data-pkg]');
   if (t) {
     ocEnhance(t, t.dataset.pkg);
@@ -742,8 +755,16 @@ Object.assign(ACTIONS, {
   'masa-bas': (el) => { const pr = productById(+el.dataset.pid); if (!pr) return; hasPlates(pr) ? openSend(pr.id) : openNewPrint(pr.id); },
   'masa-snd': () => { const on = U('nf.sound') === false; uipSet('nf.sound', on); if (on) { try { soundOrder(); } catch { /* */ } } toast(on ? 'Yeni sipariş gelince ses çalar' : 'Sipariş sesi kapatıldı'); tyoRes(); },
 });
-// masada ← → ile önceki / sonraki sipariş, Enter ile sıradaki adım (çekmece kapalıyken)
+// Liste görünümünde çekmece kapalıyken ↓ ilk, ↑ son siparişi açar (açıkken ↑ ↓ çekmecede sıradakine geçer)
 document.addEventListener('keydown', (e) => {
-  if (!masaOn() || route() !== 'siparisler' || DRW.kind || $('.modal-bg, .modal.open, #modal:not(.hidden)') || e.target.closest('input, textarea, select, [contenteditable]')) return;
-  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const b = $(`[data-act="masa-step"][data-d="${e.key === 'ArrowRight' ? 1 : -1}"]`); if (b && !b.disabled) { e.preventDefault(); b.click(); } }
+  if (route() !== 'siparisler' || S.oSrc !== 'ty' || masaOn() || DRW.key || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+  if ($('#modal-root')?.children.length || e.target.closest('input, textarea, select, [contenteditable]')) return;
+  const rows = DRAWER_KINDS.ty.rows(); if (!rows.length) return;
+  e.preventDefault(); const r = e.key === 'ArrowDown' ? rows[0] : rows[rows.length - 1]; drawerOpen('ty', DRAWER_KINDS.ty.keyOf(r), 1);
+});
+// masada ↑ ↓ (ya da ← →) ile önceki / sonraki sipariş (çekmece kapalıyken)
+document.addEventListener('keydown', (e) => {
+  if (!masaOn() || route() !== 'siparisler' || DRW.key || $('#modal-root')?.children.length || e.defaultPrevented || e.target.closest('input, textarea, select, [contenteditable]')) return;
+  const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (d) { e.preventDefault(); const b = $(`[data-act="masa-step"][data-d="${d}"]`); if (b && !b.disabled) b.click(); }
 });

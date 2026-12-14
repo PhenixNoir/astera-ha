@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.17.13
+
+- Paketleme masası: sipariş hazırlandıktan sonra ekran artık en üste atlamıyor. Soldaki kuyruğun kaydırma konumu korunuyor, hazırlanan sipariş yerinde kalıyor, barkodu basılınca bir alttaki sipariş açılıyor.
+- Masa görünümünde ↑ ↓ tuşlarıyla önceki / sonraki sipariş (← → da çalışır).
+- Liste görünümünde pencere kapalıyken ↓ ilk, ↑ son siparişi açar.
+
 ## 1.17.12
 
 - Termin: ürüne bağlı arşivdeki Trendyol ilanları artık "Trendyol'da şu an" hesabına ve profil gönderimine girmiyor (yanlış "1–2 gün" görünmüyor).
