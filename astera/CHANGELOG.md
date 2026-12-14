@@ -1,5 +1,12 @@
 # Sürüm notları
 
+## 1.17.16
+- **Kargo takibi:** Kargoda sekmesinde takip numarası tıklanabilir (Trendyol bağlantısı ya da kargotakip.trendyol.com); kaç gündür kargoda olduğu yazıyor; 5 gün ve üstü uyarı şeridi ve "Yalnız bunları göster". Sipariş penceresinde de bağlantı ve uyarı var. Özet satırı artık dış bağlantıları yutmuyor.
+- **İade kararı:** Müşteriden dönen ürün için "Stoğa ekle / Hasarlı · yeniden bas / Çöp" (geri alınabilir). Hasarlılar üretim planına "İade · hasarlı" olarak düşer. "İade edildi" ve "Teslim edilemedi" paketleri artık eşitlemeye dahil.
+- **Masada dikkat şeridi:** Hediye, not ve uyarı kuralı olan siparişte paketlerken en üstte belirgin şerit; sıradaki listede 📝 işareti. Not düzenlerken "Vazgeç" masayı yenilemiyordu, düzeltildi.
+- **Pause'lu baskı:** Başlatırken "Başında biri olmalı" uyarısı; yazıcı duraklayınca telefona bildirim, devam edince kapanır.
+- **Sistem sağlığı:** Üst çubukta nabız düğmesi: Trendyol/Hepsiburada eşitleme, yazıcılar, disk, yerel yedek ve Google Drive durumu. Eşitleme durursa Siparişler'in üstünde uyarı şeridi.
+
 ## 1.17.15
 
 - Bas penceresi ve Yeni baskı → Yazıcıya gönder: **kaç kez** sayacı (− 1× +). Aynı tablalar art arda o kadar kez kuyruğa girer (en fazla 20); "Tabla boş" işaretliyse ilki hemen gönderilir, diğerleri sırada bekler.

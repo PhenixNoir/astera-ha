@@ -15,6 +15,7 @@ import json
 import math
 import mimetypes
 import os
+import shutil
 import re
 import secrets
 import socket
@@ -227,6 +228,14 @@ CREATE TABLE IF NOT EXISTS ty_notes (
     order_number TEXT PRIMARY KEY,
     note TEXT NOT NULL,
     updated_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS ty_returns (
+    line_key TEXT PRIMARY KEY,
+    order_number TEXT,
+    product_id INTEGER,
+    qty INTEGER,
+    decision TEXT,
+    decided_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS ty_lines (
     line_key TEXT PRIMARY KEY,
@@ -2383,7 +2392,7 @@ def api_job_cancel(req, jid):
 
 # --- üretim planı: ne, hangi makinede, ne zaman
 
-PLAN_PRIO = {"ty": 0, "order": 1, "min": 2, "forecast": 3}
+PLAN_PRIO = {"ty": 0, "order": 1, "reprint": 2, "min": 2, "forecast": 3}
 
 
 def _printer_list():
@@ -2471,6 +2480,18 @@ def build_plan():
             items.append({"kind": "forecast", "product_id": p["id"], "qty": qty, "deadline": t + int((left or 0) * 86400) if left is not None else None,
                           "days_left": round(left, 1) if left is not None else None,
                           "reason": f"Satış hızına göre ~{max(0, round(left or 0))} gün yeter"})
+    # 5) İadeden hasarlı dönüp "yeniden bas" denen ürünler (sonradan basılan sağlam adet ve baskıdakiler düşülür)
+    for r in db().execute("SELECT product_id, SUM(qty) q, MIN(decided_at) t0 FROM ty_returns WHERE decision='reprint' AND product_id IS NOT NULL GROUP BY product_id"):
+        p = prods.get(r["product_id"])
+        if not p:
+            continue
+        made = db().execute("""SELECT COALESCE(SUM(good_quantity),0) FROM print_jobs WHERE product_id=? AND status IN ('success','partial')
+                               AND finished_at>=?""", (r["product_id"], r["t0"] or 0)).fetchone()[0] or 0
+        existing = sum(i["qty"] for i in items if i.get("product_id") == r["product_id"] and i["kind"] in ("ty", "min", "forecast"))
+        need = (r["q"] or 0) - made - (p["in_production"] or 0) - existing
+        if need > 0:
+            items.append({"kind": "reprint", "product_id": r["product_id"], "qty": need, "deadline": None,
+                          "reason": f"İade geldi, hasarlı: {need} adet yeniden basılacak"})
     # ürün bilgileri, süre, renkler
     for it in items:
         p = prods.get(it.get("product_id"))
@@ -5686,6 +5707,24 @@ def api_ty_label_data(req):
     return res
 
 
+@route("GET", "/api/trendyol/returns", lock=False)
+def api_ty_returns(req):
+    return trendyol.returns_pending()
+
+
+@route("POST", "/api/trendyol/returns/decide", lock=False)
+def api_ty_returns_decide(req):
+    b = req.json()
+    keys = [str(x) for x in (b.get("line_keys") or [])][:100]
+    if not keys:
+        raise ApiError("Ürün seçilmedi")
+    try:
+        n = trendyol.return_decide(keys, str(b.get("decision") or ""))
+    except trendyol.TrendyolError as e:
+        raise ApiError(str(e))
+    return {**trendyol.returns_pending(), "n": n}
+
+
 @route("POST", "/api/trendyol/label-mark", lock=False)
 def api_ty_label_mark(req):
     ids = req.json().get("package_ids") or []
@@ -6235,6 +6274,117 @@ def _diag_hb():
         return {"acik": get_setting("hb_enabled"), "yazma": get_setting("hb_write"), "son_esitleme": get_setting("hb_last_sync"),
                 "son_hata": get_setting("hb_last_error"), "son_sonuc": get_setting("hb_last_result"), "satir_durumlari": st,
                 "alanlar": dict(hepsiburada.SHAPE), "son_paketleme": dict(hepsiburada.LAST_PACK)}
+
+
+# ---- Sistem sağlığı: bağlantılar, yazıcılar, disk ve yedekler tek bakışta
+def _ago(sec):
+    sec = max(0, int(sec))
+    if sec < 90:
+        return "az önce"
+    if sec < 3600:
+        return f"{sec // 60} dk önce"
+    if sec < 86400 * 2:
+        return f"{sec // 3600} sa önce"
+    return f"{sec // 86400} gün önce"
+
+
+def health_report():
+    t = int(time.time())
+    items = []
+
+    def add(key, title, level, text, href=None, hint=None):
+        items.append({"key": key, "title": title, "level": level, "text": text, "href": href, "hint": hint})
+
+    def market(key, title, pre, href):
+        if get_setting(pre + "enabled", "0") != "1":
+            return add(key, title, "off", "Kapalı", href)
+        err = (get_setting(pre + "last_error", "") or "").strip()
+        last = int(get_setting(pre + "last_sync", "0") or 0)
+        every = int(get_setting(pre + "interval_min", "5") or 5) * 60
+        if err:
+            return add(key, title, "bad", f"Son eşitleme hata verdi: {err[:140]}", href,
+                       "Siparişler güncel olmayabilir. Bugünkü siparişlere pazaryerinin satıcı panelinden de bak.")
+        if not last:
+            return add(key, title, "warn", "Henüz eşitlenmedi", href)
+        age = t - last
+        if age > max(3600, every * 6):
+            return add(key, title, "bad", f"Son eşitleme {_ago(age)}; durmuş görünüyor", href,
+                       "Siparişler güncel olmayabilir. Bugünkü siparişlere pazaryerinin satıcı panelinden de bak.")
+        if age > max(900, every * 3):
+            return add(key, title, "warn", f"Son eşitleme {_ago(age)}", href)
+        add(key, title, "ok", f"Son eşitleme {_ago(age)}", href)
+
+    market("trendyol", "Trendyol", "ty_", "#/ayarlar")
+    market("hb", "Hepsiburada", "hb_", "#/ayarlar")
+    # yazıcılar
+    try:
+        pr = bambu.snapshot()["printers"] if bambu else []
+    except Exception:  # noqa
+        pr = []
+    if not pr:
+        add("printers", "Yazıcılar", "off", "Bağlı yazıcı yok", "#/ayarlar")
+    else:
+        off = [p.get("name") for p in pr if p.get("online") is False]
+        bad = [p.get("name") for p in pr if p.get("online") and p.get("state") == "FAILED"]
+        if off and len(off) == len(pr):
+            add("printers", "Yazıcılar", "bad", "Hiçbirine ulaşılamıyor: " + ", ".join(off), "#/baskilar",
+                "Yazıcıların açık ve aynı ağda olduğunu kontrol et.")
+        elif off or bad:
+            add("printers", "Yazıcılar", "warn", f"{len(pr) - len(off)}/{len(pr)} çevrimiçi"
+                + (" · bağlantı yok: " + ", ".join(off) if off else "") + (" · hata bildirdi: " + ", ".join(bad) if bad else ""), "#/baskilar")
+        else:
+            add("printers", "Yazıcılar", "ok", f"{len(pr)}/{len(pr)} çevrimiçi", "#/baskilar")
+    # disk
+    try:
+        free = shutil.disk_usage(DATA_DIR).free
+        gb = free / 1024 ** 3
+        lvl = "bad" if gb < 0.5 else "warn" if gb < 2 else "ok"
+        add("disk", "Disk", lvl, f"{gb:.1f} GB boş", None, "Yer azalınca yedek ve görseller yazılamaz; gereksiz dosyaları sil." if lvl != "ok" else None)
+    except Exception:  # noqa
+        pass
+    # yerel yedek
+    try:
+        files = yedek.listing()["files"]
+        if not files:
+            add("backup", "Yedek", "bad", "Hiç yedek yok", "#/ayarlar", "Ayarlar → Veri ve Yedek → Şimdi yedekle.")
+        else:
+            age = t - files[0]["at"]
+            add("backup", "Yedek", "warn" if age > 36 * 3600 else "ok", f"Son yedek {_ago(age)} · {len(files)} dosya", "#/ayarlar",
+                "Otomatik yedek günde bir çalışır; bilgisayar kapalıysa atlanabilir." if age > 36 * 3600 else None)
+    except Exception:  # noqa
+        pass
+    # Google Drive
+    try:
+        g = gdrive.status()
+        if not g["configured"]:
+            add("drive", "Google Drive yedeği", "off", "Kapalı: yedekler yalnızca bu bilgisayarda", "#/ayarlar",
+                "Ayarlar → Veri ve Yedek → Google Drive bölümünden bağlanabilirsin.")
+        elif not g["connected"]:
+            add("drive", "Google Drive yedeği", "warn", "Bağlı değil", "#/ayarlar", "Ayarlar → Veri ve Yedek → Drive'a bağlan.")
+        elif g.get("error"):
+            add("drive", "Google Drive yedeği", "bad", f"Son yükleme hata verdi: {str(g['error'])[:140]}", "#/ayarlar",
+                "Bağlantıyı yenilemen gerekebilir (Ayarlar → Veri ve Yedek).")
+        else:
+            last = g.get("last") or {}
+            at = int(last.get("at") or 0)
+            if not at:
+                add("drive", "Google Drive yedeği", "warn", f"Bağlı ({g.get('email') or 'hesap'}) ama henüz yükleme yok", "#/ayarlar")
+            else:
+                age = t - at
+                add("drive", "Google Drive yedeği", "warn" if age > 36 * 3600 else "ok", f"Son yükleme {_ago(age)}" + (f" · {g.get('email')}" if g.get("email") else ""), "#/ayarlar",
+                    "Drive'a günde bir yüklenir; 36 saatten uzun süredir yüklenmedi." if age > 36 * 3600 else None)
+    except Exception:  # noqa
+        pass
+    rank = {"bad": 3, "warn": 2, "ok": 1, "off": 0}
+    worst = max((i["level"] for i in items), key=lambda x: rank[x], default="ok")
+    stale = any(i["key"] in ("trendyol", "hb") and i["level"] in ("warn", "bad") for i in items)
+    return {"level": "ok" if worst == "off" else worst, "items": items, "stale": stale, "at": t}
+
+
+@route("GET", "/api/health", lock=False)
+def api_health(req):
+    return health_report()
+
 
 
 def _quiet_console():

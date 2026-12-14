@@ -6112,6 +6112,7 @@ async function loadTyOrders() {
   });
   if (TYC.get(key)) S.tyOrders = TYC.get(key);
   checkLowMargin(S.tyOrders);
+  retLoad();
 }
 // sekmeden bağımsız filtreler: arama, kategori, ürün; Yeni/Hazırlanıyor için ayrıca tarih
 function tyoBase(p) {
@@ -6125,6 +6126,7 @@ function tyoBase(p) {
   if (f.ch && f.ch !== 'all' && (p.channel || 'ty') !== f.ch) return false;
   if (q && ![p.order_number, p.customer, p.city, ...p.lines.flatMap((l) => [l.name, l.ty_name, l.barcode])].some((x) => (x || '').toLocaleLowerCase('tr').includes(q))) return false;
   if (TYO_ACTIVE.has(p.tab)) { const r = rangeOf(f.rA, f.from, f.to); if (r && !(p.order_date >= r[0] && p.order_date < r[1])) return false; }
+  if (f.longShip && p.tab === 'shipped' && !(shipDays(p) >= SHIP_LONG)) return false;
   return true;
 }
 const tyoFilterOn = () => S.tyo.cat !== 'all' || S.tyo.pid || S.tyo.q.trim() || (TYO_ACTIVE.has(S.tyo.tab) ? S.tyo.rA !== 'all' : S.tyo.rD !== 'month');
@@ -6319,7 +6321,7 @@ function tyoPage(src = '') {
   const pname = f.pid ? productById(f.pid)?.name || '' : '';
   const cats = catNames();
   // Sıkı düzen: 1. satır kaynak + sekmeler + yenile, 2. satır arama + filtreler (etiketler yalnız ekran okuyucuya)
-  return `<div class="tyo-stick"><div class="toolbar tyo-tools">${src}<div class="seg tyo-tabs stc" role="tablist">${TYO_TABS.map(([k, l]) => `<button class="stc-${k}${t === k ? ' on' : ''}${counts[k] ? '' : ' zero'}" data-act="tyo-tab" data-v="${k}" role="tab">${l} <span class="faint">${counts[k]}</span></button>`).join('')}</div>
+  return `<div class="tyo-stick"><div class="toolbar tyo-tools">${src}<div class="seg tyo-tabs stc" role="tablist">${TYO_TABS.map(([k, l]) => `<button class="stc-${k}${t === k ? ' on' : ''}${counts[k] ? '' : ' zero'}" data-act="tyo-tab" data-v="${k}" role="tab">${l} <span class="faint">${counts[k]}</span>${k === 'cancelled' && retN() ? `<i class="ret-dot" title="${retN()} ürün için karar bekleniyor">${retN()}</i>` : ''}</button>`).join('')}</div>
       ${d.packages.some((p) => p.channel === 'hb') || hbOn() ? `<div class="seg tyo-ch" role="group" aria-label="Pazaryeri">${[['all', 'Hepsi', ''], ['ty', 'Trendyol', TY_LOGO], ['hb', 'Hepsiburada', HB_LOGO]].map(([k, l, ic]) => `<button type="button" data-act="tyo-ch" data-v="${k}" class="${(f.ch || 'all') === k ? 'on' : ''}">${ic}<span>${l}</span><small>${d.packages.filter((p) => p.tab === t && (k === 'all' || (p.channel || 'ty') === k)).length}</small></button>`).join('')}</div>` : ''}
       <span class="spacer"></span>
       <button type="button" class="tyo-fold${tyoCompact() ? ' closed' : ''}" data-act="tyo-fold" aria-expanded="${!tyoCompact()}" title="${tyoCompact() ? 'Arama ve filtreleri göster' : 'Arama ve filtreleri gizle'}">${icon('chevron-down')}<span>Filtreler</span>${tyoCompact() && tyoFilterCount() ? `<b>${tyoFilterCount()}</b>` : ''}</button>
@@ -6361,7 +6363,7 @@ function tyoResults() {
   const pickable = t === 'new' ? list.filter((p) => p.can_pick) : [];
   const unlabeled = t === 'picking' ? list.filter((p) => p.can_label && !p.label_at) : [];
   const nsel = pickable.filter((p) => S.tyo.sel.has(p.package_id)).length;
-  return `<div class="tyo-sum">
+  return `${healthBar()}<div class="tyo-sum">
       <div><b>${list.length}</b><span>sipariş · ${units} ürün</span></div>
       ${t === 'cancelled' ? '' : `<div><b>${fmtTL(rev)}</b><span>ciro (satıcıya kalan)</span></div>
       <div class="${pr < 0 ? 'neg' : ''}"><b>${fmtTL(pr)}</b><span>tahmini kâr${rev ? ` · ${fmtPct(pr / rev)}` : ''}</span></div>`}
@@ -6370,6 +6372,9 @@ function tyoResults() {
       ${unlabeled.length ? `<div class="tyo-bulk"><button class="btn btn-primary btn-sm" data-act="ty-label-all">${icon('print')} Basılmamış ${unlabeled.length} barkodu bas</button></div>` : ''}
     </div>
     ${baremOn() && active ? baremBanner(list) : ''}
+    ${t === 'cancelled' ? retBar() : ''}
+    ${t === 'shipped' ? (() => { const keep = S.tyo.longShip; S.tyo.longShip = false; const n = (d?.packages || []).filter((p) => p.tab === 'shipped' && shipDays(p) >= SHIP_LONG && tyoBase(p)).length; S.tyo.longShip = keep; if (!n && !keep) return '';
+      return `<div class="ship-long-bar${S.tyo.longShip ? ' on' : ''}"><span>⚠ <b>${n} sipariş</b> ${SHIP_LONG} gün ya da daha uzun süredir kargoda; teslim edilmemiş olabilir, takip numarasına tıklayıp bakabilirsin</span><button type="button" class="btn btn-sm${S.tyo.longShip ? ' btn-primary' : ''}" data-act="ship-long">${S.tyo.longShip ? 'Hepsini göster' : 'Yalnız bunları göster'}</button></div>`; })() : ''}
     ${list.length ? `<div class="tyo-list fitbox">${baremOn() && active ? baremRows(prof) : prof.map(({ p, r }) => tyoRow(p, r)).join('')}</div>`
       : `<div class="empty panel"><h3>${tyoFilterOn() ? 'Filtreye uyan sipariş yok' : 'Bu sekmede sipariş yok'}</h3><p>${tyoFilterOn() ? 'Filtreleri değiştirip tekrar deneyin.' : active ? 'Yeni siparişler birkaç dakikada bir Trendyol\'dan çekilir.' : 'Başka bir tarih aralığı seçebilirsiniz.'}</p></div>`}`;
 }
@@ -6568,6 +6573,81 @@ if (matchMedia('(hover: hover) and (pointer: fine)').matches) {
   addEventListener('mousedown', tyoPreviewHide, true);
   addEventListener('hashchange', tyoPreviewHide);
 }
+// Kargo takip bağlantısı: Trendyol'un verdiği link; yoksa Trendyol Express için kargotakip.trendyol.com
+const SHIP_LONG = 5;
+function cargoUrl(p) {
+  if (p?.cargo_link && /^https?:\/\//.test(p.cargo_link)) return p.cargo_link;
+  if (p?.cargo_no && /^\d{10,20}$/.test(p.cargo_no) && (p.channel || 'ty') === 'ty' && /trendyol|^tex\b/i.test(p.cargo_provider || 'Trendyol Express')) return `https://kargotakip.trendyol.com/?orderNumber=${encodeURIComponent(p.cargo_no)}`;
+  return null;
+}
+// kaç gündür kargoda (yalnız Kargoda sekmesindekiler; teslim edilince sayılmaz)
+const shipDays = (p) => (p?.tab === 'shipped' && p.shipped_at ? Math.floor((Date.now() - p.shipped_at) / 86400000) : null);
+const cargoLinkHTML = (p, cls = '') => { const u = cargoUrl(p); if (!p?.cargo_no) return ''; return u ? `<a class="cargo-no mono ${cls}" href="${esc(u)}" target="_blank" rel="noopener" title="Kargo takibini aç">${esc(p.cargo_no)}<span aria-hidden="true">↗</span></a>` : `<span class="mono ${cls}">${esc(p.cargo_no)}</span>`; };
+// ---------- Sistem sağlığı: üst çubukta renkli nabız düğmesi; tıklayınca bağlantılar, yazıcılar, disk ve yedekler
+const HL_TXT = { ok: 'Her şey yolunda', warn: 'Dikkat edilmesi gereken var', bad: 'Sorun var' };
+async function healthLoad() {
+  try {
+    S.health = await api('GET', '/api/health');
+    const b = $('#health-btn'); if (b) { b.hidden = false; b.dataset.lv = S.health.level; b.title = `Sistem sağlığı: ${HL_TXT[S.health.level] || ''}`; }
+    if (S.healthModal) healthOpen();
+  } catch { /* */ }
+}
+function healthOpen() {
+  const h = S.health; if (!h) return;
+  const dot = { ok: '✓', warn: '!', bad: '✕', off: '–' };
+  openModal(`<div class="modal-h"><h2>Sistem sağlığı</h2><button class="icon-btn" data-act="close" aria-label="Kapat">${icon('x')}</button></div>
+    <div class="modal-b"><div class="hl-top hl-${h.level}"><b>${HL_TXT[h.level] || ''}</b><small>${fmtWhen(h.at)} kontrol edildi</small></div>
+      ${h.stale ? `<p class="hl-stale">${icon('alert')}<span><b>Pazaryeri siparişleri güncel olmayabilir.</b> Panel bozulduysa bugünkü siparişlere Trendyol Satıcı Paneli'nden de bak; oradan hazırlamaya devam edebilirsin.</span></p>` : ''}
+      <div class="hl-list">${h.items.map((x) => `<div class="hl-row hl-${x.level}"><span class="hl-ic" aria-hidden="true">${dot[x.level] || '·'}</span>
+        <div class="hl-tx"><b>${esc(x.title)}</b><span>${esc(x.text)}</span>${x.hint ? `<small>${esc(x.hint)}</small>` : ''}</div>
+        ${x.href && (x.level === 'warn' || x.level === 'bad' || x.key === 'drive') && x.level !== 'ok' ? `<a class="btn btn-sm btn-ghost" href="${esc(x.href)}" data-act="close">Aç</a>` : ''}</div>`).join('')}</div></div>
+    <div class="modal-f"><button class="btn btn-ghost" data-act="health-again">${icon('refresh')} Yeniden kontrol et</button><div class="right"><button class="btn btn-primary" data-act="close">Tamam</button></div></div>`, '', () => { S.healthModal = false; });
+  S.healthModal = true;
+}
+// Siparişler ekranında: pazaryeri eşitlemesi durmuşsa en üstte kırmızı şerit
+function healthBar() {
+  const it = (S.health?.items || []).find((x) => (x.key === 'trendyol' || x.key === 'hb') && (x.level === 'bad' || x.level === 'warn'));
+  if (!it) return '';
+  return `<div class="ret-bar hl-bar ${it.level}"><span>${icon('alert')} <b>${esc(it.title)}:</b> ${esc(it.text)}.${it.level === 'bad' ? ' Siparişler güncel olmayabilir; satıcı panelinden de bak.' : ''}</span><button type="button" class="btn btn-sm" data-act="health-open">Ayrıntı</button></div>`;
+}
+// ---------- İade: müşteriden dönen ürün stoğa mı girecek, hasarlı mı, çöp mü
+const retN = () => (S.tyRet?.pending || []).length;
+async function retLoad(force) {
+  try { if (force) ldStale('tyret'); await loadOnce('tyret', 15000, async () => { const was = retN(); S.tyRet = await api('GET', '/api/trendyol/returns'); if (retN() !== was && route() === 'siparisler') tyoRedraw(); }); } catch { /* */ }
+}
+function retBar() {
+  const n = retN(); if (!n) return '';
+  const u = (S.tyRet.pending || []).reduce((a, x) => a + (x.quantity || 0), 0);
+  return `<div class="ret-bar"><span>↩ <b>${n} kalem (${u} adet)</b> müşteriden döndü. Ürün sağlam mı, hasarlı mı? Karar verince stok buna göre düzelir.</span><button type="button" class="btn btn-sm btn-primary" data-act="ret-open">Karar ver</button></div>`;
+}
+const RET_ST = { Returned: 'İade edildi', UnDelivered: 'Teslim edilemedi' };
+const RET_DEC = { stock: 'stoğa eklendi', reprint: 'hasarlı, yeniden basılacak', trash: 'çöpe' };
+function retOpen() {
+  const r = S.tyRet || { pending: [], done: [] };
+  const cust = (no) => (S.tyOrders?.packages || []).find((x) => x.order_number === no)?.customer || '';
+  const row = (x) => { const pr = productById(x.product_id);
+    return `<div class="ret-row" data-rk="${esc(x.line_key)}"><span class="ret-th" style="${thumbStyle(pr?.thumbnail)}"></span>
+      <div class="ret-tx"><b>${esc(pr?.name || x.product_name || 'Ürün')}${x.quantity > 1 ? ` <span class="ret-q">×${x.quantity}</span>` : ''}</b>
+        <small>#${esc(x.order_number)}${cust(x.order_number) ? ` · ${esc(cust(x.order_number))}` : ''} · ${RET_ST[x.ty_status] || x.ty_status}${pr ? ` · rafta şu an ${pr.stock ?? 0}` : ''}</small></div>
+      <div class="ret-acts"><button type="button" class="btn btn-sm" data-act="ret-do" data-k="${esc(x.line_key)}" data-d="stock">${icon('check')} Stoğa ekle</button>
+        <button type="button" class="btn btn-sm" data-act="ret-do" data-k="${esc(x.line_key)}" data-d="reprint">${icon('refresh')} Hasarlı · yeniden bas</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-act="ret-do" data-k="${esc(x.line_key)}" data-d="trash">Çöp</button></div></div>`; };
+  openModal(`<div class="modal-h"><h2>Dönen ürünler <span class="faint">${r.pending.length}</span></h2><button class="icon-btn" data-act="close" aria-label="Kapat">${icon('x')}</button></div>
+    <div class="modal-b"><p class="muted" style="margin:0 0 8px">İade edilen ya da teslim edilemeyen paketten dönen ürünler. <b>Stoğa ekle</b> sağlam ürünü rafa sayar; <b>Hasarlı · yeniden bas</b> stoğa girmez, üretim planına eklenir; <b>Çöp</b> yalnız kaydeder.</p>
+      ${r.pending.length ? `<div class="ret-list">${r.pending.map(row).join('')}</div>` : '<div class="empty-mini">Karar bekleyen ürün yok.</div>'}
+      ${r.done.length ? `<details class="ret-done"><summary>Son kararlar <span class="faint">${r.done.length}</span></summary>${r.done.map((x) => `<div class="ret-dn"><span>${esc(productById(x.product_id)?.name || x.product_name || 'Ürün')}${x.qty > 1 ? ` ×${x.qty}` : ''} <small class="faint">#${esc(x.order_number)} · ${RET_DEC[x.decision] || x.decision} · ${fmtWhen(x.decided_at)}</small></span><button type="button" class="linkish" data-act="ret-undo" data-k="${esc(x.line_key)}">Geri al</button></div>`).join('')}</details>` : ''}</div>
+    <div class="modal-f">${r.pending.length > 1 ? `<button class="btn btn-ghost" data-act="ret-all">Hepsini stoğa ekle</button>` : ''}<div class="right"><button class="btn btn-primary" data-act="close">Tamam</button></div></div>`, 'wide', () => { S.retModal = false; });
+  S.retModal = true;
+}
+async function retDecide(keys, decision, msg) {
+  try {
+    const res = await api('POST', '/api/trendyol/returns/decide', { line_keys: keys, decision });
+    S.tyRet = { pending: res.pending, done: res.done }; ldStale('products', 'plan'); loadProducts().catch(() => {});
+    if (decision === 'undo') toast('Karar geri alındı'); else toast(msg || 'Kaydedildi', { action: 'Geri al', onAction: () => retDecide(keys, 'undo') });
+    if (S.retModal) retOpen();
+    if (route() === 'siparisler') tyoRedraw();
+  } catch (e) { fail(e); }
+}
 function tyoRow(p, r) {
   const live = p.lines.filter((l) => !TY_CANCEL.has(l.status));
   const thumbs = (live.length ? live : p.lines);
@@ -6592,7 +6672,8 @@ function tyoRow(p, r) {
         <span class="tyo-amt">${r ? fmtTL(r.price) : p.pkg_total != null ? fmtTL(p.pkg_total) : '–'}</span>
         <span class="tyo-pr">${r ? `<span class="mg ${marginCls(r.margin)}">${r.profit >= 0 ? '+' : ''}${fmtTL(r.profit)}</span><small class="faint">${fmtPct(r.margin)}${r.missing.length ? ' · <span class="warn-text">eksik</span>' : ''}</small>` : '<span class="faint">–</span>'}</span>
         <span class="tyo-dl">${showDl && p.tab !== 'shipped' ? `<span class="tyo-term${today ? ' today' : ''}" title="Son teslim ${fmtDl(dl)}">${today ? '<b>Bugün verilmeli</b>' : ''}${dlChip(dl)}</span>` : ''}${p.can_label ? `<button type="button" class="btn btn-sm ${p.label_at ? 'btn-ghost' : ''} lbl-btn" data-act="ty-label" data-id="${esc(p.package_id)}" title="${p.label_at ? `Etiket ${fmtWhen(p.label_at)} basıldı · tekrar bas` : 'Kargo etiketini bas'}">${icon(p.label_at ? 'check' : 'print')} Barkod</button>`
-          : !showDl && p.packed_at && p.tab !== 'cancelled' ? `<small class="faint">paket ${new Date(p.packed_at * 1000).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })}</small>` : ''}</span>
+          : !showDl && p.packed_at && p.tab !== 'cancelled' ? `<small class="faint">paket ${new Date(p.packed_at * 1000).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })}</small>` : ''}${p.tab === 'shipped' ? (() => { const dd = shipDays(p);
+            return `<span class="ship-trk">${cargoLinkHTML(p)}${dd != null ? `<small class="ship-d${dd >= SHIP_LONG ? ' long' : ''}" title="Kargoya verildi: ${esc(new Date(p.shipped_at).toLocaleString('tr-TR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))}">${dd >= SHIP_LONG ? '⚠ ' : ''}${dd ? `${dd} gündür kargoda` : 'bugün kargoya verildi'}</small>` : ''}</span>`; })() : ''}</span>
       </summary>
       <div class="tyo-body"></div>
     </details></div>`;
@@ -6626,7 +6707,7 @@ const TN_ACTIONS = {
   'tn-q': (el) => { const t = $('#tn-ta'); if (!t) return; const v = el.dataset.v; t.value = t.value.trim() ? `${t.value.trim()} · ${v}` : v; t.focus(); t.setSelectionRange(t.value.length, t.value.length); tnGrow(t); },
   'tn-save': (el) => { const t = $('#tn-ta'); const v = (t?.value || '').trim(); if (!v && !S.tyNoteEdit) { t?.focus(); return; } tyNoteSave(el.dataset.no, v); },
   'tn-edit': (el) => { S.tyNoteEdit = el.dataset.no; tnRedraw(); },
-  'tn-cancel': () => { S.tyNoteEdit = null; document.activeElement?.blur(); if (DRW.key) drawerOpen('ty', DRW.key); },
+  'tn-cancel': () => { S.tyNoteEdit = null; document.activeElement?.blur(); if (DRW.key) drawerOpen('ty', DRW.key); else if (typeof masaOn === 'function' && masaOn()) tyoRes(); },
   'tn-del': (el) => tyNoteSave(el.dataset.no, ''),
 };
 // Kalem kontrolü: 3 ve daha fazla kalemli siparişte her kalemin yanında kutucuk; hepsi işaretlenmeden
@@ -6727,9 +6808,9 @@ function tyoBody(p) {
     <aside class="oc-side">
       ${(() => { const lv = p.lines.filter((l) => !TY_CANCEL.has(l.status)), nc = p.lines.length - lv.length, u = lv.reduce((a, l) => a + (l.quantity || 0), 0);
         return `<div class="oc-count${lv.length >= OCK_MIN ? ' many' : ''}"><div><b>${lv.length}</b><small>ürün</small></div><i></i><div><b>${u}</b><small>toplam adet</small></div>${nc ? `<span class="oc-count-x">+${nc} iptal</span>` : ''}</div>`; })()}
-      ${p.cargo_provider || p.cargo_no ? `<div class="oc-cargo${tex ? '' : ' other'}">${icon('pack')}<div><b>${esc((p.cargo_provider || 'Kargo').replace(/ Marketplace$/i, ''))}</b>${p.cargo_no ? `<span class="mono">${esc(p.cargo_no)}</span>` : ''}
+      ${p.cargo_provider || p.cargo_no ? `<div class="oc-cargo${tex ? '' : ' other'}">${icon('pack')}<div><b>${esc((p.cargo_provider || 'Kargo').replace(/ Marketplace$/i, ''))}</b>${p.cargo_no ? cargoLinkHTML(p) : ''}
         ${p.cargo_real != null ? `<small>kargo faturası ${fmtTL(p.cargo_real)}${p.cargo_desi ? ` · ${p.cargo_desi} desi` : ''}</small>` : ''}</div>
-        ${p.cargo_link && /^https?:\/\//.test(p.cargo_link) ? `<a class="oc-trk" href="${esc(p.cargo_link)}" target="_blank" rel="noopener" title="Kargo takibi">↗</a>` : ''}</div>` : ''}
+        ${!p.cargo_no && cargoUrl(p) ? `<a class="oc-trk" href="${esc(cargoUrl(p))}" target="_blank" rel="noopener" title="Kargo takibi">↗</a>` : ''}${shipDays(p) >= SHIP_LONG ? `<span class="ship-d long">⚠ ${shipDays(p)} gündür kargoda</span>` : ''}</div>` : ''}
       ${['new', 'picking'].includes(p.tab) && p.channel !== 'hb' ? `<button type="button" class="linkish oc-chg" data-act="ty-cargo" data-id="${esc(p.package_id)}" data-cur="${esc(p.cargo_provider || '')}" data-no="${esc(p.order_number)}">Kargo firmasını değiştir</button>` : ''}
       ${acts.trim() ? `<div class="oc-acts">${acts}</div>` : ''}
     </aside>
@@ -6990,6 +7071,7 @@ function tyoBindRes() {
   $$('details.tyo').forEach((d) => {
     d.open = false;
     d.querySelector('summary').addEventListener('click', (e) => {
+      if (e.target.closest('a[href^="http"]')) return;   // kargo takibi gibi dış bağlantılar kendi sekmesinde açılsın
       e.preventDefault();
       if (e.target.closest('a, button, input, select, [data-zoom]')) return;
       const k = d.dataset.tyoOpen; DRW.kind === 'ty' && DRW.key === k ? drawerClose() : drawerOpen('ty', k);
@@ -10208,6 +10290,13 @@ const ACTIONS = {
     const n = $(`#${k}-rep-n`); if (n) { n.textContent = `${o.rep}×`; n.classList.remove('bump'); void n.offsetWidth; n.classList.add('bump'); }
     k === 'sd' ? sdBtn() : npSendBtn();
   },
+  'health-open': () => healthOpen(),
+  'health-again': async () => { await healthLoad(); },
+  'ret-open': () => { retOpen(); retLoad(true); },
+  'ret-do': (el) => { const d = el.dataset.d; retDecide([el.dataset.k], d, d === 'stock' ? 'Stoğa eklendi' : d === 'reprint' ? 'Üretim planına eklendi' : 'Çöp olarak kaydedildi'); },
+  'ret-all': () => retDecide((S.tyRet?.pending || []).map((x) => x.line_key), 'stock', 'Hepsi stoğa eklendi'),
+  'ret-undo': (el) => retDecide([el.dataset.k], 'undo'),
+  'ship-long': () => { S.tyo.longShip = !S.tyo.longShip; tyoRes(); },
   'pq-dup': async (el) => {
     const id = el.dataset.id; el.disabled = true;
     const go = async () => { const r = await api('POST', `/api/pq/${id}/dup`, { n: 1 }); await pqRefresh(); return r; };
@@ -10816,7 +10905,7 @@ $('#new-print-top').onclick = () => openNewPrint();
 $('#new-print-fab').onclick = () => openNewPrint();
 
 // ================================================================== ÜRETİM PLANI
-const PLAN_KIND = { ty: ['Trendyol eksik', 'bad'], order: ['Özel sipariş', 'order'], min: ['En az stok altı', 'warn'], forecast: ['Yakında biter', 'mute'] };
+const PLAN_KIND = { ty: ['Trendyol eksik', 'bad'], order: ['Özel sipariş', 'order'], reprint: ['İade · hasarlı', 'warn'], min: ['En az stok altı', 'warn'], forecast: ['Yakında biter', 'mute'] };
 async function loadPlan() { await loadOnce('plan', 5000, async () => { S.plan = await api('GET', '/api/plan'); }); return S.plan; }
 PAGES.plan = {
   async load() { await Promise.all([loadPlan(), S.products.length ? null : loadProducts(), S.settings ? null : loadSettings(), loadOrders()]); },
@@ -11281,6 +11370,8 @@ function cmAuto(printer) {
   c.map = map;
 }
 // Dosyadaki duraklatmalar (dilimleyicinin katman listesinden): kısa metin ve küçük etiket
+// başlatırken: dosyada duraklatma varsa yazıcının başında biri olmalı
+const pzNeed = (pz) => (pz?.length ? `<p class="pz-need">${icon('alert')}<span><b>Başında biri olmalı:</b> bu baskıda ${pz.length > 1 ? `${pz.length} duraklatma` : 'duraklatma'} var (${esc(pzTxt(pz))}). Yazıcı durunca telefona bildirim gelir; filamenti ya da parçayı değiştirip devam ettirmen gerekir.</span></p>` : '');
 const pzTxt = (pz) => (pz || []).map((x) => `${x.layer ? `${x.layer}. katman` : ''} (${String(x.z).replace('.', ',')} mm)`).join(', ');
 const pzChip = (pz) => (pz?.length ? `<em class="pl-pz" title="Dosyada duraklatma: ${esc(pzTxt(pz))}">⏸ ${pz.length > 1 ? pz.length + ' duraklatma' : `${pz[0].layer ? pz[0].layer + '. katman' : 'duraklatma'}`}</em>` : '');
 function cmInit(printer, pid, filaments, pauses) {
@@ -11436,6 +11527,7 @@ async function npSendUI() {
     box.innerHTML = `<label class="switch np-send-sw"><input type="checkbox" id="np-send-on"${NP.send.on ? ' checked' : ''}><span><b>Yazıcıya gönder</b> <small>${esc(model)} · ${x.qty} adet · ${minTxt(x.minutes)}${x.grams ? ` · ${fmtGram(x.grams)}` : ''}</small></span></label>${filDots(x.filaments)}
       ${NP.send.on ? `<small class="np-send-f">${esc((x.orig_name || '').replace(/\.gcode\.3mf$/i, ''))}${busy ? ' · <b>yazıcı meşgul: tabla kuyruğa girer, bitince tabla onayı sorulur</b>' : ''}</small>
         ${busy ? '' : `<label class="switch np-send-empty"><input type="checkbox" id="np-send-empty"${NP.send.empty ? ' checked' : ''}><span>Tabla boş <small class="muted">işaretlemezsen kuyruğa girer</small></span></label>`}
+        ${pzNeed(x.pauses)}
         <div class="np-opts">${sdOptsHTML()}</div>` : ''}`;
     if (NP.send.on) {
       if (!S.amsSlots) { await cmLoad(); if (!NP?.send) return; }
@@ -11516,6 +11608,7 @@ function sdPlanHTML() {
   if (!pl.ok) return `<p class="bad-text">${esc(pl.error)}</p>`;
   const n = pl.plates.length;
   return `<div class="sd-sum"><b>${pl.target} adet → ${pl.split.join(' + ')}</b> = ${n} tabla · ~${fmtDur(pl.makespan)}${pl.printers.length > 1 ? ' (paralel)' : ''} · ${fmtGram(pl.grams)}${pl.extra ? ` <span class="tag tag-warn">+${pl.extra} fazla basılacak</span>` : ''}</div>
+    ${(() => { const ids = new Set(pl.printers.flatMap((b) => b.plates.map((x) => x.plate_id))), seen = new Set(); return pzNeed((SD.plates || []).filter((y) => ids.has(y.id)).flatMap((y) => y.pauses || []).filter((z) => !seen.has(z.z) && seen.add(z.z))); })()}
     ${pl.printers.map((b) => { const pr = SD.printers.find((x) => x.name === b.name); return `<div class="sd-pp"><div class="sd-pp-h"><b>${esc(b.name)}</b><span class="muted">${b.plates.length} tabla · ${fmtDur(b.minutes)}${b.queued_before ? ` · önce ${fmtDur(b.queued_before)} iş var` : ''}</span></div>
       <ol>${b.plates.map((x, k) => `<li><span class="q">${x.qty} adet</span><span class="muted">${minTxt(x.minutes)} · ${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}${(() => { const bd = (SD.plates || []).find((y) => y.id === x.plate_id)?.bed; const pp = (SD.plates || []).find((y) => y.id === x.plate_id); return (bd?.label ? `<em class="pl-bed ${bd.temp === 'soğuk' ? 'cold' : 'hot'}">${esc(bd.label)}</em>` : '') + pzChip(pp?.pauses); })()}${(S.onPr?.[b.name] || []).includes(x.plate_id) ? `<span class="tag tag-mute sd-onpr" title="Bu dosya yazıcının hafıza kartında var; yeniden yüklenmez">${icon('check')} yazıcıda</span>` : ''}<span class="tag ${k === 0 && pr?.free && !b.queued_before ? 'tag-ok' : 'tag-mute'}">${k === 0 && pr?.free && !b.queued_before ? 'hemen başlar' : 'sırada'}</span></li>`).join('')}</ol>${cmHTML(b.name)}</div>`; }).join('')}`;
 }
@@ -13489,3 +13582,7 @@ Object.assign(ACTIONS, {
     };
   },
 });
+
+// sağlık düğmesi: ilk kontrol açılıştan kısa süre sonra, sonra dakikada bir
+document.addEventListener('click', (e) => { if (e.target.closest('#health-btn')) healthOpen(); });
+setTimeout(healthLoad, 2500); setInterval(healthLoad, 60000);

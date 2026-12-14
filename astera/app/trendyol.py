@@ -305,7 +305,7 @@ def _request(path, params, method="GET", body=None, extra_headers=None, raw=Fals
         raise TrendyolError(f"Trendyol'a bağlanılamadı: {e.reason}")
 
 
-SYNC_STATUSES = ["Created", "Picking", "Invoiced", "Shipped", "Delivered", "Cancelled", "UnSupplied"]
+SYNC_STATUSES = ["Created", "Picking", "Invoiced", "Shipped", "Delivered", "Cancelled", "UnSupplied", "Returned", "UnDelivered"]
 # "Yeni" sekmesi = Created. Hazırlanıyor'a (Picking) çekilen sipariş paketlenmiş, raftan çıkmış demektir;
 # elle sayılan stok onları zaten içermez. Bu yüzden içe aktarma ve hazırlama listesi sadece Created'ı kullanır.
 OPEN_STATUSES = ["Created"]
@@ -2194,3 +2194,55 @@ def customer_history():
             out[r["order_number"]] = {"n": i + 1, "total": len(lst),
                                      "prev": [{"no": x["order_number"], "date": x["d"]} for x in lst if x is not r][-5:]}
     return out
+
+
+# ---------------------------------------------------------------- iade: dönen ürünün kararı
+
+RET_STATES = ("Returned", "UnDelivered")
+_RET_NEW = {"stock": "restocked", "reprint": "ret_dmg", "trash": "ret_trash"}
+
+
+def returns_pending():
+    """Müşteriden dönen paketler (İade / Teslim edilemedi): stoktan düşülmüş, ne olacağı henüz seçilmemiş satırlar,
+    ve son günlerde karar verilenler (geri alınabilsin diye)."""
+    with _lock:
+        rows = _db().execute("""SELECT line_key, order_number, package_id, product_id, product_name, quantity, ty_status, updated_at
+                                FROM ty_lines WHERE state='deducted' AND ty_status IN ('Returned','UnDelivered') AND product_id IS NOT NULL
+                                ORDER BY updated_at DESC LIMIT 300""").fetchall()
+        done = _db().execute("""SELECT r.line_key, r.order_number, r.product_id, r.qty, r.decision, r.decided_at, l.product_name
+                                FROM ty_returns r LEFT JOIN ty_lines l ON l.line_key=r.line_key
+                                WHERE r.decided_at>? ORDER BY r.decided_at DESC LIMIT 30""", (_now() - 7 * 86400,)).fetchall()
+    return {"pending": [dict(r) for r in rows], "done": [dict(r) for r in done]}
+
+
+def return_decide(line_keys, decision):
+    """decision: stock (stoğa ekle) · reprint (hasarlı, yeniden basılsın) · trash (çöp) · undo (kararı geri al)."""
+    if decision not in _RET_NEW and decision != "undo":
+        raise TrendyolError("Geçersiz karar")
+    n = 0
+    with _lock:
+        for k in line_keys:
+            row = _db().execute("SELECT * FROM ty_lines WHERE line_key=?", (k,)).fetchone()
+            if not row:
+                continue
+            if decision == "undo":
+                r = _db().execute("SELECT * FROM ty_returns WHERE line_key=?", (k,)).fetchone()
+                if not r:
+                    continue
+                if r["decision"] == "stock" and r["qty"]:
+                    _change_stock(r["product_id"], -r["qty"], "trendyol", ref=row["order_number"], note="İade kararı geri alındı — stoktan düşüldü")
+                _db().execute("UPDATE ty_lines SET state='deducted' WHERE line_key=?", (k,))
+                _db().execute("DELETE FROM ty_returns WHERE line_key=?", (k,))
+                n += 1
+                continue
+            if row["state"] != "deducted" or row["ty_status"] not in RET_STATES or not row["product_id"]:
+                continue
+            qty = row["quantity"] or 0
+            if decision == "stock" and qty:
+                _change_stock(row["product_id"], qty, "trendyol", ref=row["order_number"], note="İade — stoğa geri eklendi")
+            _db().execute("INSERT OR REPLACE INTO ty_returns(line_key,order_number,product_id,qty,decision,decided_at) VALUES(?,?,?,?,?,?)",
+                          (k, row["order_number"], row["product_id"], qty, decision, _now()))
+            _db().execute("UPDATE ty_lines SET state=? WHERE line_key=?", (_RET_NEW[decision], k))
+            n += 1
+        _db().commit()
+    return n

@@ -663,6 +663,18 @@ function masaStrip(Q) {
     <span class="ms-sum"><span><b>${due.length}</b> bugün çıkacak</span>${late.length ? `<span class="bad"><b>${late.length}</b> gecikmiş</span>` : ''}${miss ? `<span class="bad"><b>${miss}</b> eksik ürün</span>` : ''}<span><b>${done}</b> bugün çıktı</span><span>sıradakilerin kârı <b>${fmtTL(kar)}</b></span></span>
     <button type="button" class="ms-snd${snd ? ' on' : ''}" data-act="masa-snd" title="Yeni sipariş düşünce kısa ses">${icon('bell')}<span>${snd ? 'Ses açık' : 'Ses kapalı'}</span></button></div>`;
 }
+// paketlerken dikkat şeridi: hediye / not / uyarı kuralı olan siparişte masanın en üstünde, gözden kaçmaz
+function msAttn(p) {
+  let hits = []; try { hits = orderRuleHits(p); } catch { /* */ }
+  const edit = S.tyNoteEdit === p.order_number, nt = !!p.note && !edit, gift = !!p.gift && !hits.some((h) => h.tone === 'gift');
+  if (!hits.length && !nt && !gift) return '';
+  const no = esc(p.order_number), warn = hits.some((h) => h.tone === 'warn') || /acele|⚡/i.test(p.note || '');
+  const em = { gift: '🎁', info: 'ℹ️', warn: '⚠️' };
+  return `<div class="ms-attn${warn ? ' warn' : ''}" role="note"><span class="ms-attn-ic" aria-hidden="true">${warn ? '⚠️' : '🎁'}</span>
+    <div class="ms-attn-tx"><small>Paketlerken dikkat</small>
+      ${gift ? '<b>🎁 Hediye paketi</b>' : ''}${hits.map((h) => `<b class="t-${h.tone}">${em[h.tone] || '🎁'} ${esc(h.text)}</b>`).join('')}${nt ? `<b class="ms-attn-note">📝 ${esc(p.note).replace(/\n/g, '<br>')}</b>` : ''}</div>
+    ${nt ? `<span class="tn-acts"><button type="button" class="linkish" data-act="tn-edit" data-no="${no}">Düzenle</button><button type="button" class="linkish" data-act="tn-del" data-no="${no}">Sil</button></span>` : ''}</div>`;
+}
 function masaHTML() {
   const Q = masaQueue();
   // açık sipariş kuyruktan çıktıysa (barkodu basıldı / iptal): listede ondan sonra gelen açılır, en üstteki değil
@@ -681,7 +693,7 @@ function masaHTML() {
       return `<div class="ms-qi${x === p ? ' cur' : ''}${x.tab === 'picking' ? ' half' : ''}" data-act="masa-go" data-id="${esc(x.package_id)}" style="--i:${Math.min(i, 12)}" role="button" tabindex="0">
         <input type="checkbox" class="ms-sel" data-ms-sel="${esc(x.package_id)}" ${S.tyo.sel.has(x.package_id) ? 'checked' : ''} aria-label="Seç">
         <span class="ms-ths">${thumbs(x)}</span>
-        <span class="ms-qt"><b>${esc(x.customer || x.order_number)}${tyRuleGift(x) ? ' 🎁' : ''}</b><small>${un} ürün · ${x.tab === 'picking' ? '<span class="ms-wait">barkod bekliyor</span>' : dlChip(effDeadline(x.deadline))}${sh ? ' · <span class="ms-miss">eksik</span>' : ''}</small></span></div>`; }).join('')}</div>
+        <span class="ms-qt"><b>${esc(x.customer || x.order_number)}${tyRuleGift(x) ? ' 🎁' : ''}${x.note ? ' 📝' : ''}</b><small>${un} ürün · ${x.tab === 'picking' ? '<span class="ms-wait">barkod bekliyor</span>' : dlChip(effDeadline(x.deadline))}${sh ? ' · <span class="ms-miss">eksik</span>' : ''}</small></span></div>`; }).join('')}</div>
     ${done.length ? `<div class="ms-qh ms-dh"><b>Bugün çıkanlar</b><span class="ms-n">${done.length}</span></div><div class="ms-ql">${done.slice(0, 30).map((x) => `<div class="ms-qi done" data-act="masa-open" data-id="${esc(x.package_id)}" role="button" tabindex="0"><span class="ms-ok">${icon('check')}</span><span class="ms-qt"><b>${esc(x.customer || x.order_number)}</b><small>${fmtWhen(x.label_at)}</small></span></div>`).join('')}</div>` : ''}</aside>`;
   const bulk = nsel ? (() => { const sel = Q.filter((x) => S.tyo.sel.has(x.package_id)), np = sel.filter((x) => x.can_pick).length, nl = sel.filter((x) => x.tab === 'picking' && x.can_label).length;
     return `<div class="ms-bulk"><b>${nsel} sipariş seçili</b><span class="spacer"></span>${np ? `<button class="btn btn-sm" data-act="masa-pick-sel">${icon('pack')} Hazırlanıyor'a çek (${np})</button>` : ''}${nl ? `<button class="btn btn-sm btn-primary" data-act="masa-label-sel">${icon('print')} Barkodları bas (${nl})</button>` : ''}<button class="btn btn-sm btn-ghost" data-act="masa-unsel">Bırak</button></div>`; })() : '';
@@ -690,14 +702,15 @@ function masaHTML() {
   else {
     const step = p.tab === 'picking' ? 3 : 1, idx = Q.indexOf(p);
     S.masaChk = true; let body; try { body = tyoBody(p); } finally { S.masaChk = false; }
-    t = `<section class="ms-t" data-pkg="${esc(p.package_id)}">
+    const attn = msAttn(p);
+    t = `<section class="ms-t${attn ? ' has-attn' : ''}" data-pkg="${esc(p.package_id)}">
       <div class="ms-steps" data-step="${step}">${[['Ürünleri kontrol et', 1], ["Hazırlanıyor'a çek", 2], ['Barkodu bas', 3]].map(([l, n], i) => `${i ? '<span class="ln"></span>' : ''}<span class="st" data-n="${n}"><i>${n}</i>${l}</span>`).join('')}</div>
       <div class="ms-who"><div><small class="muted">${chBadge(p)}#${esc(p.order_number)}${p.city ? ` · ${esc(p.city)}${p.district ? ` / ${esc(p.district)}` : ''}` : ''}${p.repeat?.prev?.length ? ` · ${p.repeat.prev.length + 1}. siparişi` : ''}</small><h2>${esc(p.customer || 'Müşteri')}</h2></div>
         <span class="spacer"></span>${p.tab === 'picking' ? '<span class="ms-wait big">Hazırlandı · barkod bekliyor</span>' : dlChip(effDeadline(p.deadline))}
         <span class="ms-nav"><button class="icon-btn" data-act="masa-step" data-d="-1" ${idx > 0 ? '' : 'disabled'} aria-label="Önceki">${icon('chevron-left')}</button><span class="faint">${idx + 1}/${Q.length}</span><button class="icon-btn" data-act="masa-step" data-d="1" ${idx < Q.length - 1 ? '' : 'disabled'} aria-label="Sonraki">${icon('chevron-right')}</button></span></div>
-      ${body}${p.tab === 'picking' ? `<button type="button" class="linkish ms-elsewhere" data-act="masa-lbl-done" data-id="${esc(p.package_id)}">Barkodu başka yerden bastım, sıradakine geç</button>` : ''}</section>`;
+      ${attn}${body}${p.tab === 'picking' ? `<button type="button" class="linkish ms-elsewhere" data-act="masa-lbl-done" data-id="${esc(p.package_id)}">Barkodu başka yerden bastım, sıradakine geç</button>` : ''}</section>`;
   }
-  return `<div class="msk${p ? '' : ' none'}">${masaStrip(Q)}${bulk}<div class="ms-w">${q}${t}</div></div>`;
+  return `<div class="msk${p ? '' : ' none'}">${typeof healthBar === 'function' ? healthBar() : ''}${masaStrip(Q)}${bulk}<div class="ms-w">${q}${t}</div></div>`;
 }
 // sipariş kartında hediye/not kuralı var mı (kuyruktaki 🎁 işareti)
 function tyRuleGift(p) { try { return orderRuleHits(p).some((h) => h.tone === 'gift') || !!p.gift; } catch { return false; } }

@@ -7,6 +7,7 @@ Her bildirim bir anahtar (key) taşır. Kontroller birkaç saniyede bir çalış
 Kullanıcının tıkladığı bildirim, şart sürse bile yeniden açılmaz; şart bir kez ortadan kalkıp tekrar oluşursa açılır.
 Geçmiş 7 gün tutulur; tüm cihazlarda ortaktır.
 """
+import hata
 import json
 import kuyruk
 import time
@@ -16,7 +17,7 @@ bambu = None
 _last_tick = 0
 on_new = None          # sunucu verir: telefona push yollar
 on_event = None        # sunucu verir: yeni bildirim açılınca Home Assistant'a olay (ha.from_notification)
-PUSH_PREFIXES = ("pe:", "tmext:", "pqw:", "perr:", "job:", "tylate:", "bb:", "idle:", "week:", "claim:", "qna:", "rev:", "ship:")
+PUSH_PREFIXES = ("pe:", "tmext:", "pqw:", "perr:", "ppz:", "job:", "tylate:", "bb:", "idle:", "week:", "claim:", "qna:", "rev:", "ship:")
 plan_fn = None          # sunucu verir: üretim planı (boşa çıkan yazıcıya öneri için)
 weekly_fn = None        # sunucu verir: weekly_summary(start, end)
 _busy_prev = None       # önceki kontrolde meşgul olan yazıcılar
@@ -142,6 +143,7 @@ def _printers():
             body = (" · ".join(f"{x['name']} ×{x['n']}" for x in nm[:4]) + (" …" if len(nm) > 4 else "") if nm else f"{e.get('file') or 'bilinmeyen dosya'}") \
                 + (f" · %{e['percent']}" if e.get("percent") is not None and not e.get("done") else "")
         wanted[f"pe:{e['id']}"] = ("printer", "warn", title, body, {"t": "bambu", "id": e["id"]})
+    models = {c["name"]: c.get("model") or "" for c in (bambu.configs() if bambu else []) if c.get("kind") == "bambu"}
     for p in snap["printers"]:
         name = p.get("name")
         # duraklamalar (filament bitti, G-code duraklatma, kapak …) ekranda ayrı pencereyle gösterilir; burada yalnız gerçek hata
@@ -149,6 +151,18 @@ def _printers():
             wanted[f"perr:{name}:{p.get('file') or ''}"] = ("printer", "bad", f"{name}: yazıcı hata bildirdi",
                                                         f"{p.get('file') or ''}" + (f" · hata kodu {p['error_code']}" if p.get("error_code") else ""),
                                                         {"t": "go", "href": "#/baskilar"})
+        # duraklama (dosyadaki duraklatma, filament bitti, kapak …): başında kimse yoksa baskı bekler; telefona haber gider
+        if p.get("state") == "PAUSE" and p.get("online"):
+            al = None
+            try:
+                al = hata.describe(p, models.get(name) or "")
+            except Exception:  # noqa
+                al = None
+            gc = bool(al and al.get("kind") == "gcode")
+            what = (al or {}).get("text") or "Yazıcı baskıyı duraklattı"
+            wanted[f"ppz:{name}:{p.get('file') or ''}"] = ("printer", "warn", f"{name}: baskı duraklatıldı" + (" (dosyadaki duraklatma)" if gc else ""),
+                                                      what + (f" · %{p['percent']}" if p.get("percent") is not None else "") + (f" · {p['file']}" if p.get("file") else ""),
+                                                      {"t": "go", "href": "#/baskilar"})
         if p.get("online") is False and not p.get("connecting") and (p.get("updated_at") or 0) < _now() - 120:
             wanted[f"poff:{name}"] = ("printer", "warn", f"{name}: bağlantı yok", p.get("error") or "Yazıcıya ulaşılamıyor",
                                      {"t": "go", "href": "#/ayarlar"})
@@ -163,6 +177,7 @@ def _printers():
     _sync_group("pe:", {k: v for k, v in wanted.items() if k.startswith("pe:")})
     _sync_group("perr:", {k: v for k, v in wanted.items() if k.startswith("perr:")})
     _sync_group("poff:", {k: v for k, v in wanted.items() if k.startswith("poff:")})
+    _sync_group("ppz:", {k: v for k, v in wanted.items() if k.startswith("ppz:")})
 
 
 def _jobs():
