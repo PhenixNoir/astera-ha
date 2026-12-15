@@ -1,5 +1,8 @@
 # Sürüm notları
 
+## 1.17.17
+- **Kuyruk: renk → yuva:** Basılmakta olan tablanın kartında, çok renkli (2+) baskıda dosyadaki her rengin hangi yuvaya gittiği gösterilir (örn. ⚫1 🔴2 🟡2). Birden çok AMS'te "2·3" biçiminde; eşleme seçilmediyse noktalı çerçeve.
+
 ## 1.17.16
 - **Kargo takibi:** Kargoda sekmesinde takip numarası tıklanabilir (Trendyol bağlantısı ya da kargotakip.trendyol.com); kaç gündür kargoda olduğu yazıyor; 5 gün ve üstü uyarı şeridi ve "Yalnız bunları göster". Sipariş penceresinde de bağlantı ve uyarı var. Özet satırı artık dış bağlantıları yutmuyor.
 - **İade kararı:** Müşteriden dönen ürün için "Stoğa ekle / Hasarlı · yeniden bas / Çöp" (geri alınabilir). Hasarlılar üretim planına "İade · hasarlı" olarak düşer. "İade edildi" ve "Teslim edilemedi" paketleri artık eşitlemeye dahil.

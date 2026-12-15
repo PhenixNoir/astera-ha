@@ -1039,6 +1039,10 @@ def board():
         d["filaments"] = json.loads(p["filaments"] or "[]") if p else []
         d["plate_thumb"] = p["thumb"] if p else None
         d["file"] = p["orig_name"] if p else None
+        try:
+            d["ams_map"] = json.loads(q["ams_map"] or "{}") or {}
+        except (ValueError, TypeError):
+            d["ams_map"] = {}
         if q["job_id"]:
             j = _db().execute("SELECT status, ends_at, started_at, bambu_state, bambu_percent, bambu_task FROM print_jobs WHERE id=?", (q["job_id"],)).fetchone()
             if j:

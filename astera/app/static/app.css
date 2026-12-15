@@ -6484,3 +6484,11 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
 .ret-bar.hl-bar.bad { border-color: var(--bad); background: var(--bad-wash); }
 .ret-bar.hl-bar svg { width: 16px; height: 16px; vertical-align: -3px; color: var(--bad); }
 @media (prefers-reduced-motion: reduce) { .health-btn[data-lv="bad"] .hl-dot { animation: none; } }
+
+/* kuyruk: renk → yuva eşlemesi */
+.pq-map { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+.pq-map small { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; opacity: .65; margin-right: 2px; }
+.pq-mp { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 5px; border-radius: 99px; border: 1px solid var(--line); background: var(--sheet); }
+.pq-mp i { width: 16px; height: 16px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(128, 128, 128, .45); }
+.pq-mp b { font-size: 14px; font-weight: 800; }
+.pq-mp.auto { border-style: dashed; }

@@ -11680,9 +11680,17 @@ async function sdGo() {
 
 // ---------- Kuyruk ekranı
 async function pqLoad() { S.pq = await api('GET', '/api/pq'); }
+// kuyruktaki tabla: dosyadaki hangi renk yazıcının hangi yuvasına gitti (5-6 renkli baskıda unutulmasın)
+function pqMapHTML(pr, c) {
+  const fl = c.filaments || []; if (fl.length < 2) return '';
+  const am = c.ams_map || {}, lite = cmLite(pr.name), units = Math.max(1, ((S.bambu?.printers || []).find((x) => x.name === pr.name)?.ams || []).length || 1);
+  const lab = (t) => (lite || units < 2 ? `${t + 1}` : `${Math.floor(t / 4) + 1}·${(t % 4) + 1}`);
+  return `<div class="pq-map"><small>Renk → yuva</small>${fl.map((f) => { const has = am[String(f.slot)] != null, t = has ? +am[String(f.slot)] : f.slot - 1, nm = f.name || f.type || '';
+    return `<span class="pq-mp${has ? '' : ' auto'}" title="${f.slot}. renk${nm ? ` (${esc(nm)})` : ''} → ${lab(t)}. yuva${has ? '' : ' · eşleme seçilmedi, dosyadaki sıra kullanıldı'}"><i style="--c:${esc(f.color || '#888')}"></i><b>${lab(t)}</b></span>`; }).join('')}</div>`;
+}
 function pqCurHTML(pr, c) {
   const live = ['RUNNING', 'PREPARE', 'PAUSE', 'SLICING'].includes(pr.state);
-  const head = `<div class="pq-prod">${miniThumb(c.plate_thumb || c.thumbnail)}<div class="grow"><b>${esc(c.product_name)}</b><span>${c.qty} adet</span></div>${filDots(c.filaments, 'lg')}<button class="icon-btn pq-dup" data-act="pq-dup" data-id="${c.id}" title="Bu tablanın bir kopyasını sıranın sonuna ekle" aria-label="Çoğalt">${icon('copy')}</button></div>`;
+  const head = `<div class="pq-prod">${miniThumb(c.plate_thumb || c.thumbnail)}<div class="grow"><b>${esc(c.product_name)}</b><span>${c.qty} adet</span></div>${filDots(c.filaments, 'lg')}<button class="icon-btn pq-dup" data-act="pq-dup" data-id="${c.id}" title="Bu tablanın bir kopyasını sıranın sonuna ekle" aria-label="Çoğalt">${icon('copy')}</button></div>${pqMapHTML(pr, c)}`;
   if (c.status === 'sending') return `<div class="pq-cur st-send">${head}<div class="pq-state"><span class="spin-sm"></span> Gönderiliyor…</div></div>`;
   const al = pr.state === 'PAUSE' || pr.state === 'FAILED' ? (S.bambu?.printers || []).find((x) => x.name === pr.name)?.alert : null;
   if (c.status === 'printing' && al) {
