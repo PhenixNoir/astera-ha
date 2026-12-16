@@ -1132,3 +1132,26 @@ def next_for(printer):
                          FROM print_queue q LEFT JOIN products p ON p.id=q.product_id
                          WHERE q.printer=? AND q.status='waiting' ORDER BY q.pos, q.id LIMIT 1""", (printer,)).fetchone()
     return (r["name"], r["qty"]) if r else None
+
+
+def last_settings(printer=None, qid=None):
+    """Tekrar bas: yazıcıya en son gönderilen tablanın ayarları (ürün, adet, renk → yuva, baskı seçenekleri).
+    Bas penceresi bunlarla dolu açılır; kullanıcı değiştirip gönderir."""
+    if qid:
+        q = _db().execute("SELECT * FROM print_queue WHERE id=?", (int(qid),)).fetchone()
+    else:
+        q = _db().execute("""SELECT * FROM print_queue WHERE printer=? AND sent_at IS NOT NULL AND sent_at>?
+                             ORDER BY sent_at DESC LIMIT 1""", (printer, _now() - 3 * 86400)).fetchone()
+    if q:
+        def js(v):
+            try:
+                return json.loads(v or "{}") or {}
+            except (ValueError, TypeError):
+                return {}
+        return {"source": "queue", "id": q["id"], "printer": q["printer"], "product_id": q["product_id"], "qty": q["qty"],
+                "plate_id": q["plate_id"], "ams_map": js(q["ams_map"]), "opts": js(q["opts"]), "status": q["status"]}
+    j = _db().execute("""SELECT product_id, quantity FROM print_jobs WHERE printer=? AND product_id IS NOT NULL
+                         ORDER BY COALESCE(started_at, 0) DESC, id DESC LIMIT 1""", (printer,)).fetchone()
+    if j:
+        return {"source": "job", "printer": printer, "product_id": j["product_id"], "qty": j["quantity"], "ams_map": {}, "opts": {}}
+    raise ValueError("Bu yazıcıda Panel'den verilmiş bir baskı bulunamadı")

@@ -2660,6 +2660,12 @@ def api_pq_retry(req, qid):
     return _kq(kuyruk.retry, int(qid))
 
 
+@route("GET", "/api/pq/again")
+def api_pq_again(req):
+    qid = req.query.get("id")
+    return _kq(kuyruk.last_settings, req.query.get("printer") or "", int(qid) if str(qid or "").isdigit() else None)
+
+
 @route("POST", "/api/pq/{qid}/dup")
 def api_pq_dup(req, qid):
     return _kq(kuyruk.dup, int(qid), req.json().get("n") or 1)

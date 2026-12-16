@@ -1,5 +1,10 @@
 # Sürüm notları
 
+## 1.17.18
+- **Tekrar bas:** Yazıcı hata verdiğinde uyarı penceresinde "Gördüm"ün yanında "Tekrar bas" var; kuyruktaki başarısız kartın "Tekrar bas" düğmesi de aynı şeyi yapar. Bas penceresi son baskının yazıcısı, adedi, renk → yuva eşlemesi ve baskı seçenekleriyle dolu açılır, istenen değiştirilip gönderilir; gönderince başarısız kart kalkar.
+- **Kuyruk görselleri:** Kayıt listesinde, şu anki ve başarısız baskı kartında panel ürününün resmi gösterilir; ürünün resmi yoksa dosyadaki görsel.
+- Bas penceresinde "N kez" seçilince bildirimde tekrar sayısı yazmıyordu, düzeltildi.
+
 ## 1.17.17
 - **Kuyruk: renk → yuva:** Basılmakta olan tablanın kartında, çok renkli (2+) baskıda dosyadaki her rengin hangi yuvaya gittiği gösterilir (örn. ⚫1 🔴2 🟡2). Birden çok AMS'te "2·3" biçiminde; eşleme seçilmediyse noktalı çerçeve.
 
