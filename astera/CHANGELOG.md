@@ -1,5 +1,10 @@
 # Sürüm notları
 
+## 1.17.19
+- **Özel sipariş: kalem ayrıntıları:** Her kalemde "Ayrıntı" düğmesi; açılınca renk, alt renk, gramaj, malzeme (filament / reçine türü) ve not. Listede görünmez; dolu alan sayısı düğmede, özeti üstüne gelince.
+- **Excel şablonu:** İçe aktar → Excel'den "Kalemlerle indir" / "Boş şablon indir" ve kalem listesindeki ızgara düğmesi. Doldurulan dosya geri bırakılınca kodu olan kalemler güncellenir, kodsuzlar eklenir (Geri al ile dönülür). Klasörden içe aktarmada ayrıntılar boş kalır.
+- **Yazıcıların günü:** Panel dışından gönderilen ya da "hangi baskı" seçilmemiş işler artık "basıyor" görünür ve şeritte kesikli blok olarak çizilir; plan önerileri bu baskı bittikten sonra başlar, boşta sayısı doğru sayılır.
+
 ## 1.17.18
 - **Tekrar bas:** Yazıcı hata verdiğinde uyarı penceresinde "Gördüm"ün yanında "Tekrar bas" var; kuyruktaki başarısız kartın "Tekrar bas" düğmesi de aynı şeyi yapar. Bas penceresi son baskının yazıcısı, adedi, renk → yuva eşlemesi ve baskı seçenekleriyle dolu açılır, istenen değiştirilip gönderilir; gönderince başarısız kart kalkar.
 - **Kuyruk görselleri:** Kayıt listesinde, şu anki ve başarısız baskı kartında panel ürününün resmi gösterilir; ürünün resmi yoksa dosyadaki görsel.

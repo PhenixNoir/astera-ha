@@ -4084,7 +4084,7 @@ function openOrderEditor(id) {
   OE = o; OE.print_type ||= 'SLA';
   OE.stage = id ? stOf(o).key : stList()[0].key; OE.stage0 = id ? OE.stage : null; OE.tags = [...(o.tags || [])];
   OE.delivery_method = o.delivery_method || ''; OE.items = OE.items || []; OE.item_opts = { parts: false, priced: false, color: false, ...(OE.item_opts || {}) };
-  OE.open = new Set(); OE.sel = new Set(); OE.fresh = true;
+  OE.open = new Set(); OE.det = new Set(); OE.sel = new Set(); OE.fresh = true;
   if (!S.profit) loadProfit().then(orderCostHint).catch(() => {});
   if (!S.spools) loadSpools().then(() => { if (OE?.item_opts.color) oeRender(); }).catch(() => {});
   const wa = waLink(o.phone);
@@ -4236,6 +4236,112 @@ function oeSetPrinted(path, v) {
   const need = j == null || Number.isNaN(j) ? k.qty : k.qty * t.qty;
   t.printed = Math.max(0, Math.min(need, Math.round(+v || 0))); t.printed_edit = t.printed;
 }
+// ---------- kalem ayrıntıları: listede görünmez, kalemin "Ayrıntı" düğmesiyle açılır
+const OE_MATS = ['PLA', 'PLA Mat', 'PLA Silk', 'PLA+', 'PETG', 'ABS', 'ASA', 'TPU', 'PLA-CF', 'Standart reçine', 'ABS-like reçine', 'Su ile yıkanan reçine', 'Esnek reçine', '8K reçine'];
+const OE_DET = ['color_name', 'color2_name', 'grams', 'material', 'note'];
+const oeDetN = (k) => OE_DET.filter((f) => k[f] != null && k[f] !== '').length + (!k.color_name && k.color_hex ? 1 : 0) + (!k.color2_name && k.color2_hex ? 1 : 0);
+const oeDetSum = (k) => [k.color_name || k.color_hex ? `Renk: ${k.color_name || k.color_hex}` : '', k.color2_name || k.color2_hex ? `Alt renk: ${k.color2_name || k.color2_hex}` : '', k.grams ? `${k.grams} g` : '', k.material || '', k.note ? `Not: ${k.note}` : ''].filter(Boolean).join(' · ');
+// renk adı yazılınca makaralardan aynı adlı rengin kodu alınır
+const oeSpoolHex = (nm) => { const q = mpNorm(nm || ''); if (!q) return null; return (S.spools || []).find((x) => x.color_hex && mpNorm(x.color_name || '') === q)?.color_hex || null; };
+function oeDetHTML(k, i) {
+  const cols = [...new Map((S.spools || []).filter((x) => x.color_name).map((x) => [mpNorm(x.color_name), x.color_name])).values()];
+  const col = (f, l) => `<label class="oe-df"><span>${l}</span><span class="oe-dc"><input type="color" data-oe="d-${f}hex" data-path="${i}" value="${esc(/^#[0-9a-f]{6}$/i.test(k[`${f}_hex`] || '') ? k[`${f}_hex`] : '#cccccc')}" class="${k[`${f}_hex`] ? '' : 'none'}" aria-label="${l} kodu"><input class="input" data-oe="d-${f}name" data-path="${i}" value="${esc(k[`${f}_name`] || '')}" placeholder="ör. Kırmızı" list="oe-cols" autocomplete="off">${k[`${f}_hex`] || k[`${f}_name`] ? `<button type="button" class="icon-btn" data-oe="d-clr" data-v="${f}" data-path="${i}" title="Temizle" aria-label="${l} temizle">${icon('x')}</button>` : ''}</span></label>`;
+  return `<div class="oe-det">
+    ${col('color', 'Renk')}${col('color2', 'Alt renk')}
+    <label class="oe-df sm"><span>Gramaj</span><span class="oe-n"><input class="input" type="number" min="0" step="0.1" data-oe="grams" data-path="${i}" value="${k.grams ?? ''}" placeholder="0"><span>g</span></span></label>
+    <label class="oe-df"><span>${(k.ptype || OE.print_type) === 'SLA' ? 'Reçine türü' : 'Filament türü'}</span><input class="input" data-oe="d-material" data-path="${i}" value="${esc(k.material || '')}" placeholder="${(k.ptype || OE.print_type) === 'SLA' ? 'ör. Standart reçine' : 'ör. PLA Mat'}" list="oe-mats" autocomplete="off"></label>
+    <label class="oe-df wide"><span>Not</span><input class="input" data-oe="d-note" data-path="${i}" value="${esc(k.note || '')}" placeholder="Bu kaleme özel not" maxlength="300"></label>
+    <datalist id="oe-mats">${OE_MATS.map((m) => `<option value="${esc(m)}">`).join('')}</datalist><datalist id="oe-cols">${cols.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+  </div>`;
+}
+// satırdaki ayrıntı düğmesini paneli yeniden çizmeden güncelle (yazarken odak kaybolmasın)
+function oeDetBtn(i) {
+  const k = OE.items[i], b = $(`.oe-it[data-k="${i}"] .oe-detb`); if (!b || !k) return;
+  const n = oeDetN(k); b.classList.toggle('has', !!n); b.title = oeDetSum(k) || 'Ayrıntılar'; b.querySelector('i')?.remove(); if (n) b.insertAdjacentHTML('beforeend', `<i>${n}</i>`);
+}
+
+// ---------- Excel şablonu (.xlsx): kalemler ayrıntılarıyla; doldurulup İçe aktar → Excel ile geri alınır
+const XLS_COLS = [['Kod', 7], ['Kalem adı', 34], ['Adet', 7], ['Tür', 7], ['Renk', 14], ['Renk kodu', 11], ['Alt renk', 14], ['Alt renk kodu', 12], ['Gramaj (g)', 10], ['Malzeme', 18], ['Fiyat (₺)', 10], ['Not', 40]];
+function crc32(u8) {
+  let t = crc32.t; if (!t) { t = crc32.t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } }
+  let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = t[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0;
+}
+// sıkıştırmasız ZIP (xlsx bir ZIP'tir)
+function zipStore(files) {
+  const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
+  const d = new Date(), dt = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(), tm = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  for (const [name, txt] of files) {
+    const nm = enc.encode(name), data = enc.encode(txt), crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, tm, true); h.setUint16(12, dt, true);
+    h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true); h.setUint16(28, 0, true);
+    parts.push(h.buffer, nm, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, tm, true); c.setUint16(14, dt, true);
+    c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
+    cen.push(c.buffer, nm); off += 30 + nm.length + data.length;
+  }
+  const csz = cen.reduce((a, b) => a + b.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, csz, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...cen, e.buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+function xlsxBuild(rows, title) {
+  const x = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  const L = (c) => String.fromCharCode(65 + c);
+  const hexes = [...new Set(rows.flatMap((r) => [r[5], r[7]]).filter((h) => /^#[0-9a-f]{6}$/i.test(h || '')).map((h) => h.toUpperCase()))];
+  const fillOf = (h) => 3 + hexes.indexOf(String(h).toUpperCase());   // cellXfs: 0 normal, 1 başlık, 2 kod, 3.. renk
+  const cell = (r, c, v, st) => {
+    const ref = `${L(c)}${r}`, s = st ? ` s="${st}"` : '';
+    if (v == null || v === '') return st ? `<c r="${ref}"${s}/>` : '';
+    return typeof v === 'number' && Number.isFinite(v) ? `<c r="${ref}"${s}><v>${v}</v></c>` : `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+  };
+  const head = `<row r="1" ht="22" customHeight="1">${XLS_COLS.map(([h], c) => cell(1, c, h, 1)).join('')}</row>`;
+  const body = rows.map((r, i) => `<row r="${i + 2}">${r.map((v, c) => cell(i + 2, c, v, c === 0 ? 2 : (c === 5 || c === 7) && hexes.includes(String(v || '').toUpperCase()) ? fillOf(v) : 0)).join('')}</row>`).join('');
+  const last = Math.max(rows.length + 1, 2);
+  const sheet1 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<dimension ref="A1:L${last}"/><sheetViews><sheetView workbookViewId="0" tabSelected="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="B2" sqref="B2"/></sheetView></sheetViews>
+<sheetFormatPr defaultRowHeight="16"/><cols>${XLS_COLS.map(([, w], c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>
+<sheetData>${head}${body}</sheetData>
+<dataValidations count="1"><dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="Tür" error="FDM ya da SLA yazın" sqref="D2:D2000"><formula1>"FDM,SLA"</formula1></dataValidation></dataValidations>
+</worksheet>`;
+  const help = [['Astera özel sipariş kalem şablonu'], [''], ['Sütun', 'Açıklama'], ['Kod', 'Panelin kalem kodu. Değiştirmeyin; boşsa satır yeni kalem olarak eklenir.'], ['Kalem adı', 'Zorunlu.'], ['Adet', 'Boşsa 1.'], ['Tür', 'FDM ya da SLA. Boşsa siparişin türü.'],
+    ['Renk / Alt renk', 'Renk adı, ör. Kırmızı. Panelde aynı adlı makara varsa kodu kendiliğinden alınır.'], ['Renk kodu / Alt renk kodu', '#RRGGBB, ör. #C0392B (isteğe bağlı).'], ['Gramaj (g)', 'Bir adet için gram.'], ['Malzeme', 'Filament ya da reçine türü, ör. PLA Mat, PETG, Standart reçine.'],
+    ['Fiyat (₺)', 'Bir adet fiyatı (isteğe bağlı).'], ['Not', 'Bu kaleme özel not.'], [''], ['Panele geri almak için: Özel sipariş → İçe aktar → Excel, bu dosyayı bırakın. Kodu olan kalemler güncellenir, kodsuzlar eklenir.']];
+  const sheet2 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="26" customWidth="1"/><col min="2" max="2" width="90" customWidth="1"/></cols>
+<sheetData>${help.map((r, i) => `<row r="${i + 1}">${r.map((v, c) => cell(i + 1, c, v, i === 0 || i === 2 ? 1 : c === 0 && i > 2 ? 2 : 0)).join('')}</row>`).join('')}</sheetData></worksheet>`;
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF808080"/><name val="Calibri"/></font></fonts>
+<fills count="${3 + hexes.length}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF2B2F36"/><bgColor indexed="64"/></patternFill></fill>${hexes.map((h) => `<fill><patternFill patternType="solid"><fgColor rgb="FF${h.slice(1)}"/><bgColor indexed="64"/></patternFill></fill>`).join('')}</fills>
+<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="${3 + hexes.length}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>${hexes.map((h, n) => { const v = parseInt(h.slice(1), 16), lum = ((v >> 16) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000; return `<xf numFmtId="0" fontId="${lum < 140 ? 1 : 0}" fillId="${3 + n}" borderId="0" xfId="0" applyFont="1" applyFill="1"/>`; }).join('')}</cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  return zipStore([
+    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+    ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets><sheet name="Kalemler" sheetId="1" r:id="rId1"/><sheet name="Nasıl doldurulur" sheetId="2" r:id="rId2"/></sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml', styles], ['xl/worksheets/sheet1.xml', sheet1], ['xl/worksheets/sheet2.xml', sheet2],
+  ]);
+}
+// blank: boş şablon (yalnız başlıklar). Aksi halde seçili ya da bütün kalemler ayrıntılarıyla
+function oeXlsx(blank) {
+  const sel = OE.items.filter((k) => OE.sel.has(k.id) || (k.parts || []).some((p) => OE.sel.has(p.id)));
+  const ks = blank ? [] : (sel.length ? sel : OE.items);
+  const rows = ks.map((k) => [k.id, k.name, k.qty, k.ptype || OE.print_type, k.color_name || '', k.color_hex || '', k.color2_name || '', k.color2_hex || '', k.grams ?? '', k.material || '', k.price ?? '', k.note || '']);
+  const fn = `${($('#o-fn')?.value || '').trim()} ${($('#o-ln')?.value || '').trim()}`.trim() || OE.no || 'siparis';
+  const a = document.createElement('a'); a.href = URL.createObjectURL(xlsxBuild(rows));
+  a.download = `${fn}${OE.no && !fn.includes(OE.no) ? ` ${OE.no}` : ''} kalemler.xlsx`.replace(/[\\/:*?"<>|]+/g, '-');
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast(blank ? 'Boş şablon indirildi' : `${rows.length} kalem Excel şablonu olarak indirildi`);
+}
 function oeRender() {
   const box = $('#oe-list'); if (!box || !OE) return;
   const op = OE.item_opts, parts = op.parts, priced = op.priced, color = op.color;
@@ -4259,8 +4365,9 @@ function oeRender() {
         ${priced ? `<label class="oe-n oe-pr"><input class="input" type="number" min="0" step="0.01" data-oe="price" data-path="${i}" value="${k.price ?? ''}" placeholder="0"><span>₺</span></label>` : ''}
         ${kp ? oeProg(done, ip, need) : oeStockWrap(k, i, oeProg((k.printed || 0) + (k.stock_take || 0), ip, need, i), oeSteps(k, String(i)) + oeFire(k))}
         ${color && !kp ? oeColorSel(k, i) : color ? '<span></span>' : ''}
-        <span class="oe-acts"><button type="button" class="icon-btn" data-oe="dup" data-path="${i}" title="Çoğalt">${icon('copy')}</button><button type="button" class="icon-btn" data-oe="rm" data-path="${i}" title="Sil">${icon('x')}</button></span>
+        <span class="oe-acts"><button type="button" class="icon-btn oe-detb${oeDetN(k) ? ' has' : ''}${OE.det.has(k.id) ? ' on' : ''}" data-oe="det" data-path="${i}" title="${esc(oeDetSum(k) || 'Ayrıntılar: renk, alt renk, gramaj, malzeme, not')}" aria-expanded="${OE.det.has(k.id)}">${icon('note')}${oeDetN(k) ? `<i>${oeDetN(k)}</i>` : ''}</button><button type="button" class="icon-btn" data-oe="dup" data-path="${i}" title="Çoğalt">${icon('copy')}</button><button type="button" class="icon-btn" data-oe="rm" data-path="${i}" title="Sil">${icon('x')}</button></span>
       </div>
+      ${OE.det.has(k.id) ? oeDetHTML(k, i) : ''}
       ${open ? `<div class="oe-pts">${(k.parts || []).map((p, j) => `<div class="oe-pt">
           <label class="oe-cbw"><input type="checkbox" class="oe-cb" data-oe="sel-p" data-path="${i}.${j}" ${OE.sel.has(p.id) ? 'checked' : ''} aria-label="Baskı için seç"></label>
           <input class="input" data-oe="pname" data-path="${i}.${j}" value="${esc(p.name)}" placeholder="Parça adı, ör. Kol">
@@ -4322,6 +4429,7 @@ function oeSelBar() {
         ${OE.undo ? `<button type="button" class="chip oe-sa-undo" data-oe="sa-undo">${icon('return')} Geri al <small>${OE.undo.n} ${OE.undo.label}</small></button>` : ''}
         <select class="input oe-sort" data-sa="sort" aria-label="Sırala"><option value="">Sırala…</option><option value="name">Ada göre (A→Z)</option><option value="left">Basılmamışlar üstte</option><option value="done">Basılanlar üstte</option><option value="qty">Adede göre</option></select>
         <button type="button" class="icon-btn" data-oe="sa-copy" title="${on ? 'Seçilenlerin' : 'Bütün kalemlerin'} listesini kopyala (Excel'e yapıştırılır)">${icon('copy')}</button>
+        <button type="button" class="icon-btn" data-oe="sa-xlsx" title="${on ? 'Seçilenleri' : 'Bütün kalemleri'} ayrıntılarıyla Excel şablonu olarak indir (doldurup İçe aktar → Excel ile geri alınır)">${icon('grid')}</button>
         <button type="button" class="icon-btn" data-oe="sa-csv" title="${on ? 'Seçilenleri' : 'Bütün kalemleri'} CSV olarak indir">${icon('download')}</button>
       </span>
     </div>
@@ -4662,9 +4770,29 @@ function impGroup(list, src) {
   return [...m.values()];
 }
 // tablo (Excel / CSV / yapıştırılan) → [{name, qty}]: ad sütunu metin, adet sütunu sayı; başlık satırı varsa atlanır
+// şablon başlıkları (Excel şablonu ya da benzeri): her satır ayrı kalem; ayrıntılar da okunur
+const IMP_DH = [['kod', /^(kod|id)\b/], ['name', /^(kalem ad[ıi]|kalem|ad[ıi]?|isim|ürün|urun|model|name)$/], ['qty', /^(adet|miktar|qty|sayı|sayi)\b/], ['ptype', /^(tür|tur|tip|baskı türü|type)$/],
+  ['color2_hex', /^alt renk (kodu|hex)/], ['color2_name', /^(alt renk|ikinci renk|2\. renk)/], ['color_hex', /^(renk kodu|renk hex|hex)/], ['color_name', /^(renk|color)\b/],
+  ['grams', /^(gramaj|gram|ağırlık|agirlik)/], ['material', /^(malzeme|filament|reçine|recine|material)/], ['price', /^(fiyat|birim fiyat|price)/], ['note', /^(not|açıklama|aciklama|note)\b/]];
+function impTpl(rows, src) {
+  const hd = rows[0].map((c) => c.toLocaleLowerCase('tr').trim()), col = {};
+  hd.forEach((h, c) => { const m = IMP_DH.find(([k, re]) => !(k in col) && re.test(h)); if (m) col[m[0]] = c; });
+  const detCols = ['kod', 'color_name', 'color_hex', 'color2_name', 'color2_hex', 'grams', 'material', 'note', 'price'];
+  if (!('name' in col) || !detCols.some((k) => k in col)) return null;
+  const g = (r, k) => (k in col ? String(r[col[k]] ?? '').trim() : ''), hex = (v) => { const h = v.replace(/^#?/, '#'); return /^#[0-9a-f]{6}$/i.test(h) ? h.toLowerCase() : null; };
+  const n = (v) => { const x = parseFloat(String(v).replace(',', '.')); return Number.isFinite(x) && x >= 0 ? Math.round(x * 100) / 100 : null; };
+  return rows.slice(1).filter((r) => g(r, 'name')).map((r) => {
+    const pt = g(r, 'ptype').toUpperCase(), det = {
+      color_name: g(r, 'color_name') || null, color_hex: hex(g(r, 'color_hex')) || oeSpoolHex(g(r, 'color_name')),
+      color2_name: g(r, 'color2_name') || null, color2_hex: hex(g(r, 'color2_hex')) || oeSpoolHex(g(r, 'color2_name')),
+      grams: n(g(r, 'grams')), material: g(r, 'material').slice(0, 40) || null, note: g(r, 'note').slice(0, 300) || null, price: n(g(r, 'price')) };
+    return { name: g(r, 'name').slice(0, 80), qty: Math.max(1, Math.min(9999, parseInt(g(r, 'qty')) || 1)), pt: pt === 'FDM' || pt === 'SLA' ? pt : null, kod: g(r, 'kod') || null, det, key: impKey(g(r, 'name')), src };
+  });
+}
 function impRows(rows, src) {
   rows = rows.map((r) => r.map((c) => String(c ?? '').trim())).filter((r) => r.some(Boolean));
   if (!rows.length) return [];
+  const tp = impTpl(rows, src); if (tp) return tp;
   const W = Math.max(...rows.map((r) => r.length)), num = (v) => /^\d{1,4}([.,]0+)?$/.test(v);
   const H = /^(ad|adı|isim|ürün|urun|kalem|dosya|model|name|file|nesne|parça|parca)\b/i, Q = /^(adet|miktar|sayı|sayi|qty|quantity|count|amount|kaç)\b/i;
   let head = rows[0].some((c) => H.test(c) || Q.test(c)) ? 0 : -1;
@@ -4762,21 +4890,25 @@ function impClose() {
 }
 // listede zaten olan kalem (yalnız parçasız kalemler; parçalılarda ad aynı olsa da yeni kalem eklenir)
 const impHas = (key) => OE.items.find((k) => !(k.parts || []).length && impKey(k.name) === key);
+// şablon satırı: kodu tutan kalem, yoksa aynı adlı kalem güncellenir
+const impMatch = (r) => (r.det ? (r.kod && OE.items.find((k) => k.id === r.kod)) || (!r.kod && impHas(impKey(r.name))) || null : impHas(impKey(r.name)));
 function impRender() {
   const a = $('#oe-imp'); if (!a || !IMP) return;
   const S0 = IMP_SRC[IMP.src];
-  const sel = IMP.rows.filter((r) => r.on), add = sel.filter((r) => !impHas(impKey(r.name))), bump = sel.filter((r) => impHas(impKey(r.name)));
-  const nw = IMP.rows.filter((r) => !impHas(impKey(r.name))), ex = IMP.rows.filter((r) => impHas(impKey(r.name)));
-  const rowH = (r) => { const i = IMP.rows.indexOf(r), h = impHas(impKey(r.name)); return `<div class="imp-r${r.on ? '' : ' off'}${IMP.fresh ? ' stag' : ''}" style="--i:${i}">
+  const sel = IMP.rows.filter((r) => r.on), add = sel.filter((r) => !impMatch(r)), bump = sel.filter((r) => impMatch(r));
+  const nw = IMP.rows.filter((r) => !impMatch(r)), ex = IMP.rows.filter((r) => impMatch(r));
+  const rowH = (r) => { const i = IMP.rows.indexOf(r), h = impMatch(r), dt = r.det ? oeDetSum(r.det) : ''; return `<div class="imp-r${r.on ? '' : ' off'}${IMP.fresh ? ' stag' : ''}${dt ? ' has-det' : ''}" style="--i:${i}"${dt ? ` title="${esc(dt)}"` : ''}>
       <label class="oe-cbw"><input type="checkbox" data-imp="on" data-i="${i}" ${r.on ? 'checked' : ''} aria-label="Ekle"></label>
       <input class="input imp-nm" data-imp="name" data-i="${i}" value="${esc(r.name)}" aria-label="Kalem adı">
-      ${h ? `<span class="imp-t var" title="Listede ${esc(h.name)} var">adet +${r.qty}</span>` : r.pt ? `<span class="imp-t t-${r.pt}">${r.pt}</span>` : '<span></span>'}
-      <input class="input imp-q" type="number" min="1" max="9999" data-imp="qty" data-i="${i}" value="${r.qty}" aria-label="Adet"></div>`; };
+      ${h ? (r.det ? `<span class="imp-t upd" title="${esc(h.name)} güncellenir: adet ve ayrıntılar dosyadaki gibi olur">güncellenir</span>` : `<span class="imp-t var" title="Listede ${esc(h.name)} var">adet +${r.qty}</span>`) : r.pt ? `<span class="imp-t t-${r.pt}">${r.pt}</span>` : '<span></span>'}
+      <input class="input imp-q" type="number" min="1" max="9999" data-imp="qty" data-i="${i}" value="${r.qty}" aria-label="Adet">
+      ${dt ? `<small class="imp-det">${r.det.color_hex ? `<i style="background:${esc(r.det.color_hex)}"></i>` : ''}${r.det.color2_hex ? `<i style="background:${esc(r.det.color2_hex)}"></i>` : ''}${esc(dt)}</small>` : ''}</div>`; };
   a.innerHTML = `<div class="imp-h"><div><b>İçe aktar</b><small>${esc(S0.sub)}</small></div><button type="button" class="icon-btn" data-imp="close" aria-label="Paneli kapat">${icon('x')}</button></div>
     <div class="imp-seg seg" role="tablist">${Object.entries(IMP_SRC).map(([k, v]) => `<button type="button" role="tab" data-imp="src" data-v="${k}" class="${IMP.src === k ? 'on' : ''}" aria-selected="${IMP.src === k}">${icon(v.ic)} ${v.l}</button>`).join('')}</div>
     ${IMP.src === 'paste'
       ? `<div class="imp-paste"><textarea class="input" id="imp-ta" rows="5" placeholder="Sakura Ayraç&#9;2&#10;Ejderha&#9;1&#10;…">${esc(IMP.pasted || '')}</textarea><button type="button" class="btn btn-sm" data-imp="read">${icon('check')} Listeye çevir</button></div>`
       : `<div class="imp-dz" id="imp-dz" tabindex="0" role="button">${icon(S0.ic)}<span>${esc(S0.hint)}</span><small>Her tür dosyayı buraya bırakabilirsiniz; ne olduğu kendiliğinden anlaşılır</small></div>`}
+    ${IMP.src === 'xls' ? `<div class="imp-tpl">${icon('grid')}<span>Şablon:</span>${OE.items.length ? `<button type="button" class="linkish" data-imp="tpl" data-v="items">Kalemlerle indir (${OE.items.length})</button><span class="faint">·</span>` : ''}<button type="button" class="linkish" data-imp="tpl" data-v="blank">Boş şablon indir</button><small>Renk, alt renk, gramaj, malzeme ve not sütunları vardır; doldurup buraya bırakın. Kodu olan kalemler güncellenir.</small></div>` : ''}
     <input type="file" id="imp-fi" hidden multiple ${IMP.src === 'dir' ? 'webkitdirectory' : `accept="${S0.acc}"`}>
     ${IMP.busy ? `<div class="imp-busy">${icon('refresh')} ${esc(IMP.busy)} okunuyor…</div>` : ''}
     <div class="imp-body">
@@ -4789,7 +4921,7 @@ function impRender() {
     </div>
     <div class="imp-f">${IMP.rows.length ? `<button type="button" class="btn btn-sm btn-ghost" data-imp="clear">Temizle</button>` : ''}
       <button type="button" class="btn btn-primary" data-imp="add" ${sel.length ? '' : 'disabled'}>${sel.length ? `${sel.length} kalemi ekle` : 'Eklenecek kalem yok'}</button>
-      ${sel.length ? `<small>${add.length ? `${add.length} yeni` : ''}${add.length && bump.length ? ' · ' : ''}${bump.length ? `${bump.length} kalemin adedi artar` : ''}</small>` : ''}</div>`;
+      ${sel.length ? `<small>${add.length ? `${add.length} yeni` : ''}${add.length && bump.length ? ' · ' : ''}${bump.length ? (bump.every((r) => r.det) ? `${bump.length} kalem güncellenir` : `${bump.length} kalemin adedi artar`) : ''}</small>` : ''}</div>`;
   IMP.fresh = false;
   impBind();
 }
@@ -4805,6 +4937,7 @@ function impBind() {
       else if (k === 'clear') { IMP.thumbs.forEach((t) => URL.revokeObjectURL(t.url)); Object.assign(IMP, { rows: [], files: [], thumbs: [], errs: [], fresh: true }); impRender(); }
       else if (k === 'read') { IMP.pasted = $('#imp-ta').value; impTake({ items: impParseText(IMP.pasted, 'yapıştırılan'), errs: [], thumbs: [] }, 'yapıştırılan liste'); }
       else if (k === 'add') impAdd();
+      else if (k === 'tpl') oeXlsx(b.dataset.v === 'blank');
     });
     a.addEventListener('change', (e) => { const t = e.target; if (t.dataset.imp === 'on') { IMP.rows[+t.dataset.i].on = t.checked; impRender(); } });
     a.addEventListener('input', (e) => {
@@ -4827,7 +4960,7 @@ function impBind() {
 // yalnız alt şerit (adlar / adetler yazılırken bütün paneli yeniden çizmeden)
 function impFoot() {
   if (!IMP) return; const f = $('#oe-imp .imp-f'); if (!f) return;
-  const sel = IMP.rows.filter((r) => r.on), add = sel.filter((r) => !impHas(impKey(r.name))).length, bump = sel.length - add;
+  const sel = IMP.rows.filter((r) => r.on), add = sel.filter((r) => !impMatch(r)).length, bump = sel.length - add;
   const b = f.querySelector('[data-imp="add"]'); b.textContent = sel.length ? `${sel.length} kalemi ekle` : 'Eklenecek kalem yok'; b.disabled = !sel.length;
   const sm = f.querySelector('small'); if (sm) sm.textContent = `${add ? `${add} yeni` : ''}${add && bump ? ' · ' : ''}${bump ? `${bump} kalemin adedi artar` : ''}`;
 }
@@ -4847,7 +4980,8 @@ function impTake(r, label) {
   if (r.items.length) {
     // aynı ad ikinci kez gelirse (ikinci dosya) adetler toplanır
     for (const x of r.items) {
-      const ex = IMP.rows.find((y) => impKey(y.name) === x.key);
+      if (x.det) { IMP.rows.push({ name: x.name, qty: x.qty, pt: x.pt, on: true, det: x.det, kod: x.kod }); continue; }
+      const ex = IMP.rows.find((y) => !y.det && impKey(y.name) === x.key);
       if (ex) ex.qty += x.qty; else IMP.rows.push({ name: x.name, qty: x.qty, pt: x.pt, on: true });
     }
     IMP.files.push(label); IMP.thumbs.push(...(r.thumbs || [])); IMP.fresh = true;
@@ -4857,20 +4991,26 @@ function impTake(r, label) {
 function impAdd() {
   if (!IMP) return;
   const sel = IMP.rows.filter((r) => r.on && r.name.trim());
-  let nNew = 0, nBump = 0; const fresh = []; OE.undo = null;
+  let nNew = 0, nBump = 0; const fresh = [];
+  let nUpd = 0; OE.undo = { items: structuredClone(OE.items), n: sel.length, label: 'içe aktarıldı' };
+  const setDet = (k, d) => { for (const f of ['color_name', 'color_hex', 'color2_name', 'color2_hex', 'grams', 'material', 'note', 'price']) if (d[f] != null && d[f] !== '') k[f] = d[f]; };
   for (const r of sel) {
-    const h = impHas(impKey(r.name));
+    const h = impMatch(r);
+    if (h && r.det) { h.name = r.name.trim() || h.name; h.qty = r.qty; if (r.pt) { if (r.pt !== OE.print_type) h.ptype = r.pt; else delete h.ptype; } setDet(h, r.det); nUpd++; fresh.push(h.id); continue; }
     if (h) { h.qty = (+h.qty || 0) + r.qty; nBump++; fresh.push(h.id); continue; }
     const k = { id: oeId(), name: r.name.trim(), qty: r.qty, grams: null, price: null, parts: [], printed: 0 };
     if (r.pt && r.pt !== OE.print_type) k.ptype = r.pt;
+    if (r.det) setDet(k, r.det);
     OE.items.push(k); nNew++; fresh.push(k.id);
   }
+  // ayrıntılı fiyat geldiyse fiyat sütunu açılsın ki görünsün
+  if (sel.some((r) => r.det?.price != null)) OE.item_opts.priced = true;
   impClose();
   oeRender(); orderCostHint();
   // eklenen / adedi artan kalemler kısa süre parlar
   requestAnimationFrame(() => fresh.forEach((id) => { const i = OE.items.findIndex((k) => k.id === id); const el = $(`.oe-it[data-k="${i}"]`); if (el) { el.classList.add('imp-new'); setTimeout(() => el.classList.remove('imp-new'), 1600); } }));
   $(`.oe-it[data-k="${OE.items.length - 1}"]`)?.scrollIntoView({ block: 'nearest', behavior: REDUCED() ? 'auto' : 'smooth' });
-  toast(`${nNew ? `${nNew} kalem eklendi` : ''}${nNew && nBump ? ' · ' : ''}${nBump ? `${nBump} kalemin adedi arttı` : ''} · kaydetmeyi unutmayın`);
+  toast([nNew ? `${nNew} kalem eklendi` : '', nUpd ? `${nUpd} kalem güncellendi` : '', nBump ? `${nBump} kalemin adedi arttı` : ''].filter(Boolean).join(' · ') + ' · kaydetmeyi unutmayın');
 }
 
 // ---------- özel sipariş: aşama listesi ve şablonlar (sunucuda)
@@ -5104,7 +5244,11 @@ function oeBind() {
     const it = oeAt(t.dataset.path), num = (v, min) => (v === '' ? null : Math.max(min, +v || 0));
     if (a === 'name' || a === 'pname') { it.name = t.value; if (a === 'name') { if (it.product_id && t.value.trim() !== oePName(productById(it.product_id))) { delete it.product_id; t.closest('.oe-nm').classList.remove('has-p'); t.closest('.oe-nm').querySelector('.oe-nth')?.remove(); } oeSug(t); } }
     else if (a === 'qty' || a === 'pqty') { it.qty = Math.max(1, parseInt(t.value) || 1); clearTimeout(OE.rt); OE.rt = setTimeout(() => { const f = document.activeElement?.dataset?.path; const fa = document.activeElement?.dataset?.oe; oeRender(); if (f) $(`[data-oe="${fa}"][data-path="${f}"]`)?.focus(); }, 600); }
-    else if (a === 'grams' || a === 'pgrams') { it.grams = num(t.value, 0); orderCostHint(); }
+    else if (a === 'grams' || a === 'pgrams') { it.grams = num(t.value, 0); orderCostHint(); if (a === 'grams') oeDetBtn(+t.dataset.path); }
+    else if (a === 'd-colorname' || a === 'd-color2name') { const f = a === 'd-colorname' ? 'color' : 'color2'; it[`${f}_name`] = t.value.trim() || null; const hx = oeSpoolHex(t.value); if (hx) { it[`${f}_hex`] = hx; const c = t.previousElementSibling; c.value = hx; c.classList.remove('none'); } oeDetBtn(+t.dataset.path); if (f === 'color') $(`.oe-it[data-k="${t.dataset.path}"] .oe-col .dot`)?.style.setProperty('background', it.color_hex || 'transparent'); }
+    else if (a === 'd-colorhex' || a === 'd-color2hex') { const f = a === 'd-colorhex' ? 'color' : 'color2'; it[`${f}_hex`] = t.value; t.classList.remove('none'); oeDetBtn(+t.dataset.path); }
+    else if (a === 'd-material') { it.material = t.value.trim() || null; oeDetBtn(+t.dataset.path); }
+    else if (a === 'd-note') { it.note = t.value.trim() || null; oeDetBtn(+t.dataset.path); }
     else if (a === 'pe-v') { oeSetPrinted(t.dataset.path, t.value); const pr = t.closest('.oe-prog'), b = pr.querySelector('.oe-pbtn'), [i, j] = t.dataset.path.split('.').map(Number); const k = OE.items[i], need = Number.isNaN(j) || j == null ? k.qty : k.qty * k.parts[j].qty, d = oeAt(t.dataset.path).printed; b.querySelector('.d').style.width = d / need * 100 + '%'; b.querySelector('small').firstChild.textContent = `${d}/${need} `; }
     else if (a === 'price') { it.price = num(t.value, 0); const pr = $('#o-price'); pr.value = Math.round(OE.items.reduce((s2, k) => s2 + (+k.price || 0) * k.qty, 0) * 100) / 100 || ''; orderCostHint(); }
   });
@@ -5134,6 +5278,9 @@ function oeBind() {
     if (a === 'sa-act') { OE.selAct = OE.selAct === b.dataset.v ? null : b.dataset.v; oeRender(); setTimeout(() => $('.oe-sb3 input:not([type=checkbox]), .oe-sb3 select')?.focus(), 30); return; }
     if (a === 'sa-go') { oeSelGo(b.dataset.v); return; }
     if (a === 'sa-copy' || a === 'sa-csv') { oeExport(a === 'sa-csv'); return; }
+    if (a === 'sa-xlsx') { oeXlsx(false); return; }
+    if (a === 'det') { const k = OE.items[i]; OE.det.has(k.id) ? OE.det.delete(k.id) : OE.det.add(k.id); oeRender(); if (OE.det.has(k.id)) $(`.oe-it[data-k="${i}"] .oe-det input.input`)?.focus(); return; }
+    if (a === 'd-clr') { const k = OE.items[i], f = b.dataset.v; k[`${f}_hex`] = null; k[`${f}_name`] = null; oeRender(); return; }
     if (a === 'sa-pt') { const ks = [...new Set(oeLeaves().filter((x) => OE.sel.has(x.id)).map((x) => x.k))]; oeSelSnap('tür değişti', ks.length); ks.forEach((k) => { if (b.dataset.v === OE.print_type) delete k.ptype; else k.ptype = b.dataset.v; }); oeRender(); toast(`${ks.length} kalem ${b.dataset.v} yapıldı`); return; }
     if (a === 'sa-qd') { const lv = oeLeaves().filter((x) => OE.sel.has(x.id)); oeSelSnap('adet değişti', lv.length); const d = +b.dataset.v; lv.forEach((x) => { if (x.t === x.k) x.k.qty = Math.max(1, Math.min(9999, x.k.qty + d)); else x.t.qty = Math.max(1, Math.min(999, x.t.qty + d)); }); oeRender(); return; }
     if (a === 'sa-del') {

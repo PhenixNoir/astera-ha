@@ -2747,6 +2747,9 @@ def clean_items(items, old=None, delta=None, takes=None):
         out.append({"id": kid, "name": (k.get("name") or "").strip()[:80] or "Kalem", "qty": need,
                     "grams": _inum(k.get("grams"), 0, 99999), "price": _inum(k.get("price"), 0, 1e7),
                     "color_hex": _clean_color(k.get("color_hex")), "color_name": (k.get("color_name") or "").strip()[:40] or None,
+                    # kalemin ayrıntıları (listede görünmez, kalem açılınca): alt renk, malzeme (filament / reçine türü), not
+                    "color2_hex": _clean_color(k.get("color2_hex")), "color2_name": (k.get("color2_name") or "").strip()[:40] or None,
+                    "material": (k.get("material") or "").strip()[:40] or None, "note": (k.get("note") or "").strip()[:300] or None,
                     "printed": printed, "stocked": stocked or 0,
                     "parts": parts, "product_id": prod,   # ürün listesinden seçildiyse
                     "ptype": k.get("ptype") if k.get("ptype") in ("FDM", "SLA") else None,

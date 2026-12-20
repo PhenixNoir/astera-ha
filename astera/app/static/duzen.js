@@ -24,7 +24,16 @@ function dzLanes() {
         sub: due ? 'sonuç bekliyor' : `${fmtClock(j.ends_at)}'de biter`, job: j.id, p: j.started_at && j.ends_at > j.started_at ? Math.max(0, Math.min(1, (t - j.started_at) / (j.ends_at - j.started_at))) : 0 });
       free = Math.max(free, due ? t : j.ends_at);
     });
-    const q = pq[name];
+    const q = pq[name], bl = (S.bambu?.printers || []).find((x) => x.name === name) || {};
+    // Panel'de kaydı olmayan baskı (Panel dışından gönderildi ya da "hangi baskı" henüz seçilmedi): yazıcının canlı durumundan çizilir
+    const lst = String(q?.state || bl.state || '').toUpperCase(), lrun = q?.online !== false && ['RUNNING', 'PREPARE', 'PAUSE', 'SLICING'].includes(lst);
+    if (!jobs.length && lrun) {
+      const pc = q?.percent ?? bl.percent, rm = q?.remaining_min ?? bl.remaining_min, end = t + Math.max(5, rm ?? 30) * 60;
+      const a = pc > 0 && pc < 100 && rm != null ? t - Math.round(rm * 60 * pc / (100 - pc)) : t - 10 * 60;
+      const fn = String(q?.file || bl.file || '').replace(/\.gcode(\.3mf)?$|\.3mf$/i, '');
+      blocks.push({ k: 'live', ext: 1, a, b: end, label: fn || 'Panel dışı baskı', sub: `${lst === 'PAUSE' ? 'duraklatıldı · ' : ''}${rm != null ? `${fmtClock(end)}'de biter` : 'süre bilinmiyor'} · Panel'de kaydı yok`, href: '#/kuyruk', p: pc > 0 ? Math.min(1, pc / 100) : 0 });
+      free = Math.max(free, end);
+    }
     (q?.waiting || []).forEach((x, i) => {
       const m = Math.max(10, x.minutes || 60);
       blocks.push({ k: 'q', a: free, b: free + m * 60, label: `${x.product_name || 'Tabla'} ×${x.qty}`, sub: i === 0 && q.free ? 'tabla boşsa başlat' : 'kuyrukta', qid: x.id, first: i === 0 && q.free });
@@ -32,13 +41,13 @@ function dzLanes() {
     });
     const its = (S.plan?.items || []).filter((it) => it.printer === name && it.start);
     const shift = its.length ? Math.max(0, free - its[0].start) : 0;
-    if (!jobs.length && !(q?.waiting || []).length) {
+    if (!jobs.length && !lrun && !(q?.waiting || []).length) {
       const until = its.length ? its[0].start + shift : t + 3 * 3600;
       if (until - t > 10 * 60) blocks.push({ k: 'gap', a: t, b: until, label: 'boş', sub: its.length ? `öneri: ${its[0].name}` : 'iş yok', key: its[0]?.key });
     }
     its.slice(0, 10).forEach((it) => blocks.push({ k: 'plan', kind: it.kind, a: it.start + shift, b: it.end + shift, label: `${it.name} ×${it.qty}`, sub: PLAN_KIND[it.kind]?.[0] || '', key: it.key }));
     const live = q || {};
-    return { name, blocks, online: live.online, state: live.state, free: live.free, bed: live.bed_full, idle: !jobs.length };
+    return { name, blocks, online: live.online, state: live.state || lst, free: live.free, bed: live.bed_full, idle: !jobs.length && !lrun, paused: lst === 'PAUSE' };
   });
 }
 // t0..t1 arası şeritler. marks: [{t, label, cls}] bütün şeritleri kesen dikey çizgiler
@@ -50,10 +59,10 @@ function dzLanesHTML(lanes, t0, t1, opts = {}) {
     .filter(([f, e]) => e > t0 && f < t1);
   const blk = (b, i) => {
     const L = X(b.a), R = X(Math.max(b.b, b.a + 60)); if (R - L <= 0.15) return '';
-    const act = b.job ? `data-act="tl-job" data-id="${b.job}"` : b.k === 'q' ? (b.first ? `data-act="dz-qsend" data-id="${b.qid}"` : 'data-act="dz-go" data-href="#/kuyruk"') : b.key ? `data-act="dz-plan" data-key="${esc(b.key)}" data-pr="${esc(b.pr || '')}"` : '';
-    return `<button type="button" class="dz-b k-${b.k}${b.kind ? ' pk-' + b.kind : ''}" style="left:${L}%;width:${R - L}%;--i:${i}${b.p ? `;--p:${(b.p * 100).toFixed(1)}%` : ''}" ${act} title="${esc(`${b.label} · ${fmtClock(b.a)} → ${fmtClock(b.b)}${b.sub ? ' · ' + b.sub : ''}`)}"><b>${esc(b.label)}</b>${b.sub ? `<small>${esc(b.sub)}</small>` : ''}</button>`;
+    const act = b.job ? `data-act="tl-job" data-id="${b.job}"` : b.href ? `data-act="dz-go" data-href="${b.href}"` : b.k === 'q' ? (b.first ? `data-act="dz-qsend" data-id="${b.qid}"` : 'data-act="dz-go" data-href="#/kuyruk"') : b.key ? `data-act="dz-plan" data-key="${esc(b.key)}" data-pr="${esc(b.pr || '')}"` : '';
+    return `<button type="button" class="dz-b k-${b.k}${b.kind ? ' pk-' + b.kind : ''}${b.ext ? ' ext' : ''}" style="left:${L}%;width:${R - L}%;--i:${i}${b.p ? `;--p:${(b.p * 100).toFixed(1)}%` : ''}" ${act} title="${esc(`${b.label} · ${fmtClock(b.a)} → ${fmtClock(b.b)}${b.sub ? ' · ' + b.sub : ''}`)}"><b>${esc(b.label)}</b>${b.sub ? `<small>${esc(b.sub)}</small>` : ''}</button>`;
   };
-  const st = (l) => !dzIsBambu(l.name) ? '' : l.online === false ? '<small class="bad-text">çevrimdışı</small>' : l.bed ? '<small class="warn-text">tabla dolu</small>' : l.idle ? '<small class="ok-text">boşta</small>' : '<small class="muted">basıyor</small>';
+  const st = (l) => !dzIsBambu(l.name) ? '' : l.online === false ? '<small class="bad-text">çevrimdışı</small>' : l.bed ? '<small class="warn-text">tabla dolu</small>' : l.idle ? '<small class="ok-text">boşta</small>' : l.paused ? '<small class="warn-text">duraklatıldı</small>' : '<small class="muted">basıyor</small>';
   return `<div class="dz-lanes${opts.drop ? ' can-drop' : ''}" style="--lw:${opts.lw || 150}px">
     <div class="dz-ax"><span></span><div>${ticks.map((x) => `<small style="left:${X(x)}%">${fmtClock(x)}</small>`).join('')}</div></div>
     ${lanes.map((l, li) => `<div class="dz-lane" style="--r:${li}"><span class="dz-ln">${printerThumb(l.name, 'xs')}<span><b>${esc(l.name)}</b>${st(l)}</span></span>

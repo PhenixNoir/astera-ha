@@ -6497,3 +6497,28 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
 .sd-again { display: flex; gap: 9px; align-items: flex-start; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.4;
   border: 1px solid color-mix(in srgb, var(--pei, var(--warn)) 40%, var(--line)); background: color-mix(in srgb, var(--pei, var(--warn)) 9%, var(--sheet)); animation: ms-attn-in .4s ease both; }
 .sd-again svg { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+
+/* Yazıcıların günü: Panel'de kaydı olmayan (dışarıdan gönderilen / seçilmemiş) baskı */
+.dz-b.k-live.ext { border-style: dashed; background-image: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--ink) 6%, transparent) 7px 14px); }
+
+/* özel sipariş: kalem ayrıntıları (listede görünmez, açılınca) */
+.oe-detb { position: relative; }
+.oe-detb.on { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.oe-detb i { position: absolute; top: 1px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 99px; background: var(--ink); color: var(--sheet); font: 800 9.5px/14px inherit; font-style: normal; text-align: center; }
+.oe-det { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; margin: 2px 0 6px 58px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 12px; background: color-mix(in srgb, var(--ink) 3%, var(--sheet)); animation: ms-attn-in .3s ease both; }
+.oe-df { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.oe-df > span:first-child { font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; opacity: .65; }
+.oe-df.wide { grid-column: 1 / -1; }
+.oe-dc { display: flex; align-items: center; gap: 6px; }
+.oe-dc input[type=color] { flex: none; width: 34px; height: 34px; padding: 2px; border: 1px solid var(--line); border-radius: 9px; background: var(--sheet); cursor: pointer; }
+.oe-dc input[type=color].none { opacity: .35; }
+.oe-dc .input { flex: 1; min-width: 0; }
+.oe-dc .icon-btn { flex: none; }
+@media (max-width: 640px) { .oe-det { margin-left: 0; } }
+.imp-tpl { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; font-size: 13px; }
+.imp-tpl svg { width: 15px; height: 15px; opacity: .7; }
+.imp-tpl small { flex-basis: 100%; opacity: .65; font-size: 12px; }
+.imp-det { grid-column: 1 / -1; display: flex; align-items: center; gap: 5px; margin: -2px 0 2px 30px; font-size: 11.5px; opacity: .75; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.imp-det i { flex: none; width: 11px; height: 11px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(128,128,128,.5); }
+.imp-t.upd { background: color-mix(in srgb, var(--ok) 16%, var(--sheet)); color: var(--ok); }
+.oe-det .oe-n .input { width: 96px; }
