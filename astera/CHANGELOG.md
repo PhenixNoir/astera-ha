@@ -1,5 +1,8 @@
 # Sürüm notları
 
+## 1.17.22
+- **Cam görünüm akıcılığı:** Takılmalar giderildi (Ayarlar sayfasının açılmaması da buna bağlıydı). Renk lekeleri sabit, bulanıklık yalnız menü, alt dock, sağ tık menüsü, pencereler, sipariş çekmecesi ve kaydırınca üst şeritte; kartlar bulanıklıksız yarı saydam. Fare ışığı artık tek hafif katman. Ölçümde kare başı süre 136 ms → 17 ms.
+
 ## 1.17.21
 - **Cam görünüm:** Ayarlar → Tema ve görünüm → "Cam görünüm (bu cihaz)". Yarı saydam buzlu cam yüzeyler, vurgu renginden yavaş akan renkli zemin, fareyi izleyen ışık; masaüstünde ortada yüzen hap menü (seçili sekmede kayan cam damla), telefonda yüzen alt dock; pencereler tıklanan yerden yaylanarak büyür, sağ tık menüsü ve bildirimler yaylı açılır. Başlık şeridi kaydırınca buzlanır. Sade modda kapalı; yazdırma etkilenmez; kapalıyken görünüm aynı.
 

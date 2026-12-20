@@ -13784,10 +13784,11 @@ function glassApply() {
 }
 const glassOn = () => document.documentElement.dataset.glass === '1';
 {
-  let raf = 0, mx = -999, my = -999;
+  // fareyi izleyen ışık: sayfanın üstünde tek katman, yalnız konumu değişir (sayfa yeniden hesaplanmaz)
+  let raf = 0, mx = -999, my = -999; const glt = document.getElementById('glt');
   document.addEventListener('pointermove', (e) => {
-    if (!glassOn() || e.pointerType === 'touch') return; mx = e.clientX; my = e.clientY;
-    if (!raf) raf = requestAnimationFrame(() => { raf = 0; const s = document.documentElement.style; s.setProperty('--mx', `${mx}px`); s.setProperty('--my', `${my}px`); });
+    if (!glt || !glassOn() || e.pointerType !== 'mouse') return; mx = e.clientX; my = e.clientY;
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; glt.style.transform = `translate3d(${mx}px, ${my}px, 0)`; });
   }, { passive: true });
   document.addEventListener('visibilitychange', () => document.getElementById('gbg')?.classList.toggle('paused', document.hidden));
   // başlık şeridi yalnız kaydırınca buzlanır
