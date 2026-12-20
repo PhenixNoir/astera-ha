@@ -8596,6 +8596,7 @@ function prodCtxItems(p) {
     hasPlates(p) ? { icon: icon('send'), label: 'Hemen baskı ver', hint: 'Bambu', run: () => openSend(p.id) } : null,
     { icon: icon('edit'), label: 'Düzenle', run: () => openProductEditor(p.id) },
     { icon: icon('print'), label: hasPlates(p) ? 'Elle baskı kaydı' : 'Yeni baskı ver', run: () => openNewPrint(p.id) },
+    platesCtx(p),
     '-',
     { icon: '➕', label: 'Stok +1', run: stk(1) },
     { icon: '➖', label: 'Stok −1', off: !(p.stock > 0), run: stk(-1) },
@@ -8727,6 +8728,7 @@ function pickCtxItems(it) {
     { input: true, icon: '🔢', label: 'Stoğa ekle', placeholder: 'adet', run: (v) => stk(Math.round(v)) },
     '-',
     { icon: icon('cart'), label: 'Bekleyen siparişleri göster', run: () => { S.tyo.q = p?.name || it.name || ''; S.tyo.tab = 'new'; location.hash = '#/siparisler?ty'; } },
+    p ? platesCtx(p) : null,
     { icon: icon('edit'), label: 'Ürünü aç', run: () => openProductEditor(id) },
   ] };
 }
@@ -13436,6 +13438,15 @@ function drwRefresh() {   // çekmeceyi yerinde yeniden çiz (kaydırma yeri kor
   drawerOpen(DRW.kind, DRW.key);
   for (const [cls, top] of sc) { const el = [...root.querySelectorAll('*')].find((x) => x.className === cls && x.scrollHeight > x.clientHeight); if (el) el.scrollTop = top; }
 }
+// ürün sayfasındaki "Baskı dosyaları" (gcode / 3MF yükleme) bölümüne git ve vurgula
+function goPlates(id) {
+  closeModal(true); if (typeof drawerClose === 'function' && $('#drw')) drawerClose();
+  const go = () => { const el = $('#pd-plates'); if (!el) return false; el.scrollIntoView({ block: 'start', behavior: REDUCED() ? 'auto' : 'smooth' }); el.classList.remove('pl-hi'); void el.offsetWidth; el.classList.add('pl-hi'); setTimeout(() => el.classList.remove('pl-hi'), 2600); return true; };
+  if (route() === 'urun' && S.pd?.product?.id === id && go()) return;
+  location.hash = `#/urun?id=${id}`;
+  let n = 0; const t = setInterval(() => { if (go() || ++n > 40) clearInterval(t); }, 100);
+}
+const platesCtx = (p) => ({ icon: icon('upload'), label: p.plates?.length ? 'Baskı dosyaları' : 'Baskı dosyası ekle', hint: p.plates?.length ? `${p.plates.length} dosya` : 'gcode / 3MF', run: () => goPlates(p.id) });
 function ocItemCtx(el) {
   const id = +el.dataset.ocp, p = productById(id); if (!p) return null;
   const stk = async (d, note) => {
@@ -13457,6 +13468,7 @@ function ocItemCtx(el) {
     '-',
     hasPlates(p) ? { icon: icon('send'), label: 'Hemen baskı ver', run: () => openSend(id) } : null,
     { icon: icon('print'), label: 'Baskı ver', run: () => openNewPrint(id) },
+    platesCtx(p),
     { icon: icon('edit'), label: 'Ürünü düzenle', run: () => openProductEditor(id) },
     { icon: icon('chart'), label: 'Satış istatistikleri', run: () => { S.statQ = p.name; location.hash = '#/istatistik'; } },
     bc ? { icon: icon('copy'), label: 'Barkodu kopyala', hint: bc, run: () => copyText(bc, 'Barkod') } : null,

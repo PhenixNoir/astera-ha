@@ -1,5 +1,8 @@
 # Sürüm notları
 
+## 1.17.20
+- **Sağ tık → Baskı dosyaları:** Siparişlerdeki ürün satırlarında, Gerekenler'de ve Ürünler kartlarında sağ tık menüsüne "Baskı dosyası ekle (gcode / 3MF)" eklendi (dosyası varsa "Baskı dosyaları · N dosya"). Ürün sayfasını açar, Baskı dosyaları bölümüne kaydırır ve vurgular.
+
 ## 1.17.19
 - **Özel sipariş: kalem ayrıntıları:** Her kalemde "Ayrıntı" düğmesi; açılınca renk, alt renk, gramaj, malzeme (filament / reçine türü) ve not. Listede görünmez; dolu alan sayısı düğmede, özeti üstüne gelince.
 - **Excel şablonu:** İçe aktar → Excel'den "Kalemlerle indir" / "Boş şablon indir" ve kalem listesindeki ızgara düğmesi. Doldurulan dosya geri bırakılınca kodu olan kalemler güncellenir, kodsuzlar eklenir (Geri al ile dönülür). Klasörden içe aktarmada ayrıntılar boş kalır.
