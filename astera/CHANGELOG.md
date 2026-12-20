@@ -1,5 +1,8 @@
 # Sürüm notları
 
+## 1.17.21
+- **Cam görünüm:** Ayarlar → Tema ve görünüm → "Cam görünüm (bu cihaz)". Yarı saydam buzlu cam yüzeyler, vurgu renginden yavaş akan renkli zemin, fareyi izleyen ışık; masaüstünde ortada yüzen hap menü (seçili sekmede kayan cam damla), telefonda yüzen alt dock; pencereler tıklanan yerden yaylanarak büyür, sağ tık menüsü ve bildirimler yaylı açılır. Başlık şeridi kaydırınca buzlanır. Sade modda kapalı; yazdırma etkilenmez; kapalıyken görünüm aynı.
+
 ## 1.17.20
 - **Sağ tık → Baskı dosyaları:** Siparişlerdeki ürün satırlarında, Gerekenler'de ve Ürünler kartlarında sağ tık menüsüne "Baskı dosyası ekle (gcode / 3MF)" eklendi (dosyası varsa "Baskı dosyaları · N dosya"). Ürün sayfasını açar, Baskı dosyaları bölümüne kaydırır ve vurgular.
 

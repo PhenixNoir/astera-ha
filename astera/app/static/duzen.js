@@ -370,6 +370,7 @@ const dzSadeOn = () => { try { return localStorage.getItem('sade') === '1'; } ca
 function dzSadeSet(on) {
   try { localStorage.setItem('sade', on ? '1' : '0'); } catch { /* */ }
   document.documentElement.dataset.sade = on ? '1' : '';
+  if (typeof glassApply === 'function') glassApply();
   location.hash = on ? '#/sade' : '#/bugun';
 }
 ACTIONS['dz-sade'] = () => dzSadeSet(true);

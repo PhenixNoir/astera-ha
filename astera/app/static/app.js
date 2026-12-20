@@ -10078,6 +10078,7 @@ PAGES.ayarlar = {
         <div class="field"><span>Koyu tema tonu</span><div class="swatches" id="tone-pick">${THEME_TONES.map(([v, l, c]) => `<button type="button" class="tone-sw${themeOpt('tone') === v ? ' on' : ''}" data-v="${v}" style="--c1:${c[0]};--c2:${c[1]};--c3:${c[2]}"><i></i><span>${l}</span></button>`).join('')}</div></div>
         <div class="row">
           <div class="field"><span>Menü</span><div class="seg" id="navl-seg">${[['top', 'Üstte'], ['rail', 'Solda (ince şerit)']].map(([v, l]) => `<button data-v="${v}" class="${(document.documentElement.dataset.navl || 'top') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Bilgisayarda ana menünün yeri; telefonda menü her zaman altta.</small></div>
+          <div class="field"><span>Cam görünüm <span class="faint">(bu cihaz)</span></span><div class="seg" id="glass-seg">${[['0', 'Kapalı'], ['1', 'Açık']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('glass') || '0') === v ? 'on' : ''}" type="button">${l}</button>`).join('')}</div><small class="faint">Buzlu cam yüzeyler, yavaş akan renkli zemin, yaylı geçişler. Eski bilgisayarda yavaşlarsa kapat; sade modda kendiliğinden kapalıdır.</small></div>
           <div class="field"><span>Sade mod <span class="faint">(bu cihaz)</span></span><div class="seg" id="sade-seg">${[['0', 'Tam panel'], ['1', 'Sade']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('sade') || '0') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Sade: açılışta büyük düğmeli ekran (Paketle, Bas, Tabla boşaltıldı, yazıcılar).</small></div>
           <div class="field"><span>Sipariş ekranı <span class="faint">(bu cihaz)</span></span><div class="seg" id="ordold-seg">${[['0', 'Paketleme masası'], ['1', 'Eski sipariş ekranı']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('ordOld') || '0') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Eski: Siparişler → Trendyol her zaman eski liste görünümünde açılır; Masa/Liste düğmesi görünmez. Yalnız bu bilgisayarı etkiler.</small></div>
           <div class="field"><span>Yoğunluk <span class="faint">(Sıkı: aynı ekrana yaklaşık 1,5 kat fazla satır; Ctrl+K → “Sıkı görünüm”)</span></span><div class="seg" id="density-seg">${[['comfy', 'Rahat'], ['compact', 'Sıkı']].map(([v, l]) => `<button data-v="${v}" class="${uiOpt('density', 'comfy') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Sıkı: satırlar ve boşluklar daralır, ekrana daha çok şey sığar.</small></div>
@@ -10141,6 +10142,7 @@ PAGES.ayarlar = {
     $('#theme-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('theme', b.dataset.v); themeSwitch(e, applyTheme); $$('#theme-seg button').forEach((x) => x.classList.toggle('on', x === b)); };
     $('#tone-pick').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('tone', b.dataset.v); themeSwitch(e, applyTheme); $$('#tone-pick button').forEach((x) => x.classList.toggle('on', x === b)); if (!document.documentElement.dataset.theme && !matchMedia('(prefers-color-scheme: dark)').matches) toast('Ton koyu modda görünür'); };
     $('#navl-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('navl', b.dataset.v); } catch { /* */ } document.documentElement.dataset.navl = b.dataset.v; $$('#navl-seg button').forEach((x) => x.classList.toggle('on', x === b)); fitBoxes(); };
+    $('#glass-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('glass', b.dataset.v); } catch { /* */ } $$('#glass-seg button').forEach((x) => x.classList.toggle('on', x === b)); glassApply(); toast(b.dataset.v === '1' ? 'Cam görünüm açıldı (bu cihaz)' : 'Cam görünüm kapatıldı'); };
     $('#sade-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; dzSadeSet(b.dataset.v === '1'); };
     $('#ordold-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('ordOld', b.dataset.v); } catch { /* */ } $$('#ordold-seg button').forEach((x) => x.classList.toggle('on', x === b)); toast(b.dataset.v === '1' ? 'Bu bilgisayarda eski sipariş ekranı açık' : 'Bu bilgisayarda paketleme masası açık'); };
     $('#density-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('density', b.dataset.v); applyTheme(); $$('#density-seg button').forEach((x) => x.classList.toggle('on', x === b)); };
@@ -13772,3 +13774,57 @@ Object.assign(ACTIONS, {
 // sağlık düğmesi: ilk kontrol açılıştan kısa süre sonra, sonra dakikada bir
 document.addEventListener('click', (e) => { if (e.target.closest('#health-btn')) healthOpen(); });
 setTimeout(healthLoad, 2500); setInterval(healthLoad, 60000);
+
+// ---------- Cam görünüm: ayar, fareyi izleyen ışık, pencerenin tıklanan yerden büyümesi, menüde kayan cam damla
+function glassApply() {
+  const de = document.documentElement; let on = false;
+  try { on = localStorage.getItem('glass') === '1' && de.dataset.sade !== '1'; } catch { /* */ }
+  if (on) de.dataset.glass = '1'; else de.removeAttribute('data-glass');
+  setTimeout(glassDrops, 60);
+}
+const glassOn = () => document.documentElement.dataset.glass === '1';
+{
+  let raf = 0, mx = -999, my = -999;
+  document.addEventListener('pointermove', (e) => {
+    if (!glassOn() || e.pointerType === 'touch') return; mx = e.clientX; my = e.clientY;
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; const s = document.documentElement.style; s.setProperty('--mx', `${mx}px`); s.setProperty('--my', `${my}px`); });
+  }, { passive: true });
+  document.addEventListener('visibilitychange', () => document.getElementById('gbg')?.classList.toggle('paused', document.hidden));
+  // başlık şeridi yalnız kaydırınca buzlanır
+  let sy = false; const sc = () => { const v = window.scrollY > 6; if (v !== sy) { sy = v; document.documentElement.classList.toggle('g-scrolled', v); } };
+  window.addEventListener('scroll', sc, { passive: true }); sc();
+  // pencere tıklanan yerden büyüsün: son tıklamanın yeri pencereye göre hesaplanır
+  let pd = null;
+  document.addEventListener('pointerdown', (e) => { pd = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
+  const mr = document.getElementById('modal-root');
+  if (mr) new MutationObserver((ms) => {
+    if (!glassOn()) return;
+    for (const m of ms) for (const n of m.addedNodes) {
+      const md = n.nodeType === 1 ? (n.matches?.('.modal') ? n : n.querySelector?.('.modal')) : null; if (!md) continue;
+      if (!pd || Date.now() - pd.t > 1500) { md.style.setProperty('--gox', '50%'); md.style.setProperty('--goy', '50%'); continue; }
+      md.style.animation = 'none'; const r = md.getBoundingClientRect();
+      md.style.setProperty('--gox', `${Math.round(pd.x - r.left)}px`); md.style.setProperty('--goy', `${Math.round(pd.y - r.top)}px`);
+      void md.offsetWidth; md.style.animation = '';
+    }
+  }).observe(mr, { childList: true, subtree: true });
+}
+// seçili sekmenin arkasında kayan cam damla (masaüstünde üst menü, telefonda alt dock)
+function glassDrop(box, sel) {
+  if (!box) return;
+  let d = box.querySelector(':scope > .g-drop');
+  const a = box.querySelector(sel), row = getComputedStyle(box).flexDirection === 'row' || box.classList.contains('tabbar');
+  if (!glassOn() || !a || !a.offsetWidth || !row) { d?.classList.remove('on'); return; }
+  if (!d) { d = document.createElement('span'); d.className = 'g-drop'; box.prepend(d); }
+  const moved = d.classList.contains('on') && d.style.left && d.style.left !== `${a.offsetLeft}px`;
+  Object.assign(d.style, { left: `${a.offsetLeft}px`, top: `${a.offsetTop}px`, width: `${a.offsetWidth}px`, height: `${a.offsetHeight}px` });
+  d.classList.add('on');
+  if (moved && !REDUCED()) { d.classList.add('squish'); setTimeout(() => d.classList.remove('squish'), 200); }
+}
+function glassDrops() { glassDrop($('#nav'), '.nav-g.active'); glassDrop($('#tabbar'), 'a.active'); }
+{
+  const mo = new MutationObserver((ms) => { if (ms.some((m) => !m.target.classList?.contains('g-drop'))) requestAnimationFrame(glassDrops); });
+  const go = () => { ['nav', 'tabbar'].forEach((id) => { const el = document.getElementById(id); if (el) mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] }); }); glassDrops(); };
+  window.addEventListener('resize', () => requestAnimationFrame(glassDrops));
+  window.addEventListener('hashchange', () => setTimeout(glassDrops, 80));
+  setTimeout(go, 400);
+}
