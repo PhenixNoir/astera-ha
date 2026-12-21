@@ -8633,6 +8633,7 @@ function printerCtxItems(name) {
   return { title: `<b>${esc(name)}</b>`, items: [
     j ? { icon: icon('check'), label: 'Sonucu gir', hint: j.product_name, run: () => openResult(j.id) } : null,
     { icon: icon('print'), label: 'Bu makinede yeni baskı', run: () => openNewPrint({ printer: name }) },
+    alarmCtxItem(name),
     '-',
     { icon: icon('wrench'), label: 'Bakım ekle', run: () => mkLoad().then(() => openMaint(null, name)) },
     { icon: '📜', label: 'Makine ve bakım geçmişi', run: () => mkGo(name) },
@@ -11859,7 +11860,7 @@ function pqMapHTML(pr, c) {
 }
 function pqCurHTML(pr, c) {
   const live = ['RUNNING', 'PREPARE', 'PAUSE', 'SLICING'].includes(pr.state);
-  const head = `<div class="pq-prod">${miniThumb(c.thumbnail || c.plate_thumb)}<div class="grow"><b>${esc(c.product_name)}</b><span>${c.qty} adet</span></div>${filDots(c.filaments, 'lg')}<button class="icon-btn pq-dup" data-act="pq-dup" data-id="${c.id}" title="Bu tablanın bir kopyasını sıranın sonuna ekle" aria-label="Çoğalt">${icon('copy')}</button></div>${pqMapHTML(pr, c)}`;
+  const head = `<div class="pq-prod">${miniThumb(c.thumbnail || c.plate_thumb)}<div class="grow"><b>${esc(c.product_name)}</b><span>${c.qty} adet</span></div>${filDots(c.filaments, 'lg')}<span class="al-slot" data-alarm-slot="${esc(pr.name)}">${alarmBtnHTML(pr.name)}</span><button class="icon-btn pq-dup" data-act="pq-dup" data-id="${c.id}" title="Bu tablanın bir kopyasını sıranın sonuna ekle" aria-label="Çoğalt">${icon('copy')}</button></div>${pqMapHTML(pr, c)}`;
   if (c.status === 'sending') return `<div class="pq-cur st-send">${head}<div class="pq-state"><span class="spin-sm"></span> Gönderiliyor…</div></div>`;
   const al = pr.state === 'PAUSE' || pr.state === 'FAILED' ? (S.bambu?.printers || []).find((x) => x.name === pr.name)?.alert : null;
   if (c.status === 'printing' && al) {
@@ -11887,7 +11888,7 @@ function pqCardHTML(pr) {
     ${c ? pqCurHTML(pr, c) : pr.failed ? `<div class="pq-cur st-fail"><div class="pq-prod">${miniThumb(pr.failed.thumbnail || pr.failed.plate_thumb)}<div class="grow"><b>${esc(pr.failed.product_name)}</b><span>${pr.failed.qty} adet · başarısız</span></div></div>
         <p class="pq-err">${esc(pr.failed.error || 'Baskı tamamlanmadı')} · stok değişmedi</p>
         <div class="pq-row2"><button class="btn btn-xl" data-act="pq-retry" data-id="${pr.failed.id}" data-n="${esc(pr.name)}">${icon('refresh')} Tekrar bas</button><button class="btn btn-ghost btn-xl" data-act="pq-dismiss" data-id="${pr.failed.id}">Kapat</button></div></div>`
-      : `<div class="pq-cur st-idle"><span class="muted">${pr.online ? (live ? `Yazıcıda Panel dışından bir baskı var${pr.file ? `: ${esc(pr.file)}` : ''}` : 'Boşta') : 'Bağlantı yok'}</span></div>`}
+      : `<div class="pq-cur st-idle"><span class="muted">${pr.online ? (live ? `Yazıcıda Panel dışından bir baskı var${pr.file ? `: ${esc(pr.file)}` : ''}` : 'Boşta') : 'Bağlantı yok'}</span>${live ? `<span class="al-slot" data-alarm-slot="${esc(pr.name)}">${alarmBtnHTML(pr.name)}</span>` : ''}</div>`}
     ${pr.pending.map((x) => `<div class="pq-pend">${icon('check')}<span class="grow">${esc(x.product_name)} · ${x.qty} adet bitti</span><button class="btn btn-sm btn-ok" data-act="job-result" data-id="${x.job_id}">Stoğa ekle</button></div>`).join('')}
     ${startBtn}
     ${w.length ? `<div class="pq-wl"><div class="pq-lbl">Sırada · ${w.length} tabla · ${fmtDur(w.reduce((a, x) => a + (x.minutes || 0), 0))}</div><ol>${w.map((x, k) => `<li>
@@ -13829,3 +13830,105 @@ function glassDrops() { glassDrop($('#nav'), '.nav-g.active'); glassDrop($('#tab
   window.addEventListener('hashchange', () => setTimeout(glassDrops, 80));
   setTimeout(go, 400);
 }
+
+// ---------- Baskı alarmı: basan yazıcıya "bitince çal". Yalnız panelde: tam ekran pencere, büyük saat, ses.
+// Yalnız "Ertele" (5 dk) var; o makineye yeni baskı verilince kendiliğinden kapanır.
+const AL = { items: [], at: 0, ctx: null, beep: null, wake: null, title: null, tick: null };
+const alarmOf = (name) => (AL.items || []).find((x) => x.printer === name);
+const alPrinting = (name) => { const p = (S.bambu?.printers || []).find((x) => x.name === name); return !!p && p.online !== false && ['RUNNING', 'PREPARE', 'PAUSE', 'SLICING'].includes(String(p.state || '').toUpperCase()); };
+const alHM = (t) => (t ? new Date(t * 1000).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) : '');
+function alarmBtnHTML(name) {
+  const a = alarmOf(name);
+  if (a) return `<button type="button" class="icon-btn al-btn on ${a.state}" data-act="alarm-tog" data-n="${esc(name)}" title="${a.state === 'armed' ? `Alarm kurulu: bitince çalacak${a.eta ? ` (~${alHM(a.eta)})` : ''}. Kaldırmak için tıkla.` : 'Alarm çalıyor / ertelendi. Bu makineye yeni baskı verince kapanır.'}" aria-label="Alarm">${icon('bell')}</button>`;
+  if (!alPrinting(name)) return '';
+  return `<button type="button" class="icon-btn al-btn" data-act="alarm-tog" data-n="${esc(name)}" title="Baskı bitince panelde alarm çalsın" aria-label="Bitince alarm kur">${icon('bell')}</button>`;
+}
+function alarmCtxItem(name) {
+  const a = alarmOf(name);
+  if (a?.state === 'armed') return { icon: '⏰', label: 'Alarmı kaldır', hint: a.eta ? `~${alHM(a.eta)}` : '', run: () => alarmSet(name, false) };
+  if (a) return { icon: '⏰', label: 'Alarm çalıyor', hint: 'yeni baskı verince kapanır', off: true, run: () => {} };
+  return alPrinting(name) ? { icon: '⏰', label: 'Bitince alarm kur', hint: 'panelde çalar', run: () => alarmSet(name, true) } : null;
+}
+// ses: tarayıcı ilk dokunuştan önce ses çaldırmaz; her dokunuşta açık tutulur
+function alAudio() {
+  try { if (!AL.ctx) AL.ctx = new (window.AudioContext || window.webkitAudioContext)(); if (AL.ctx.state === 'suspended') AL.ctx.resume(); } catch { /* */ }
+  return AL.ctx;
+}
+document.addEventListener('pointerdown', () => { if (AL.items.length) alAudio(); }, true);
+document.addEventListener('keydown', () => { if (AL.items.length) alAudio(); }, true);
+function alTone(ctx, t0, f, d, vol) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'square'; o.frequency.value = f; g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + .01); g.gain.setValueAtTime(vol, t0 + d - .02); g.gain.linearRampToValueAtTime(0, t0 + d);
+  o.connect(g); g.connect(ctx.destination); o.start(t0); o.stop(t0 + d + .02);
+}
+function alRing(on) {
+  if (!on) { clearInterval(AL.beep); AL.beep = null; AL.rs = 0; return; }
+  if (AL.beep) return;
+  AL.rs = Date.now();
+  const play = () => { const c = alAudio(); if (!c || c.state !== 'running') { $('#al-ov')?.classList.add('mute'); return; } $('#al-ov')?.classList.remove('mute');
+    const vol = Math.min(.5, .12 + (Date.now() - AL.rs) / 60000 * .38), t = c.currentTime + .02;   // 1 dakikada yavaşça yükselir
+    for (let k = 0; k < 4; k++) { alTone(c, t + k * .2, 988, .12, vol); }
+    alTone(c, t + .9, 1319, .16, vol); };
+  play(); AL.beep = setInterval(play, 1600);
+}
+async function alWake(on) {
+  try {
+    if (on && !AL.wake && navigator.wakeLock && document.visibilityState === 'visible') { AL.wake = await navigator.wakeLock.request('screen'); AL.wake.addEventListener('release', () => { AL.wake = null; }); }
+    if (!on && AL.wake) { await AL.wake.release(); AL.wake = null; }
+  } catch { /* ekran kilidi desteklenmiyor */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && AL.items.length) alWake(true); });
+function alarmDraw() {
+  const ring = AL.items.filter((x) => x.state === 'ringing'), rest = AL.items.filter((x) => x.state !== 'ringing');
+  // köşedeki durum hapı (kurulu / ertelendi)
+  let pill = $('#al-pill');
+  if (!rest.length) pill?.remove();
+  else {
+    if (!pill) { pill = document.createElement('div'); pill.id = 'al-pill'; pill.setAttribute('role', 'status'); document.body.appendChild(pill); }
+    const now = Date.now() / 1000;
+    pill.innerHTML = rest.map((x) => x.state === 'armed'
+      ? `<div class="alp"><span class="alp-ic">⏰</span><span><b>${esc(x.printer)}</b> bitince çalacak${x.eta ? ` · ~${alHM(x.eta)}` : ''}</span><button type="button" class="icon-btn" data-act="alarm-tog" data-n="${esc(x.printer)}" title="Alarmı kaldır" aria-label="Alarmı kaldır">${icon('x')}</button></div>`
+      : `<div class="alp snz"><span class="alp-ic">💤</span><span><b>${esc(x.printer)}</b> · <b class="mono">${fmtMS(Math.max(0, x.snooze_until - now))}</b> sonra yine çalacak</span></div>`).join('');
+  }
+  // tam ekran alarm penceresi
+  let ov = $('#al-ov');
+  if (!ring.length) { if (ov) { ov.classList.add('out'); setTimeout(() => ov.remove(), 300); } alRing(false); if (AL.title) { clearInterval(AL.title); AL.title = null; document.title = AL.t0 || document.title; } }
+  else {
+    if (!ov) { ov = document.createElement('div'); ov.id = 'al-ov'; ov.setAttribute('role', 'alertdialog'); ov.setAttribute('aria-label', 'Baskı alarmı'); document.body.appendChild(ov);
+      ov.addEventListener('click', (e) => { alAudio(); if (e.target.closest('[data-al-snz]')) alarmSnooze(); }); }
+    const d = new Date();
+    ov.innerHTML = `<div class="al-card">
+      <div class="al-clock">${d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}<small>${String(d.getSeconds()).padStart(2, '0')}</small></div>
+      <div class="al-date">${d.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+      <div class="al-list">${ring.map((x) => { const bad = /FAIL/.test(x.end_state || '');
+        return `<div class="al-it${bad ? ' bad' : ''}"><span class="al-dot"></span><div><b>${esc(x.printer)}</b> ${bad ? 'baskıyı durdurdu / hata verdi' : 'baskıyı bitirdi'}<small>${x.file ? `${esc(String(x.file).replace(/\.gcode(\.3mf)?$|\.3mf$/i, ''))} · ` : ''}${alHM(x.ended_at)}'de bitti${x.snoozes ? ` · ${x.snoozes}. erteleme` : ''}</small></div></div>`; }).join('')}</div>
+      <button type="button" class="al-snz" data-al-snz>Ertele · 5 dk</button>
+      <p class="al-foot">Bu makineye yeni baskı verince alarm kendiliğinden kapanır.</p>
+      <p class="al-mute">🔈 Ses için ekrana dokun</p></div>`;
+    alRing(true);
+    if (!AL.title) { AL.t0 = document.title; let f = 0; AL.title = setInterval(() => { document.title = (f = !f) ? '⏰ Baskı bitti!' : AL.t0; }, 900); }
+  }
+  alWake(AL.items.length > 0);
+  $$('[data-alarm-slot]').forEach((s) => { s.innerHTML = alarmBtnHTML(s.dataset.alarmSlot); });
+}
+const fmtMS = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+async function alarmLoad() {
+  try { const r = await api('GET', '/api/alarms'); AL.items = r.items || []; AL.at = Date.now(); alarmDraw(); } catch { /* */ }
+}
+async function alarmSet(name, on) {
+  alAudio();
+  try {
+    const r = await api('POST', on ? '/api/alarms' : '/api/alarms/off', { printer: name }); AL.items = r.items || []; alarmDraw();
+    if (on) { const a = alarmOf(name), c = alAudio(); if (c && c.state === 'running') alTone(c, c.currentTime + .02, 1319, .12, .2);
+      toast(`⏰ ${name}: baskı bitince panelde alarm çalacak${a?.eta ? ` (~${alHM(a.eta)})` : ''}. Bu sayfa açık kalsın, bilgisayar uykuya geçmesin.`); }
+    else toast(`${name}: alarm kaldırıldı`);
+  } catch (e) { fail(e); }
+}
+async function alarmSnooze() {
+  alRing(false);
+  try { const r = await api('POST', '/api/alarms/snooze', {}); AL.items = r.items || []; alarmDraw(); toast('5 dakika sonra yine çalacak'); } catch (e) { fail(e); }
+}
+ACTIONS['alarm-tog'] = (el) => { const n = el.dataset.n, a = alarmOf(n); if (a && a.state !== 'armed') return toast('Çalan alarm kapatılamaz; ertele. Bu makineye yeni baskı verince kendiliğinden kapanır.'); alarmSet(n, !a); };
+// alarm varken sık, yokken seyrek bakılır; çalarken saat her saniye ilerler
+setInterval(() => { const any = AL.items.length; if (Date.now() - AL.at > (any ? 4000 : 20000)) alarmLoad(); else if (any) alarmDraw(); }, 1000);
+setTimeout(alarmLoad, 1500);

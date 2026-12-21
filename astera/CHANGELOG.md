@@ -1,5 +1,8 @@
 # Sürüm notları
 
+## 1.17.23
+- **Baskı alarmı:** Basan yazıcıya isteğe bağlı "bitince alarm" (Kuyruk kartındaki zil, yazıcı çubuğunda sağ tık, yazıcı ayrıntı penceresi). Baskı bitince panelde tam ekran pencere: büyük saat, hangi yazıcının ne zaman bitirdiği ve yavaşça yükselen alarm sesi. Yalnız "Ertele · 5 dk" var; ertelenince 5 dakikada bir yeniden çalar, o makineye yeni baskı verilince kendiliğinden kapanır. Kuruluyken sol altta durum hapı (bitiş tahmini / erteleme geri sayımı); alarm kuruluyken ekranın kapanması engellenir (destekleyen tarayıcılarda).
+
 ## 1.17.22
 - **Cam görünüm akıcılığı:** Takılmalar giderildi (Ayarlar sayfasının açılmaması da buna bağlıydı). Renk lekeleri sabit, bulanıklık yalnız menü, alt dock, sağ tık menüsü, pencereler, sipariş çekmecesi ve kaydırınca üst şeritte; kartlar bulanıklıksız yarı saydam. Fare ışığı artık tek hafif katman. Ölçümde kare başı süre 136 ms → 17 ms.
 

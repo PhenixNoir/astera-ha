@@ -45,6 +45,7 @@ else:
 
 import trendyol
 import bambu
+import alarm
 import kuyruk
 import hata
 import notify
@@ -2658,6 +2659,27 @@ def api_pq_cancel(req, qid):
 @route("POST", "/api/pq/{qid}/retry")
 def api_pq_retry(req, qid):
     return _kq(kuyruk.retry, int(qid))
+
+
+# ---- baskı alarmı (yalnız panelde çalar)
+@route("GET", "/api/alarms")
+def api_alarms(req):
+    return alarm.listing()
+
+
+@route("POST", "/api/alarms")
+def api_alarm_arm(req):
+    return _kq(alarm.arm, req.json().get("printer"))
+
+
+@route("POST", "/api/alarms/off")
+def api_alarm_off(req):
+    return _kq(alarm.off, req.json().get("printer"))
+
+
+@route("POST", "/api/alarms/snooze")
+def api_alarm_snooze(req):
+    return alarm.snooze(req.json().get("printer"))
 
 
 @route("GET", "/api/pq/again")
@@ -6439,6 +6461,7 @@ def main():
     threading.Thread(target=kuyruk.pauses_backfill, name="pauses", daemon=True).start()
     with DB_LOCK:
         notify.init(db, DB_LOCK, get_setting, set_setting, bambu)
+        alarm.init(get_setting, set_setting, bambu)
         push.init(db, DB_LOCK, get_setting, set_setting)
         auth.init(db, DB_LOCK, get_setting, set_setting)
         db().commit()

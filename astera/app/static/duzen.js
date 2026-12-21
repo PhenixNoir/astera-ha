@@ -600,7 +600,7 @@ async function pdLoad() {
 }
 async function pdOpen(name) {
   Object.assign(PD, { name, d: null, edit: {}, cam: null });
-  openModal(`<div class="modal-h">${printerThumb(name)}<h2 style="margin-left:10px">${esc(name)}</h2><button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
+  openModal(`<div class="modal-h">${printerThumb(name)}<h2 style="margin-left:10px">${esc(name)}</h2><span class="al-slot" data-alarm-slot="${esc(name)}" style="margin-left:auto">${typeof alarmBtnHTML === 'function' ? alarmBtnHTML(name) : ''}</span><button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:6px">${icon('x')}</button></div>
     <div class="modal-b" id="pd-body"><div class="pick-item skel" style="height:120px"></div><div class="pick-item skel" style="height:90px"></div></div>`, 'wide pd-modal', () => { clearInterval(PD.timer); clearTimeout(PD.cam); PD.cam = null; PD.name = null; });
   const box = $('#pd-body');
   box.addEventListener('click', (e) => {

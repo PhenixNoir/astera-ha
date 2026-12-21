@@ -6625,3 +6625,43 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
 [data-glass="1"][data-motion="off"] :is(.modal, .ctx, .toast) { animation: none; }
 }
 @media (prefers-reduced-motion: reduce) { [data-glass="1"] #gbg i { animation: none; } [data-glass="1"] :is(.modal, .ctx, .toast) { animation: none; } [data-glass="1"] .g-drop { transition: none; } }
+
+
+/* ================================================================== BASKI ALARMI (yalnız panelde) */
+.al-btn.on { color: var(--pei); background: color-mix(in srgb, var(--pei) 16%, transparent); }
+.al-btn.on.ringing, .al-btn.on.snoozed { color: var(--bad); background: color-mix(in srgb, var(--bad) 16%, transparent); animation: al-shake 1s ease-in-out infinite; }
+.al-slot:empty { display: none; }
+#al-pill { position: fixed; left: 16px; bottom: 16px; z-index: 70; display: grid; gap: 6px; pointer-events: none; }
+#al-pill .alp { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 12px; border-radius: 99px; background: var(--ink); color: var(--sheet-o); font-size: 13.5px; box-shadow: 0 12px 30px -14px rgba(0, 0, 0, .6); animation: toast-in .35s cubic-bezier(.34, 1.56, .64, 1); }
+#al-pill .alp .icon-btn { width: 28px; height: 28px; color: inherit; background: color-mix(in srgb, var(--sheet-o) 14%, transparent); }
+#al-pill .alp.snz { background: color-mix(in srgb, var(--bad) 88%, #000); }
+#al-pill .alp-ic { font-size: 16px; }
+@media (max-width: 760px) { #al-pill { left: 12px; right: 12px; bottom: calc(96px + env(safe-area-inset-bottom)); } }
+#al-ov { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; padding: 20px; color: #fff; text-align: center;
+  background: radial-gradient(120% 90% at 50% 20%, #3a1d12 0%, #120b08 55%, #050404 100%); animation: al-in .35s ease both; }
+#al-ov::before { content: ""; position: absolute; left: 50%; top: 50%; width: min(90vmin, 760px); aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--pei) 55%, transparent), transparent); animation: al-pulse 1.6s ease-out infinite; }
+#al-ov.out { animation: al-in .3s ease reverse forwards; }
+#al-ov .al-card { position: relative; display: grid; justify-items: center; gap: 10px; max-width: 640px; width: 100%; }
+#al-ov .al-clock { font: 800 clamp(96px, 22vw, 200px)/.9 var(--display); letter-spacing: .01em; font-variant-numeric: tabular-nums; text-shadow: 0 10px 60px rgba(0, 0, 0, .5); }
+#al-ov .al-clock small { font-size: .32em; opacity: .55; margin-left: 6px; vertical-align: .9em; }
+#al-ov .al-date { font-size: 18px; opacity: .75; text-transform: capitalize; margin-bottom: 14px; }
+#al-ov .al-list { display: grid; gap: 8px; width: 100%; }
+#al-ov .al-it { display: flex; align-items: center; gap: 14px; text-align: left; padding: 14px 18px; border-radius: 18px; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .14); font-size: 19px; }
+#al-ov .al-it small { display: block; font-size: 14px; opacity: .7; margin-top: 2px; }
+#al-ov .al-dot { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 6px color-mix(in srgb, var(--ok) 25%, transparent); animation: al-blink 1s steps(2) infinite; }
+#al-ov .al-it.bad .al-dot { background: var(--bad); box-shadow: 0 0 0 6px color-mix(in srgb, var(--bad) 25%, transparent); }
+#al-ov .al-snz { margin-top: 18px; width: min(100%, 420px); min-height: 84px; border: 0; border-radius: 28px; cursor: pointer; font: 800 30px/1 var(--display); letter-spacing: .02em; color: #1a1209;
+  background: var(--pei); box-shadow: 0 20px 50px -18px var(--pei), inset 0 1px 0 rgba(255, 255, 255, .45); transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); }
+#al-ov .al-snz:active { transform: scale(.95); }
+#al-ov .al-snz:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+#al-ov .al-foot { margin: 6px 0 0; font-size: 14px; opacity: .6; }
+#al-ov .al-mute { display: none; margin: 0; font-size: 15px; font-weight: 700; color: #ffd28a; }
+#al-ov.mute .al-mute { display: block; animation: al-blink 1.2s steps(2) infinite; }
+@keyframes al-in { from { opacity: 0; } }
+@keyframes al-pulse { 0% { transform: scale(.55); opacity: .9; } 100% { transform: scale(1.15); opacity: 0; } }
+@keyframes al-blink { 50% { opacity: .35; } }
+@keyframes al-shake { 0%, 60%, 100% { transform: rotate(0); } 70% { transform: rotate(-14deg); } 80% { transform: rotate(12deg); } 90% { transform: rotate(-8deg); } }
+@media (prefers-reduced-motion: reduce) { #al-ov::before, #al-ov .al-dot, .al-btn.on { animation: none; } }
+@media print { #al-ov, #al-pill { display: none !important; } }
+.pq-cur.st-idle .al-slot { display: inline-flex; margin-left: 8px; vertical-align: middle; }
