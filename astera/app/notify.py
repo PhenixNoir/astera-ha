@@ -20,6 +20,7 @@ on_event = None        # sunucu verir: yeni bildirim açılınca Home Assistant'
 PUSH_PREFIXES = ("pe:", "tmext:", "pqw:", "perr:", "ppz:", "job:", "tylate:", "bb:", "idle:", "week:", "claim:", "qna:", "rev:", "ship:")
 plan_fn = None          # sunucu verir: üretim planı (boşa çıkan yazıcıya öneri için)
 weekly_fn = None        # sunucu verir: weekly_summary(start, end)
+wa_fn = None            # sunucu verir: WhatsApp'a kendime mesaj (wa.enqueue)
 _busy_prev = None       # önceki kontrolde meşgul olan yazıcılar
 _idle_now = set()       # bu çalışmada meşgulken boşa çıkan yazıcılar   # + yeni sipariş (tynew)
 _push = False
@@ -702,7 +703,14 @@ def tick(force=False):
         with _lock:
             _set("push_last", json.dumps({"ids": _push_ids[-5:], "at": _now()}))
             _db().commit()
+            ids = list(_push_ids)
+            rows = _db().execute(f"SELECT key, title, body FROM notifications WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall() if ids and wa_fn else []
         _push_ids.clear()
+        if rows:
+            try:
+                wa_fn([(r["key"], r["title"], r["body"]) for r in rows])
+            except Exception as e:  # noqa
+                print("WhatsApp kuyruğu:", e)
         if on_new:
             on_new()
 

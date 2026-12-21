@@ -6665,3 +6665,31 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
 @media (prefers-reduced-motion: reduce) { #al-ov::before, #al-ov .al-dot, .al-btn.on { animation: none; } }
 @media print { #al-ov, #al-pill { display: none !important; } }
 .pq-cur.st-idle .al-slot { display: inline-flex; margin-left: 8px; vertical-align: middle; }
+
+/* Bildirimler · WhatsApp (kendime) */
+.wa-how { margin: 0 0 12px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px; font-size: 13.5px; }
+.wa-how summary { cursor: pointer; font-weight: 700; }
+.wa-how ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.wa-how code { font-size: 12.5px; padding: 1px 6px; border-radius: 6px; background: var(--sheet-2); user-select: all; }
+.wa-f { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.wa-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
+.wa-k { display: flex; gap: 9px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.wa-k input { margin-top: 3px; accent-color: var(--pei); }
+.wa-k small { display: block; opacity: .65; font-size: 12px; }
+.wa-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.wa-err { display: flex; gap: 8px; align-items: center; margin: 10px 0 0; font-size: 13px; color: var(--bad); }
+.wa-err svg { width: 16px; height: 16px; flex: none; }
+.wa-eod { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin: 4px 0 14px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--pei) 8%, var(--sheet)); border: 1px solid color-mix(in srgb, var(--pei) 30%, var(--line)); }
+.wa-eod > div { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 3px; }
+.wa-eod > div > small { opacity: .7; font-size: 12.5px; }
+.wa-eod .wa-time { margin: 0; width: 120px; }
+.wa-prev { margin-top: 6px; font-size: 14px; } .wa-prev > span { opacity: .65; margin-right: 4px; } .wa-prev small { opacity: .7; }
+
+/* Baskı bitti: "Tabla temiz, sıradaki baskıyı başlat" */
+.res-next { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border-radius: 14px; cursor: pointer; text-align: left;
+  border: 1.5px solid var(--line); background: var(--sheet-2); transition: border-color .2s, background .2s; animation: ms-attn-in .35s ease both; }
+.res-next:has(input:checked) { border-color: var(--pei); background: color-mix(in srgb, var(--pei) 12%, var(--sheet)); }
+.res-next input { flex: none; width: 22px; height: 22px; accent-color: var(--pei); }
+.res-next-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.res-next-t small { opacity: .7; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-next-th { flex: none; width: 42px; height: 42px; border-radius: 10px; background: var(--sheet) center / cover; border: 1px solid var(--line); }

@@ -18,6 +18,7 @@ ACTIVE = ("RUNNING", "PREPARE", "PAUSE", "SLICING")   # yazıcı basıyor (durak
 _get = _set = None
 bambu = None
 _lk = threading.Lock()
+on_ring = None   # sunucu verir: alarm çalmaya başlayınca (ilk kez) çağrılır — WhatsApp'a kendime mesaj
 
 
 def init(get_setting, set_setting, bambu_mod):
@@ -62,6 +63,11 @@ def _step(d, pr, t):
             if p and p.get("online") is not False and st not in ACTIVE:
                 a.update(state="ringing", ended_at=t, end_state=st or "IDLE", rung_at=t)
                 ch = True
+                if on_ring:
+                    try:
+                        on_ring(name, a)
+                    except Exception as e:  # noqa
+                        print("Alarm bildirimi:", e)
             elif _active(p):
                 # bitiş saati tahmini ve dosya adı güncel kalsın
                 if p.get("remaining_min") is not None:

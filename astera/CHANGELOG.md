@@ -1,5 +1,9 @@
 # Sürüm notları
 
+## 1.17.24
+- **WhatsApp'a kendime mesaj:** Ayarlar → Bildirimler → "WhatsApp (kendime)". Ücretsiz CallMeBot servisiyle kendi numarana mesaj; anahtar yalnız sunucuda durur. Varsayılan olarak yalnız **gün sonu özeti**: her gün seçilen saatte bekleyen, ürünleri hazır ve ürünü eksik sipariş sayısı (Siparişler ekranıyla aynı hesap). Panel kapalıyken de sunucudan gider; "Şimdi gönder" ve "Deneme mesajı" düğmeleri var. İstenirse baskı, alarm, sipariş, müşteri bildirimleri de seçilebilir; aynı anda gelenler tek mesajda toplanır.
+- **Baskı bitti → sıradakini başlat:** Baskı bitti penceresinde, o yazıcıda kuyrukta bekleyen tabla varsa "Tabla temiz, sıradaki baskıyı başlat" seçeneği; işaretlenirse sonuç kaydedilince sıradaki tabla hemen yazıcıya gider.
+
 ## 1.17.23
 - **Baskı alarmı:** Basan yazıcıya isteğe bağlı "bitince alarm" (Kuyruk kartındaki zil, yazıcı çubuğunda sağ tık, yazıcı ayrıntı penceresi). Baskı bitince panelde tam ekran pencere: büyük saat, hangi yazıcının ne zaman bitirdiği ve yavaşça yükselen alarm sesi. Yalnız "Ertele · 5 dk" var; ertelenince 5 dakikada bir yeniden çalar, o makineye yeni baskı verilince kendiliğinden kapanır. Kuruluyken sol altta durum hapı (bitiş tahmini / erteleme geri sayımı); alarm kuruluyken ekranın kapanması engellenir (destekleyen tarayıcılarda).
 

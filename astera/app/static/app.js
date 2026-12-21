@@ -3385,6 +3385,7 @@ function openResult(id, again) {
         ${/^Panel → /.test(j.note || '') ? `<p class="faint" style="margin:-4px 0 0;font-size:12.5px">Panel'den gönderilen tabla: kırık / hatalı çıkanları düşüp kaydedin.</p>`
           : j.bambu_task && !j.is_order && !j.parts?.length ? `<p class="faint" style="margin:-4px 0 0;font-size:12.5px">Yazıcıdan otomatik açıldı; adet bir önceki baskıdan tahmin edildi, gerekirse düzeltin.</p>` : ''}
         <button type="button" class="linkish" data-act="job-change" data-id="${j.id}">${icon('edit')} ${j.is_order ? 'Yanlış mı? Başka ürüne ya da siparişe bağla' : 'Yanlış mı? Ürünü, adedi ya da siparişi değiştir'}</button>
+        <label class="res-next hidden" id="res-next"></label>
         <div class="choices ${j.bambu_task ? 'two' : 'three'}">
           <button class="choice ok" data-act="res-ok" data-id="${j.id}">${icon('check')}<b>Sağlam</b><span>${okLabel}</span></button>
           <button class="choice bad" data-act="res-fail" data-id="${j.id}">${icon('x')}<b>Sorunlu</b><span>${j.is_order ? "Yeni'ye dön" : j.is_misc ? 'Başarısız kaydet' : 'Stoğa eklenmez'}</span></button>
@@ -3396,7 +3397,25 @@ function openResult(id, again) {
         <button type="button" class="linkish res-ign" data-act="res-ignore" data-id="${j.id}" title="Stoğa eklenmez, başarısız sayılmaz, makaradan düşülmez">${icon('x')} Yoksay: bu baskı hiç olmamış gibi sil</button>
       </div>
     </div>`, 'narrow result-modal', () => { S.promptOpen = false; S.dismissed[id] = Date.now(); });
+  resNextFill(j);
   tick();
+}
+// "Tabla temiz, sıradaki baskıyı başlat": yalnız bu yazıcıda kuyrukta bekleyen tabla varsa ve yazıcı başka iş basmıyorsa görünür
+async function resNextFill(j) {
+  if (!j.printer) return;
+  try {
+    const d = await api('GET', '/api/pq'); S.pq = d;
+    const pr = (d.printers || []).find((x) => x.name === j.printer), w = pr?.waiting?.[0];
+    const live = ['RUNNING', 'PREPARE', 'PAUSE', 'SLICING'].includes(String(pr?.state || '').toUpperCase());
+    const box = $('#res-next'); if (!box || !w || pr.online === false || live) return;
+    box.innerHTML = `<input type="checkbox" id="res-next-cb" data-qid="${w.id}"><span class="res-next-t"><b>Tabla temiz, sıradaki baskıyı başlat</b>
+      <small>${esc(w.product_name || 'Sıradaki tabla')} · ${w.qty} adet${w.minutes ? ` · ~${fmtDur(w.minutes)}` : ''}${pr.waiting.length > 1 ? ` · sırada ${pr.waiting.length} tabla` : ''}</small></span>`;
+    box.classList.remove('hidden');
+  } catch { /* kuyruk yoksa seçenek çıkmaz */ }
+}
+async function resNextGo() {
+  const cb = $('#res-next-cb'); if (!cb?.checked) return null;
+  return +cb.dataset.qid;
 }
 // Başka bir pencere açıkken baskı biterse iş kaybolmasın: üstte uyarı şeridi
 function showDueBanner(j) {
@@ -3412,6 +3431,7 @@ async function finishJob(id, success) {
   const leafGood = $$('[data-res-leaf]').map((i) => ({ leaf: i.dataset.resLeaf, qty: Math.max(0, parseInt(i.value) || 0) }));
   const partsGood = leafGood.length ? [] : $$('[data-res-part]').map((i) => ({ part_id: +i.dataset.resPart, good: Math.max(0, parseInt(i.value) || 0) }));
   const spoolUsed = $$('[data-res-spool]').map((i) => ({ spool_id: +i.dataset.resSpool, grams: Math.max(0, parseFloat(i.value) || 0) }));
+  const nextQ = await resNextGo();
   $$('.result .choice').forEach((b) => { b.disabled = true; });
   const job0 = S.jobs.find((x) => x.id === id), stock0 = productById(job0?.product_id)?.stock;
   if (job0) job0._stock0 = stock0;
@@ -3422,6 +3442,10 @@ async function finishJob(id, success) {
     closeModal();
     resultToast(r, success);
     S.resBusy = false;
+    if (nextQ) {
+      try { await api('POST', `/api/pq/${nextQ}/send`, { empty: true }); toast('Sıradaki baskı yazıcıya gönderiliyor'); if (route() === 'kuyruk') pqRefresh(); }
+      catch (e) { fail(e); }
+    }
     await loadJobs(); S.titleFlash = dueJobs().length > 0; render();
   } catch (e) { fail(e); } finally { S.resBusy = false; }
 }
@@ -9893,6 +9917,33 @@ function updHTML() {
   return `<div class="upd"><span class="upd-ic">${icon('check')}</span><div class="upd-tx"><b>Sürüm ${esc(u.current || '?')}${u.check_error ? '' : ' · güncel'}</b><small class="muted">${u.check_error ? esc(u.check_error) : `Son kontrol ${fmtWhen(u.checked_at)}`}</small></div>
     <button class="btn btn-sm btn-ghost" data-act="upd-check">${icon('refresh')} Kontrol et</button></div>`;
 }
+// ---------- Bildirimler · WhatsApp (kendime): CallMeBot. Anahtar yalnız sunucuda; ekranda yalnız "kayıtlı" görünür.
+function waSetHTML() {
+  const w = S.wa; if (!w) return '';
+  const last = w.last ? (w.last.ok ? `<span class="tag tag-ok">Son mesaj gitti · ${fmtWhen(w.last.at)}</span>` : `<span class="tag tag-bad" title="${esc(w.last.error || '')}">Son mesaj gitmedi · ${fmtWhen(w.last.at)}</span>`) : '';
+  return `<section class="panel" id="wa-panel"><div class="panel-h"><h2>Bildirimler · WhatsApp (kendime)</h2>${w.on ? '<span class="tag tag-ok">Açık</span>' : '<span class="tag">Kapalı</span>'}${last}</div><div class="panel-b">
+    <p class="muted" style="margin:0 0 10px">Seçtiğin bildirimler kendi WhatsApp numarana gelir; panel kapalıyken de gider. Ücretsiz <b>CallMeBot</b> servisiyle çalışır (yalnız kişisel kullanım, yalnız kendi numarana). Aynı anda gelen bildirimler tek mesajda toplanır.</p>
+    <details class="wa-how"${w.key_set ? '' : ' open'}><summary>Anahtar nasıl alınır? (bir kez, 2 dakika)</summary><ol>
+      <li><a href="https://www.callmebot.com/blog/free-api-whatsapp-messages/" target="_blank" rel="noopener">callmebot.com'daki WhatsApp sayfasını</a> aç; orada yazan bot numarasını telefonunun rehberine ekle.</li>
+      <li>O numaraya WhatsApp'tan şu mesajı gönder: <code>I allow callmebot to send me messages</code></li>
+      <li>Birkaç dakika içinde gelen mesajdaki <b>APIKEY</b>'i aşağıya yaz. Gelmezse 24 saat sonra yeniden dene.</li></ol></details>
+    <div class="wa-f"><label class="field"><span>Telefon numaran</span><input class="input" id="wa-phone" inputmode="tel" autocomplete="tel" placeholder="+90 5xx xxx xx xx" value="${esc(w.phone || '')}"></label>
+      <label class="field"><span>API anahtarı</span><input class="input" id="wa-key" type="password" autocomplete="off" placeholder="${w.key_set ? '•••••• kayıtlı (değiştirmek için yaz)' : 'CallMeBot APIKEY'}"></label></div>
+    <div class="wa-eod"><div><b>Gün sonu özeti</b><small>Her gün bu saatte tek mesaj: bekleyen, ürünleri hazır ve ürünü eksik sipariş sayısı.</small>
+        ${w.eod_now ? `<div class="wa-prev"><span>Şu an:</span><b>${w.eod_now.total}</b> bekleyen · <b class="ok-text">${w.eod_now.ready}</b> hazır · <b class="${w.eod_now.missing ? 'bad-text' : ''}">${w.eod_now.missing}</b> eksik${w.eod_now.printing ? ` <small>(${w.eod_now.printing} tanesinin eksiği baskıda)</small>` : ''}</div>` : ''}</div>
+      <label class="field wa-time"><span>Saat</span><input class="input" id="wa-eod" type="time" value="${esc(w.eod || '20:00')}"></label>
+      <button class="btn" type="button" data-act="wa-eod-now" ${w.key_set && w.phone ? '' : 'disabled'}>Şimdi gönder</button></div>
+    <div class="field"><span>Hangi bildirimler gelsin?</span><div class="wa-kinds">${w.kind_list.map((k) => `<label class="wa-k"><input type="checkbox" value="${k.id}" ${w.kinds.includes(k.id) ? 'checked' : ''}><span><b>${esc(k.label)}</b><small>${esc(k.hint)}</small></span></label>`).join('')}</div></div>
+    <div class="wa-acts"><div class="seg" id="wa-on">${[['0', 'Kapalı'], ['1', 'Açık']].map(([v, l]) => `<button type="button" data-v="${v}" class="${(w.on ? '1' : '0') === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <button class="btn btn-primary" type="button" data-act="wa-save">Kaydet</button><button class="btn" type="button" data-act="wa-test" ${w.key_set && w.phone ? '' : 'disabled'}>Deneme mesajı gönder</button></div>
+    ${w.last && !w.last.ok ? `<p class="wa-err">${icon('alert')} ${esc(w.last.error || 'Mesaj gönderilemedi')}</p>` : ''}
+  </div></section>`;
+}
+async function waSave(extra) {
+  const b = { phone: $('#wa-phone')?.value || '', kinds: $$('.wa-kinds input:checked').map((x) => x.value), on: $('#wa-on .on')?.dataset.v === '1', eod: $('#wa-eod')?.value || '20:00', ...(extra || {}) };
+  const k = $('#wa-key')?.value.trim(); if (k) b.key = k;
+  try { S.wa = await api('PUT', '/api/wa', b); toast(S.wa.on ? 'WhatsApp bildirimleri açık' : 'Kaydedildi'); render(); } catch (e) { fail(e); }
+}
 function remoteSetHTML() {
   const a = S.authCfg; if (!a) return '';
   const dev = a.devices || [];
@@ -9971,7 +10022,7 @@ function setGroupsBind() {
   }));
 }
 PAGES.ayarlar = {
-  async load() { await loadCategories(); await loadSettings(); if ((S.settings.printers || []).some(hasLink)) await loadBambu(); S.archived = (await api('GET', '/api/products?archived=1')).filter((p) => p.archived); S.backups = await api('GET', '/api/backups').catch(() => null); S.gd = await api('GET', '/api/gdrive').catch(() => null); S.weekly = await api('GET', '/api/weekly').catch(() => null); S.labelCfg = await api('GET', '/api/label/settings').catch(() => null); S.version = await api('GET', '/api/version').catch(() => null); S.authCfg = await api('GET', '/api/auth/settings').catch(() => null); S.upd = await api('GET', '/api/update').catch(() => null); S.ha = await api('GET', '/api/ha').catch(() => null); S.hb = await api('GET', '/api/hb').catch(() => null); await loadDays(true); S.ruleDraft = null; },
+  async load() { await loadCategories(); await loadSettings(); if ((S.settings.printers || []).some(hasLink)) await loadBambu(); S.archived = (await api('GET', '/api/products?archived=1')).filter((p) => p.archived); S.backups = await api('GET', '/api/backups').catch(() => null); S.gd = await api('GET', '/api/gdrive').catch(() => null); S.weekly = await api('GET', '/api/weekly').catch(() => null); S.labelCfg = await api('GET', '/api/label/settings').catch(() => null); S.version = await api('GET', '/api/version').catch(() => null); S.wa = await api('GET', '/api/wa').catch(() => null); S.authCfg = await api('GET', '/api/auth/settings').catch(() => null); S.upd = await api('GET', '/api/update').catch(() => null); S.ha = await api('GET', '/api/ha').catch(() => null); S.hb = await api('GET', '/api/hb').catch(() => null); await loadDays(true); S.ruleDraft = null; },
   html() {
     const theme = localStorage.getItem('theme') || 'auto';
     const nsup = 'Notification' in window, secure = window.isSecureContext;
@@ -10063,6 +10114,7 @@ PAGES.ayarlar = {
         <div style="margin-top:16px"><label class="switch"><input type="checkbox" id="bp-skip" ${S.settings?.bp_marker_skip !== false ? 'checked' : ''}> Tabla işareti uyarısını geç (0500-8062)</label>
         <p class="side-note" style="margin:4px 0 0">Açıkken yazıcı plakadaki konum işaretini bulamayınca Panel uyarıyı geçer, baskı kendiliğinden devam eder; P2S / H2'de işaret algılama baskı gönderilirken kapatılır. Plakanın takılı olduğundan emin olun.</p></div></div></section>
 
+      ${waSetHTML()}
       ${remoteSetHTML()}
       ${hbSetHTML()}
       ${haSetHTML()}
@@ -10523,6 +10575,9 @@ const ACTIONS = {
   'stat-goto': (el) => { S.statMonth = el.dataset.m; render(); },
   'stat-cat': (el) => { S.statCat = el.dataset.v; render(); },
   'profit-save': saveProfitCfg,
+  'wa-save': () => waSave(),
+  'wa-eod-now': async (el) => { el.disabled = true; el.textContent = 'Gönderiliyor…'; try { S.wa = await api('POST', '/api/wa/eod'); toast('Gün sonu özeti gönderildi'); } catch (e) { fail(e); S.wa = await api('GET', '/api/wa').catch(() => S.wa); } render(); },
+  'wa-test': async (el) => { el.disabled = true; el.textContent = 'Gönderiliyor…'; try { S.wa = await api('POST', '/api/wa/test'); toast('Deneme mesajı gönderildi; birkaç saniye içinde WhatsApp\'ına gelir'); } catch (e) { fail(e); S.wa = await api('GET', '/api/wa').catch(() => S.wa); } render(); },
   'push-test': async () => { try { const r = await api('POST', '/api/push/test'); toast('Deneme bildirimi gönderildi; uygulama yüklü telefonlarda birkaç saniye içinde görünür'); } catch (e) { fail(e); } },
   'nf-filter': (el) => { S.nfFilter = el.dataset.v; renderNotifs(); },
   'nf-close': () => notifOpen(false),
@@ -13932,3 +13987,4 @@ ACTIONS['alarm-tog'] = (el) => { const n = el.dataset.n, a = alarmOf(n); if (a &
 // alarm varken sık, yokken seyrek bakılır; çalarken saat her saniye ilerler
 setInterval(() => { const any = AL.items.length; if (Date.now() - AL.at > (any ? 4000 : 20000)) alarmLoad(); else if (any) alarmDraw(); }, 1000);
 setTimeout(alarmLoad, 1500);
+document.addEventListener('click', (e) => { const b = e.target.closest('#wa-on button'); if (!b) return; $$('#wa-on button').forEach((x) => x.classList.toggle('on', x === b)); });

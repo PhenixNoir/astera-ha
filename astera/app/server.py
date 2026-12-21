@@ -46,6 +46,7 @@ else:
 import trendyol
 import bambu
 import alarm
+import wa
 import kuyruk
 import hata
 import notify
@@ -2661,6 +2662,79 @@ def api_pq_retry(req, qid):
     return _kq(kuyruk.retry, int(qid))
 
 
+# ---- Gün sonu özeti (WhatsApp'a kendime): bekleyen / ürünleri hazır / ürünü eksik sipariş sayısı.
+# Hesap Siparişler ekranıyla aynı: raf stoğu Yeni siparişlere en eskiden başlayarak sırayla dağıtılır; Hazırlanıyor'dakiler hazır sayılır.
+def eod_counts():
+    d = trendyol.orders(None, None, None)
+    pk = [p for p in d["packages"] if p.get("tab") in ("new", "picking")]
+    prods = {p["id"]: p for p in load_products()}
+    left, pleft = {}, {}
+    ready = missing = printing = 0
+    news = sorted([p for p in pk if p["tab"] == "new"], key=lambda p: (p.get("order_date") or 0, str(p.get("order_number"))))
+    for p in news:
+        need, res = {}, {}
+        for l in p["lines"]:
+            if l.get("status") in ("Cancelled", "UnSupplied") or not l.get("product_id"):
+                continue
+            pid = l["product_id"]
+            need[pid] = need.get(pid, 0) + (l.get("quantity") or 0)
+            if l.get("state") == "deducted":
+                res[pid] = res.get(pid, 0) + min(l.get("quantity") or 0, l["quantity"] if l.get("ded") is None else l["ded"])
+        miss = prn = 0
+        for pid, n in need.items():
+            pr = prods.get(pid)
+            if not pr:
+                continue
+            if pid not in left:
+                left[pid], pleft[pid] = max(0, pr.get("stock") or 0), max(0, pr.get("in_production") or 0)
+            want = n - res.get(pid, 0)
+            got = min(left[pid], max(0, want))
+            gp = min(pleft[pid], max(0, want - got))
+            left[pid] -= got
+            pleft[pid] -= gp
+            miss += max(0, want - got - gp)
+            prn += gp
+        if miss or prn:
+            missing += 1
+            if not miss:
+                printing += 1
+        else:
+            ready += 1
+    picking = sum(1 for p in pk if p["tab"] == "picking")
+    return {"total": len(pk), "ready": ready + picking, "missing": missing, "printing": printing, "new": len(news), "picking": picking}
+
+
+def eod_text(c=None):
+    c = c or eod_counts()
+    t = time.localtime()
+    ay = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"][t.tm_mon - 1]
+    return (f"🖨️ Astera · Gün sonu ({t.tm_mday} {ay})\n"
+            f"📦 Bekleyen sipariş: *{c['total']}*\n"
+            f"✅ Ürünleri hazır: *{c['ready']}*\n"
+            f"⚠️ Ürünü eksik: *{c['missing']}*" + (f" ({c['printing']} tanesinin eksiği baskıda)" if c["printing"] else ""))
+
+
+# ---- WhatsApp'a kendime mesaj (anahtar yalnız sunucuda)
+@route("GET", "/api/wa", lock=False)
+def api_wa(req):
+    return wa.public()
+
+
+@route("PUT", "/api/wa", lock=False)
+def api_wa_save(req):
+    return _kq(wa.save, req.json())
+
+
+@route("POST", "/api/wa/test", lock=False)
+def api_wa_test(req):
+    return _kq(wa.test)
+
+
+@route("POST", "/api/wa/eod", lock=False)
+def api_wa_eod(req):
+    return _kq(wa.send_eod, True)
+
+
 # ---- baskı alarmı (yalnız panelde çalar)
 @route("GET", "/api/alarms")
 def api_alarms(req):
@@ -4482,7 +4556,7 @@ def api_backup_settings(req):
     return yedek.listing()
 
 
-RESTORE_KEEP = ("backup_dir", "remote_pass", "gdrive_client_id", "gdrive_client_secret", "gdrive_refresh", "gdrive_email",
+RESTORE_KEEP = ("backup_dir", "remote_pass", "wa_api_key", "wa_phone", "wa_on", "gdrive_client_id", "gdrive_client_secret", "gdrive_refresh", "gdrive_email",
                 "gdrive_folder", "gdrive_up_folder", "gdrive_last")
 
 
@@ -6459,9 +6533,26 @@ def main():
     kuyruk.after_create = auto_assign_spools
     kuyruk.on_failed = _queue_job_failed
     threading.Thread(target=kuyruk.pauses_backfill, name="pauses", daemon=True).start()
+
+    # gün sonu özeti: panel açık olmasa da dakikada bir bakılır, saati gelince WhatsApp'a gider
+    def _eod_loop():
+        while True:
+            time.sleep(60)
+            try:
+                with DB_LOCK:
+                    wa.eod_tick()
+            except Exception as e:  # noqa
+                print("Gün sonu özeti:", e)
+    threading.Thread(target=_eod_loop, name="wa-eod", daemon=True).start()
     with DB_LOCK:
         notify.init(db, DB_LOCK, get_setting, set_setting, bambu)
         alarm.init(get_setting, set_setting, bambu)
+        wa.init(get_setting, set_setting, DB_LOCK, db)
+        notify.wa_fn = wa.enqueue
+        wa.eod_fn = lambda: eod_text()
+        wa.eod_counts_fn = eod_counts
+        alarm.on_ring = lambda name, a: wa.enqueue([(f"alarm:{name}", f"⏰ {name} baskıyı {'durdurdu / hata verdi' if 'FAIL' in (a.get('end_state') or '') else 'bitirdi'}",
+                                                     (a.get('file') or '') + " · alarm panelde çalıyor")])
         push.init(db, DB_LOCK, get_setting, set_setting)
         auth.init(db, DB_LOCK, get_setting, set_setting)
         db().commit()
