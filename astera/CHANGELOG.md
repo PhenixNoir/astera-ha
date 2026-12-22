@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.17.25
+- Trendyol mikroihracat (yurt dışı) siparişleri ayrı görünüyor: mor rozet ve ülke, listede ve Masa'da mor şerit, Masa'da menşe ülke uyarısı; pazaryeri süzgecinde "Trendyol · yurt içi" ve "Mikroihracat" seçenekleri.
+- Bas penceresi: adet değişince AMS renk panosu baştan çizilmiyor, pencere üstten sabit, +/− düğmeleri kaymıyor.
+- Baskı bitti penceresinde "sıradaki baskıyı başlat" kutusu pencereyi taşırmıyor.
+- Cam görünüm: üst menüdeki cam damla sekmeler arasında yeniden kayarak geçiyor.
+
 ## 1.17.24
 - **WhatsApp'a kendime mesaj:** Ayarlar → Bildirimler → "WhatsApp (kendime)". Ücretsiz CallMeBot servisiyle kendi numarana mesaj; anahtar yalnız sunucuda durur. Varsayılan olarak yalnız **gün sonu özeti**: her gün seçilen saatte bekleyen, ürünleri hazır ve ürünü eksik sipariş sayısı (Siparişler ekranıyla aynı hesap). Panel kapalıyken de sunucudan gider; "Şimdi gönder" ve "Deneme mesajı" düğmeleri var. İstenirse baskı, alarm, sipariş, müşteri bildirimleri de seçilebilir; aynı anda gelenler tek mesajda toplanır.
 - **Baskı bitti → sıradakini başlat:** Baskı bitti penceresinde, o yazıcıda kuyrukta bekleyen tabla varsa "Tabla temiz, sıradaki baskıyı başlat" seçeneği; işaretlenirse sonuç kaydedilince sıradaki tabla hemen yazıcıya gider.

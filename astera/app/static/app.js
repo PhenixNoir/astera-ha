@@ -6294,7 +6294,7 @@ function tyoBase(p) {
     if (f.cat === '__none' ? !ls.some((l) => !l.product_id) : !ls.some((l) => productById(l.product_id)?.category === f.cat)) return false;
   }
   if (f.pid && !ls.some((l) => l.product_id === f.pid)) return false;
-  if (f.ch && f.ch !== 'all' && (p.channel || 'ty') !== f.ch) return false;
+  if (f.ch && f.ch !== 'all' && chOf(p) !== f.ch) return false;
   if (q && ![p.order_number, p.customer, p.city, ...p.lines.flatMap((l) => [l.name, l.ty_name, l.barcode])].some((x) => (x || '').toLocaleLowerCase('tr').includes(q))) return false;
   if (TYO_ACTIVE.has(p.tab)) { const r = rangeOf(f.rA, f.from, f.to); if (r && !(p.order_date >= r[0] && p.order_date < r[1])) return false; }
   if (f.longShip && p.tab === 'shipped' && !(shipDays(p) >= SHIP_LONG)) return false;
@@ -6493,7 +6493,9 @@ function tyoPage(src = '') {
   const cats = catNames();
   // Sıkı düzen: 1. satır kaynak + sekmeler + yenile, 2. satır arama + filtreler (etiketler yalnız ekran okuyucuya)
   return `<div class="tyo-stick"><div class="toolbar tyo-tools">${src}<div class="seg tyo-tabs stc" role="tablist">${TYO_TABS.map(([k, l]) => `<button class="stc-${k}${t === k ? ' on' : ''}${counts[k] ? '' : ' zero'}" data-act="tyo-tab" data-v="${k}" role="tab">${l} <span class="faint">${counts[k]}</span>${k === 'cancelled' && retN() ? `<i class="ret-dot" title="${retN()} ürün için karar bekleniyor">${retN()}</i>` : ''}</button>`).join('')}</div>
-      ${d.packages.some((p) => p.channel === 'hb') || hbOn() ? `<div class="seg tyo-ch" role="group" aria-label="Pazaryeri">${[['all', 'Hepsi', ''], ['ty', 'Trendyol', TY_LOGO], ['hb', 'Hepsiburada', HB_LOGO]].map(([k, l, ic]) => `<button type="button" data-act="tyo-ch" data-v="${k}" class="${(f.ch || 'all') === k ? 'on' : ''}">${ic}<span>${l}</span><small>${d.packages.filter((p) => p.tab === t && (k === 'all' || (p.channel || 'ty') === k)).length}</small></button>`).join('')}</div>` : ''}
+      ${(() => { const hasHb = d.packages.some((p) => p.channel === 'hb') || hbOn(), hasMk = d.packages.some((p) => p.micro); if (!hasHb && !hasMk) return '';
+        const opts = [['all', 'Hepsi', ''], ['ty', hasMk ? 'Trendyol · yurt içi' : 'Trendyol', TY_LOGO], ...(hasMk ? [['mk', 'Mikroihracat', MK_ICON]] : []), ...(hasHb ? [['hb', 'Hepsiburada', HB_LOGO]] : [])];
+        return `<div class="seg tyo-ch" role="group" aria-label="Pazaryeri">${opts.map(([k, l, ic]) => `<button type="button" data-act="tyo-ch" data-v="${k}" class="${k === 'mk' ? 'mk ' : ''}${(f.ch || 'all') === k ? 'on' : ''}">${ic}<span>${l}</span><small>${d.packages.filter((p) => p.tab === t && (k === 'all' || chOf(p) === k)).length}</small></button>`).join('')}</div>`; })()}
       <span class="spacer"></span>
       <button type="button" class="tyo-fold${tyoCompact() ? ' closed' : ''}" data-act="tyo-fold" aria-expanded="${!tyoCompact()}" title="${tyoCompact() ? 'Arama ve filtreleri göster' : 'Arama ve filtreleri gizle'}">${icon('chevron-down')}<span>Filtreler</span>${tyoCompact() && tyoFilterCount() ? `<b>${tyoFilterCount()}</b>` : ''}</button>
       ${active ? `<button type="button" class="brm-btn${baremOn() ? ' on' : ''}" data-act="tyo-barem" aria-pressed="${baremOn()}" title="Sepeti kargo bareminin altında kalan siparişleri öne al">${icon('bolt')} Barem<span class="brm-long"> önceliği</span></button>` : ''}
@@ -6833,7 +6835,7 @@ function tyoRow(p, r) {
   // termin ısısı: kenar çizgisi son teslime 48 saatten çok varken yeşil, yaklaştıkça sarı → turuncu → kırmızı; son 2 saatte nabız atar
   const hl = dl && TYO_ACTIVE.has(p.tab) && p.tab !== 'shipped' ? (dl - nowS()) / 3600 : null;
   const heat = hl == null ? '' : ` heat${hl < 2 ? ' heat-hot' : ''}" style="--heat:hsl(${Math.round(Math.sqrt(clamp((hl - 1) / 47, 0, 1)) * 130)} 75% 46%)`;
-  return `<div class="tyo-row${p.channel === 'hb' ? ' ch-hb' : ' ch-ty'}${S.tyo.sel.has(p.package_id) ? ' sel' : ''}${cbCol ? '' : ' nocb'}${sh.state !== 'none' ? ` short-${sh.state}` : ''}${today ? ' due-today' : ''}${heat}" data-pkg="${esc(p.package_id)}">
+  return `<div class="tyo-row${p.channel === 'hb' ? ' ch-hb' : ' ch-ty'}${p.micro ? ' is-mk' : ''}${S.tyo.sel.has(p.package_id) ? ' sel' : ''}${cbCol ? '' : ' nocb'}${sh.state !== 'none' ? ` short-${sh.state}` : ''}${today ? ' due-today' : ''}${heat}" data-pkg="${esc(p.package_id)}">
     ${sel ? `<input type="checkbox" class="tyo-cb" data-tyo-sel="${esc(p.package_id)}" ${S.tyo.sel.has(p.package_id) ? 'checked' : ''} aria-label="Siparişi seç">` : cbCol ? '<span class="tyo-cb-sp"></span>' : ''}
     <details class="tyo" ${S.tyo.open.has(p.package_id) ? 'open' : ''} data-tyo-open="${esc(p.package_id)}">
       <summary>
@@ -7002,7 +7004,7 @@ const DRAWER_KINDS = {
       const dl = effDeadline(p.deadline), act = TYO_ACTIVE.has(p.tab) && p.tab !== 'shipped', today = act && dueToday(dl);
       const date = new Date(p.order_date).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
       const late = act && dl && dl < nowS(), tone = !act || !dl ? '' : late ? 'late' : today ? 'today' : 'ok';
-      return `<div class="drw-t" data-tone="${tone}" data-ch="${p.channel === 'hb' ? 'hb' : 'ty'}">${p.channel === 'hb' ? chBadge(p, true) : ''}<span class="drw-no">${esc(p.order_number)}</span>${act && dl ? (today && !late ? `<span class="drw-due"><b>Bugün</b>${dlChip(dl)}</span>` : dlChip(dl)) : ''}</div>
+      return `<div class="drw-t" data-tone="${tone}" data-ch="${p.channel === 'hb' ? 'hb' : 'ty'}">${mkBadge(p, true)}${p.channel === 'hb' ? chBadge0(p, true) : ''}<span class="drw-no">${esc(p.order_number)}</span>${act && dl ? (today && !late ? `<span class="drw-due"><b>Bugün</b>${dlChip(dl)}</span>` : dlChip(dl)) : ''}</div>
         <div class="drw-who">${p.customer ? `<button type="button" class="cu-name-btn" data-act="cust-open" data-key="" data-ty="${esc(p.order_number)}" title="Müşteri kartını aç">${esc(p.customer)} <span aria-hidden="true">›</span></button>` : '<b>—</b>'}<small>${esc(p.district ? `${p.district}, ` : '')}${esc(p.city || '')} · ${date}</small>
           <span class="drw-tags">${plusTags(p, true)}${orderRuleHits(p).map((h) => `<span class="rule-tag t-${h.tone}">${{ gift: '🎁', info: 'ℹ️', warn: '⚠️' }[h.tone] || '🎁'} ${esc(h.text)}</span>`).join('')}${isNear(p) ? `<span class="near-tag">${icon('pin')} Yakın · not ekle</span>` : ''}</span></div>`;
     },
@@ -9579,7 +9581,7 @@ async function openTyImport() {
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th>Sipariş</th><th>Trendyol ürünü</th><th>Eşleşen ürün</th><th class="num">Adet</th><th>Durum</th></tr></thead><tbody>
       ${TYO.map((l) => `<tr class="${l.known_state && l.known_state !== 'ignored' ? 'faint' : ''}">
         <td><input type="checkbox" class="tyo-cb" data-k="${esc(l.line_key)}" ${l.known_state === 'ignored' ? '' : l.known_state ? 'disabled' : 'checked'}></td>
-        <td>${esc(l.order_number)}<br><span class="faint" style="font-size:12px">${fmtWhen(Math.floor(l.order_date / 1000))}</span></td>
+        <td>${mkBadge(l)}${esc(l.order_number)}<br><span class="faint" style="font-size:12px">${fmtWhen(Math.floor(l.order_date / 1000))}</span></td>
         <td>${esc(l.product_name || '')}<br><span class="faint" style="font-size:12px">${esc(l.barcode || '')}</span></td>
         <td>${l.known_state === 'ignored' ? `<span class="tag tag-mute">Daha önce atlandı</span> ${esc(l.matched_name || '')}` : l.known_state ? '<span class="tag tag-mute">Zaten işlendi</span>' : l.matched_name ? esc(l.matched_name) : '<span class="tag tag-warn">Eşleşmedi</span>'}</td>
         <td class="num">${l.quantity}</td><td>${STATUS[l.ty_status] || esc(l.ty_status)}</td></tr>`).join('')}
@@ -9819,8 +9821,15 @@ const HB_LOGO = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" he
 const TY_LOGO = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#F27A1A"/><path d="M6.5 7.5h11M12 7.5v10" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg>';
 // satırda kısa etiket (TY / HB; yalnız Hepsiburada açıkken ya da listede HB siparişi varken), çekmecede logolu uzun hali
 const chMixed = () => hbOn() || (S.tyOrders?.packages || []).some((x) => x.channel === 'hb');
-const chBadge = (p, long) => (long ? (p.channel === 'hb' ? `<span class="ch-b hb" title="Hepsiburada siparişi">${HB_LOGO}Hepsiburada</span>` : `<span class="ch-b ty" title="Trendyol siparişi">${TY_LOGO}Trendyol</span>`)
+const chBadge = (p, long) => mkBadge(p, long) + chBadge0(p, long);
+const chBadge0 = (p, long) => (long ? (p.channel === 'hb' ? `<span class="ch-b hb" title="Hepsiburada siparişi">${HB_LOGO}Hepsiburada</span>` : `<span class="ch-b ty" title="Trendyol siparişi">${TY_LOGO}Trendyol</span>`)
   : p.channel === 'hb' ? '<span class="ch-p hb" title="Hepsiburada siparişi">HB</span>' : chMixed() ? '<span class="ch-p ty" title="Trendyol siparişi">TY</span>' : '');
+// Trendyol mikroihracat (yurt dışı) paketleri: ayrı rozet + ülke, pazaryeri süzgecinde ayrı seçenek
+const MK_C = { SA: 'Suudi Arabistan', AE: 'BAE', QA: 'Katar', KW: 'Kuveyt', OM: 'Umman', BH: 'Bahreyn', AZ: 'Azerbaycan', RO: 'Romanya', BG: 'Bulgaristan', GR: 'Yunanistan', UA: 'Ukrayna', MD: 'Moldova', RS: 'Sırbistan', DE: 'Almanya', NL: 'Hollanda', IQ: 'Irak', CZ: 'Çekya', SK: 'Slovakya', HU: 'Macaristan', PL: 'Polonya', HR: 'Hırvatistan', SI: 'Slovenya' };
+const mkName = (m) => (!m || m === '1' ? '' : MK_C[String(m).toUpperCase()] || m);
+const MK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3Z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
+const mkBadge = (p, long) => (p?.micro ? `<span class="ch-mk${long ? ' long' : ''}" title="Mikroihracat (yurt dışı) siparişi${mkName(p.micro) ? ` · ${esc(mkName(p.micro))}` : ''}">${MK_ICON}${long ? `Mikroihracat${mkName(p.micro) ? ` · ${esc(mkName(p.micro))}` : ''}` : (p.micro !== '1' ? esc(String(p.micro).toUpperCase().slice(0, 3)) : 'YD')}</span>` : '');
+const chOf = (p) => (p.micro ? 'mk' : p.channel || 'ty');
 const hbOn = () => !!S.settings?.hb_enabled;
 function hbSetHTML() {
   const h = S.hb; if (!h) return '';
@@ -10465,7 +10474,7 @@ const ACTIONS = {
   'print-product': (el) => (hasPlates(productById(+el.dataset.id)) ? openSend(+el.dataset.id) : openNewPrint(+el.dataset.id)),
   'pq-open': (el) => openSend(+el.dataset.id, el.dataset.q ? { qty: +el.dataset.q } : {}),
   'sd-pr': (el) => { const n = el.dataset.n; SD.sel.has(n) ? SD.sel.delete(n) : SD.sel.add(n); SD.plan = null; sdRedraw(); },
-  'sd-q': (el) => { SD.qty = clamp(SD.qty + +el.dataset.d, 1, 999); const i = $('#sd-qty'); if (i) i.value = SD.qty; SD.plan = null; $('#sd-plan').innerHTML = sdPlanHTML(); sdBtn(); sdPlan(); },
+  'sd-q': (el) => { SD.qty = clamp(SD.qty + +el.dataset.d, 1, 999); const i = $('#sd-qty'); if (i) i.value = SD.qty; SD.plan = null; sdPlanBusy(); sdBtn(); sdPlan(); },
   'sd-go': () => sdGo(),
   'sd-manual': () => { const pid = SD?.pid, q = SD?.qty; closeModal(true); SD = null; openNewPrint(pid).then(() => { const i = $('#np-qty'); if (i && q) { i.value = q; i.dispatchEvent(new Event('input', { bubbles: true })); } }); },
   'pl-up': (el) => { const i = $('#pl-file'); i.onchange = () => { const f = i.files[0]; i.value = ''; if (f) plUpload(el.dataset.m, +el.dataset.q, f); }; i.click(); },
@@ -11616,7 +11625,8 @@ function cmArt(printer) {
 function cmHTML(printer) {
   const c = CM[printer]; if (!c || !c.fil.length) return '';
   const trays = cmTrays(printer), miss = cmMissing(printer), known = cmKnown(printer), shared = cmShared(printer);
-  return `<div class="cm" data-cm="${esc(printer)}">
+  const sig = JSON.stringify([c.fil.map((f) => [f.slot, f.color, f.grams]), c.map, (c.pauses || []).map((p) => p.z), trays.map((t) => [t.tray, t.color, t.remain]), miss, shared]);
+  return `<div class="cm" data-cm="${esc(printer)}" data-sig="${esc(sig)}">
     <div class="cm-art">${cmArt(printer)}</div>
     <div class="cm-side"><div class="cm-lbl">Dosyadaki renkler <small>sürükleyip makaraya bırakın ya da dokunun · bir makaraya birden çok renk verilebilir</small></div>
       ${c.fil.map((f) => { const t = c.map[f.slot] != null ? trays.find((x) => x.tray === c.map[f.slot]) : null;
@@ -11827,6 +11837,14 @@ function sdPlanHTML() {
     ${pl.printers.map((b) => { const pr = SD.printers.find((x) => x.name === b.name); return `<div class="sd-pp"><div class="sd-pp-h"><b>${esc(b.name)}</b><span class="muted">${b.plates.length} tabla · ${fmtDur(b.minutes)}${b.queued_before ? ` · önce ${fmtDur(b.queued_before)} iş var` : ''}</span></div>
       <ol>${b.plates.map((x, k) => `<li><span class="q">${x.qty} adet</span><span class="muted">${minTxt(x.minutes)} · ${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}${(() => { const bd = (SD.plates || []).find((y) => y.id === x.plate_id)?.bed; const pp = (SD.plates || []).find((y) => y.id === x.plate_id); return (bd?.label ? `<em class="pl-bed ${bd.temp === 'soğuk' ? 'cold' : 'hot'}">${esc(bd.label)}</em>` : '') + pzChip(pp?.pauses); })()}${(S.onPr?.[b.name] || []).includes(x.plate_id) ? `<span class="tag tag-mute sd-onpr" title="Bu dosya yazıcının hafıza kartında var; yeniden yüklenmez">${icon('check')} yazıcıda</span>` : ''}<span class="tag ${k === 0 && pr?.free && !b.queued_before ? 'tag-ok' : 'tag-mute'}">${k === 0 && pr?.free && !b.queued_before ? 'hemen başlar' : 'sırada'}</span></li>`).join('')}</ol>${cmHTML(b.name)}</div>`; }).join('')}`;
 }
+// plan yeniden çizilirken renk panosu (AMS) değişmediyse olduğu gibi kalır; adet değişince pano baştan çizilmez
+function sdPlanBusy() { const el = $('#sd-plan'); if (!el) return; el.style.minHeight = el.offsetHeight + 'px'; if (el.querySelector('.sd-sum, .sd-pp')) el.classList.add('busy'); else el.innerHTML = sdPlanHTML(); }
+function sdPlanPaint() {
+  const el = $('#sd-plan'); if (!el) return;
+  const keep = new Map($$('#sd-plan .cm[data-cm]').map((n) => [n.dataset.cm, n]));
+  el.innerHTML = sdPlanHTML(); el.classList.remove('busy'); el.style.minHeight = '';
+  $$('#sd-plan .cm[data-cm]').forEach((n) => { const o = keep.get(n.dataset.cm); if (o && o.dataset.sig === n.dataset.sig) n.replaceWith(o); });
+}
 let sdT = 0;
 function sdPlan() {
   clearTimeout(sdT);
@@ -11839,7 +11857,7 @@ function sdPlan() {
         CM[b.name].pauses = (SD.plates || []).filter((y) => ids.has(y.id)).flatMap((y) => y.pauses || []).filter((x) => !seen.has(x.z) && seen.add(x.z)); });
     } }
     catch (e) { if (SD) SD.plan = { ok: false, error: e.message }; }
-    const el = $('#sd-plan'); if (el) el.innerHTML = sdPlanHTML(); sdBtn();
+    sdPlanPaint(); sdBtn();
   }, 150);
 }
 // Baskı seçenekleri (Bambu Studio'daki "Yazdır" penceresiyle aynı): son seçim bu cihazda hatırlanır
@@ -11879,7 +11897,7 @@ function sdBtn() {
 function sdRedraw() { const el = $('#sd-body'); if (!el) return; el.innerHTML = sdBody(); sdBindQty(); sdPlan(); }
 function sdBindQty() {
   const i = $('#sd-qty'); if (!i || i.dataset.b) return; i.dataset.b = '1';
-  i.addEventListener('input', () => { SD.qty = clamp(Math.round(+i.value || 1), 1, 999); SD.plan = null; $('#sd-plan').innerHTML = sdPlanHTML(); sdBtn(); sdPlan(); });
+  i.addEventListener('input', () => { SD.qty = clamp(Math.round(+i.value || 1), 1, 999); SD.plan = null; sdPlanBusy(); sdBtn(); sdPlan(); });
 }
 async function sdGo() {
   const b = $('#sd-go'); b.disabled = true;
@@ -13866,14 +13884,21 @@ const glassOn = () => document.documentElement.dataset.glass === '1';
   }).observe(mr, { childList: true, subtree: true });
 }
 // seçili sekmenin arkasında kayan cam damla (masaüstünde üst menü, telefonda alt dock)
+const GDROP_LAST = {};
 function glassDrop(box, sel) {
   if (!box) return;
   let d = box.querySelector(':scope > .g-drop');
   const a = box.querySelector(sel), row = getComputedStyle(box).flexDirection === 'row' || box.classList.contains('tabbar');
   if (!glassOn() || !a || !a.offsetWidth || !row) { d?.classList.remove('on'); return; }
-  if (!d) { d = document.createElement('span'); d.className = 'g-drop'; box.prepend(d); }
+  if (!d) {
+    // menü yeniden çizilince damla da yeniden doğuyor: son konumundan başlatıp yeni sekmeye kaydır (yoksa zıplıyordu)
+    d = document.createElement('span'); d.className = 'g-drop'; box.prepend(d);
+    const last = GDROP_LAST[box.id];
+    if (last) { d.style.transition = 'none'; Object.assign(d.style, last); d.classList.add('on'); void d.offsetWidth; d.style.transition = ''; }
+  }
   const moved = d.classList.contains('on') && d.style.left && d.style.left !== `${a.offsetLeft}px`;
   Object.assign(d.style, { left: `${a.offsetLeft}px`, top: `${a.offsetTop}px`, width: `${a.offsetWidth}px`, height: `${a.offsetHeight}px` });
+  if (box.id) GDROP_LAST[box.id] = { left: d.style.left, top: d.style.top, width: d.style.width, height: d.style.height };
   d.classList.add('on');
   if (moved && !REDUCED()) { d.classList.add('squish'); setTimeout(() => d.classList.remove('squish'), 200); }
 }

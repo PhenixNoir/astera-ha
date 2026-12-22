@@ -774,6 +774,7 @@ def pkg_info(pkg):
     city = (addr.get("city") if isinstance(addr, dict) else None) or None
     district = ((addr.get("district") or addr.get("countyName")) if isinstance(addr, dict) else None) or None
     cno = pkg.get("cargoTrackingNumber")
+    micro = pkg_micro(pkg, addr)
     # paketteki indirim etiketleri (ör. "Sepette %20 İndirim", Plus'a özel fiyat); Plus siparişini tanımak için saklanır
     disc = [{"n": str(d.get("displayName") or "")[:80], "a": _f(d.get("discountAmount"))} for d in (pkg.get("discountDisplays") or []) if isinstance(d, dict) and d.get("displayName")]
     cid = pkg.get("customerId")
@@ -785,7 +786,18 @@ def pkg_info(pkg):
             "city": city, "district": district, "deadline": pkg_deadline(pkg),
             "cargo_no": str(cno) if cno not in (None, "", 0) else None,
             "cargo_provider": pkg.get("cargoProviderName") or None,
-            "cargo_link": pkg.get("cargoTrackingLink") or None}
+            "cargo_link": pkg.get("cargoTrackingLink") or None, "micro": micro}
+
+
+def pkg_micro(pkg, addr=None):
+    """Mikroihracat paketi mi: Trendyol paketi "micro": true işaretiyle verir. Dönen değer ülke kodu (ör. SA, RO) ya da "1"."""
+    if not pkg.get("micro"):
+        return None
+    addr = addr if isinstance(addr, dict) else (pkg.get("shipmentAddress") or pkg.get("invoiceAddress") or {})
+    cc = ""
+    if isinstance(addr, dict):
+        cc = str(addr.get("countryCode") or addr.get("country") or "").strip()
+    return cc[:40] or "1"
 
 
 def _line_com(line):
@@ -807,10 +819,10 @@ def _store_details(pkg, line, key, info=None):
                      customer=COALESCE(?, customer), city=COALESCE(?, city), deadline=COALESCE(?, deadline),
                      line_id=COALESCE(?, line_id), cargo_no=COALESCE(?, cargo_no), cargo_provider=COALESCE(?, cargo_provider),
                      cargo_link=COALESCE(?, cargo_link), commission=COALESCE(?, commission), district=COALESCE(?, district),
-                     discounts=COALESCE(?, discounts), customer_id=COALESCE(?, customer_id), shipped_at=COALESCE(shipped_at, ?) WHERE line_key=?""",
+                     discounts=COALESCE(?, discounts), customer_id=COALESCE(?, customer_id), shipped_at=COALESCE(shipped_at, ?), micro=COALESCE(?, micro) WHERE line_key=?""",
                   (line_unit_revenue(line), info["pkg_total"], info["customer"], info["city"], info["deadline"],
                    str(lid) if lid else None, info.get("cargo_no"), info.get("cargo_provider"), info.get("cargo_link"),
-                   _line_com(line), info.get("district"), info.get("discounts"), info.get("customer_id"), info.get("shipped_at"), key))
+                   _line_com(line), info.get("district"), info.get("discounts"), info.get("customer_id"), info.get("shipped_at"), info.get("micro"), key))
 
 
 def _line_key(pkg, line):
@@ -853,7 +865,7 @@ def _open_lines():
                     "product_name": line.get("productName"), "quantity": line_qty(line),
                     "ty_status": status, "product_id": pid, "matched_name": names.get(pid),
                     "known_state": row["state"] if row else None, "known_ded": row["ded_qty"] if row else None,
-                    "deadline": pkg_deadline(pkg),
+                    "deadline": pkg_deadline(pkg), "micro": pkg_micro(pkg),
                 })
     out.sort(key=lambda x: x["order_date"], reverse=True)
     return out
@@ -1158,14 +1170,14 @@ def orders(month=None, start=None, end=None):
         g = pk.setdefault(k, {"package_id": r["package_id"], "order_number": r["order_number"], "order_date": r["order_date"], "channel": r.get("channel") or "ty",
                               "customer": r["customer"], "city": r["city"], "district": r["district"], "pkg_total": r["pkg_total"], "deadline": r["deadline"],
                               "packed_at": r["packed_at"], "cargo_no": r["cargo_no"], "cargo_provider": r["cargo_provider"],
-                              "cargo_link": r["cargo_link"], "label_at": r["label_at"], "shipped_at": r.get("shipped_at"), "hb_pkg": r.get("hb_pkg"),
+                              "cargo_link": r["cargo_link"], "label_at": r["label_at"], "shipped_at": r.get("shipped_at"), "hb_pkg": r.get("hb_pkg"), "micro": r.get("micro"),
                               "statuses": [], "lines": [], "discounts": None})
         if r.get("discounts") and not g["discounts"]:
             try:
                 g["discounts"] = json.loads(r["discounts"])
             except ValueError:
                 pass
-        for f in ("customer", "city", "district", "pkg_total", "deadline", "packed_at", "cargo_no", "cargo_provider", "cargo_link", "label_at", "shipped_at", "hb_pkg"):
+        for f in ("customer", "city", "district", "pkg_total", "deadline", "packed_at", "cargo_no", "cargo_provider", "cargo_link", "label_at", "shipped_at", "hb_pkg", "micro"):
             g[f] = g[f] or r.get(f)
         g["statuses"].append(r["ty_status"] or "")
         g["lines"].append({"line_key": r["line_key"], "product_id": r["product_id"], "name": r["matched_name"] or r["product_name"] or r["barcode"],
