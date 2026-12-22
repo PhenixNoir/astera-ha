@@ -14013,3 +14013,60 @@ ACTIONS['alarm-tog'] = (el) => { const n = el.dataset.n, a = alarmOf(n); if (a &
 setInterval(() => { const any = AL.items.length; if (Date.now() - AL.at > (any ? 4000 : 20000)) alarmLoad(); else if (any) alarmDraw(); }, 1000);
 setTimeout(alarmLoad, 1500);
 document.addEventListener('click', (e) => { const b = e.target.closest('#wa-on button'); if (!b) return; $$('#wa-on button').forEach((x) => x.classList.toggle('on', x === b)); });
+
+// ================================================================== telefon düzeni
+// Bölümler başlığa dokununca açılıp kapanır, araç çubuklarının az kullanılan düğmeleri "Seçenekler"in altına iner,
+// tablolar satır kartına döner. Sınıflar her genişlikte eklenir; görünüşü yalnız telefon stili değiştirir.
+const MF_SHUT = {   // telefonda kapalı gelen bölümler (başlığa göre)
+  baskilar: /^Makine çizelgesi/, plan: /^(Gece|Uygun makine yok|Filament ihtiyacı|Azalan)/, satis: /^Elle satış/,
+  istatistik: /^(?!Haftalık satış|Ürün satışları)/, kar: /^Giderler/, ayarlar: /./, makineler: /./,
+};
+const mfLoad = () => { try { return JSON.parse(localStorage.getItem('mFold') || '{}'); } catch { return {}; } };
+const mfSave = (k, v) => { try { const o = mfLoad(); o[k] = v; localStorage.setItem('mFold', JSON.stringify(o)); } catch { /* */ } };
+const TF_HIDE = [   // [araç çubuğu, gizlenecekler]
+  ['.toolbar:has(> .co-viewseg)', '.flt, .switch, .btn:not(.btn-primary)'], ['.toolbar:has(> #fsort)', '.chips, .seg, select, .btn:not(.btn-primary)'],
+  ['.toolbar.ptool', '.psort, .btn:not(.btn-primary)'],
+];
+const tfDirty = (tb) => [...tb.querySelectorAll('.tf-h')].some((x) => { const s = x.matches('select') ? x : x.querySelector('select'), c = x.querySelector('input[type=checkbox]');
+  return (s && s.selectedIndex > 0) || c?.checked || (x.matches('.chips, .seg') && x.querySelector('.on, [aria-pressed=true]') && !x.firstElementChild?.classList.contains('on')); });
+function mobLayout() {
+  const v = $('#view'); if (!v) return;
+  const r = route(), st = mfLoad();
+  v.querySelectorAll('section.panel:not(.mf) > .panel-h').forEach((h) => {
+    const p = h.parentElement, t = h.querySelector('h2'); if (!t || p.children.length < 2) return;
+    const k = `${r}:${t.textContent.replace(/[\d.,]+/g, '').trim().slice(0, 40)}`;
+    p.classList.add('mf'); p.dataset.mf = k;
+    const shut = k in st ? !st[k] : !!MF_SHUT[r]?.test(t.textContent.trim());
+    p.classList.toggle('mf-shut', shut);
+    h.insertAdjacentHTML('beforeend', `<button type="button" class="mf-c" aria-label="${esc(t.textContent.trim())} aç / kapat" aria-expanded="${!shut}">${icon('chevron-down')}</button>`);
+  });
+  for (const [sel, hide] of TF_HIDE) v.querySelectorAll(sel).forEach((tb) => {
+    if (tb.classList.contains('tf')) return;
+    const hs = [...tb.children].filter((c) => c.matches(hide)); if (!hs.length) return;
+    hs.forEach((c) => c.classList.add('tf-h')); tb.classList.add('tf'); tb.classList.toggle('tf-open', !!st[`tf:${r}`]);
+    hs[0].insertAdjacentHTML('beforebegin', `<button type="button" class="btn tf-b" aria-expanded="${!!st[`tf:${r}`]}">Seçenekler${tfDirty(tb) ? '<i title="Varsayılandan farklı seçim var"></i>' : ''}${icon('chevron-down')}</button>`);
+  });
+  v.querySelectorAll('table.tbl:not(.mt)').forEach((t) => {
+    const ths = [...(t.tHead?.rows[0]?.cells || [])]; if (ths.length < 3) return;
+    const lab = ths.map((h) => (h.childNodes[0]?.textContent || h.textContent).replace(/[↕↑↓▲▼]/g, '').trim()), ti = lab.findIndex((x) => x && x !== '#'); if (ti < 0) return;
+    const pi = lab.indexOf('Ürün') >= 0 ? lab.indexOf('Ürün') : ti;
+    ths.forEach((h) => { if (h.matches('[data-act], .ts, .sortable') || h.querySelector('[data-act]:not(input)')) { h.classList.add('mt-s'); t.classList.add('mt-sort'); } });
+    [...t.tBodies, t.tFoot].forEach((b) => b && [...b.rows].forEach((tr) => { let i = 0; [...tr.cells].forEach((c) => {
+      if (i === pi && c.colSpan === 1) c.classList.add('mt-t'); else if (lab[i] && c.colSpan === 1 && !/^(Sonuç|Durum|Tarih|Baskı tarihi|Makine|Sipariş|Tür|İşlem)$/.test(lab[i])) c.dataset.l = lab[i];
+      if (!c.children.length && /^[·–-]?$/.test(c.textContent.trim())) c.classList.add('mt-0');
+      i += c.colSpan; }); }));
+    t.classList.add('mt');
+  });
+  document.body.classList.toggle('m-nofab', !['', 'bugun', 'uretim', 'hazir', 'urunler', 'urun', 'baskilar', 'plan', 'kuyruk', 'yazicilar'].includes(r));
+}
+new MutationObserver(mobLayout).observe($('#view'), { childList: true, subtree: true });
+mobLayout();
+document.addEventListener('click', (e) => {
+  if (!MOB()) return;
+  const tf = e.target.closest?.('.tf-b');
+  if (tf) { const tb = tf.parentElement, on = tb.classList.toggle('tf-open'); tf.setAttribute('aria-expanded', on); mfSave(`tf:${route()}`, on ? 1 : 0); return; }
+  const h = e.target.closest?.('.panel.mf > .panel-h'); if (!h || (!e.target.closest('.mf-c') && e.target.closest('button, a, input, select, label, textarea, [data-act]') && h.contains(e.target.closest('button, a, input, select, label, textarea, [data-act]')))) return;
+  const p = h.parentElement, shut = p.classList.toggle('mf-shut'); h.querySelector('.mf-c')?.setAttribute('aria-expanded', !shut); mfSave(p.dataset.mf, shut ? 0 : 1);
+});
+// + düğmesi aşağı kaydırınca çekilir, yukarı kaydırınca döner
+{ let y0 = 0; addEventListener('scroll', () => { const y = scrollY; if (Math.abs(y - y0) < 8) return; document.body.classList.toggle('m-down', y > y0 && y > 80); y0 = y; }, { passive: true }); }

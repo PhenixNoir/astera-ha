@@ -1,5 +1,12 @@
 # Sürüm notları
 
+## 1.17.26
+- Telefon sürümü elden geçirildi: bölümler başlığa dokununca açılıp kapanıyor (Ayarlar, Giderler, Makine çizelgesi, istatistiklerin çoğu kapalı geliyor, son hali hatırlanıyor); az kullanılan düğmeler "Seçenekler" altında.
+- Telefonda tablolar satır kartı olarak görünüyor; uzun bildirimler, makara penceresi ve Masa'daki paket şeridi ekrana sığıyor.
+- iPhone'da kutuya dokununca sayfanın kendiliğinden yakınlaşması kapatıldı; pencereler görünen alana göre boylanıyor.
+- + düğmesi küçüldü, aşağı kaydırınca çekiliyor, gerekmeyen sayfalarda çıkmıyor.
+- Cam görünümde telefonda kaydırınca yazılar sekmelerin arkasından görünmüyor.
+
 ## 1.17.25
 - Trendyol mikroihracat (yurt dışı) siparişleri ayrı görünüyor: mor rozet ve ülke, listede ve Masa'da mor şerit, Masa'da menşe ülke uyarısı; pazaryeri süzgecinde "Trendyol · yurt içi" ve "Mikroihracat" seçenekleri.
 - Bas penceresi: adet değişince AMS renk panosu baştan çizilmiyor, pencere üstten sabit, +/− düğmeleri kaymıyor.
