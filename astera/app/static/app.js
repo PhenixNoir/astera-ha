@@ -616,20 +616,46 @@ function calmFor(root, keep, ms) {
   mo.observe(root, { childList: true, subtree: true });
   setTimeout(() => mo.disconnect(), ms);
 }
+// Daha önce açılmış sayfa beklemeden eldeki veriyle çizilir; yeni veri arkadan gelir, sayfa yalnız içerik değiştiyse tazelenir
+const SWR = { seen: new Set(), html: '', ok: new Set(['', 'bugun', 'siparisler', 'urunler', 'uretim', 'hazir', 'kuyruk', 'yazicilar', 'baskilar', 'plan', 'istatistik', 'kar', 'finans', 'filament', 'makineler', 'ambalaj', 'musteriler', 'buybox', 'termin', 'sorular', 'yorumlar', 'iadeler']) };
+async function renderCached(r, page) {
+  const key = location.hash, t0 = Date.now();
+  await render({ noload: true });
+  try { await page.load?.(); } catch (e) { fail(e); return; }
+  const wait = 420 - (Date.now() - t0); if (wait > 0) await new Promise((ok) => setTimeout(ok, wait));   // giriş hareketinin ortasına iş sokma
+  const go = () => {
+    if (location.hash !== key || route() !== r) return;
+    if (!liveIdle() || $('#modal-root').children.length) { setTimeout(go, 1500); return; }
+    if (page.html() !== SWR.html) render({ quiet: true, noload: true });
+  };
+  go();
+}
+// Uzun tablolar: ilk satırlar hemen, kalanı boş anlarda parça parça eklenir (yüzlerce satır tek karede yerleşmesin)
+function chunkRows() {
+  const idle = window.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 400 }) : (f) => setTimeout(f, 60);
+  $$('#view tbody').forEach((tb) => {
+    if (tb.rows.length <= 80) return;
+    const rest = [...tb.rows].slice(40); rest.forEach((x) => x.remove());
+    const add = () => { if (!tb.isConnected) return; tb.append(...rest.splice(0, 40)); tb.closest('table')?.classList.remove('mt'); if (rest.length) idle(add); };
+    setTimeout(() => idle(add), 350);
+  });
+}
 async function render(opts = {}) {
   const r = route();
   const page = PAGES[r] || PAGES[''];
+  if (!opts.noload && S.booted && S.lastRoute !== r && SWR.ok.has(r) && SWR.seen.has(location.hash)) return renderCached(r, page);
   const nav = NAV.find((n) => n.r === r);
   $('#page-title').textContent = page.title?.() || (r === 'ayarlar' ? 'Ayarlar' : (nav ? nav.title : 'Pano'));
   document.title = ($('#page-title').textContent) + ' · ' + appName();
   if (r === 'siparisler') { const qs = new URLSearchParams(location.hash.split('?')[1] || '').get('src'); if (qs === 'ty' || qs === 'custom') S.oSrc = qs; }
   document.documentElement.dataset.route = r || 'pano';
   renderNav();
-  if (!opts.noload) { try { await page.load?.(); } catch (e) { fail(e); } }
+  const key0 = location.hash;
+  if (!opts.noload) { try { await page.load?.(); SWR.seen.add(key0); } catch (e) { fail(e); } }
   if (route() !== r) return;
   if (page.title) { $('#page-title').textContent = page.title(); document.title = page.title() + ' · ' + appName(); }
   const isNav = S.lastRoute !== r, quiet = !!opts.quiet && !isNav;
-  const swap = () => { const keep = isNav ? null : fitAnchors(); $('#view').innerHTML = page.html(); page.after?.(); if (keep) fitRestore(keep); tick(); if (quiet) calmFor($('#view'), '.drop, .fresh, .is-new', 2500); else countUp($('#view')); setTimeout(placeHints, 500); };
+  const swap = () => { const keep = isNav ? null : fitAnchors(); $('#view').innerHTML = SWR.html = page.html(); page.after?.(); if (isNav) chunkRows(); if (keep) fitRestore(keep); tick(); if (quiet) calmFor($('#view'), '.drop, .fresh, .is-new', 2500); else countUp($('#view')); setTimeout(placeHints, 500); };
   S.lastRoute = r;
   document.documentElement.dataset.vt = isNav ? 'page' : 'update';
   // Sayfa geçişinde View Transition kullanılmaz: tarayıcı tüm sayfanın (yüzlerce ürün kartı) anlık görüntüsünü alırken
@@ -654,14 +680,16 @@ const REDUCED = () => window.matchMedia('(prefers-reduced-motion: reduce)').matc
 const FX = () => !REDUCED() && MOTION() === 'full';
 // Bilgisayarda uzun listeler ekran yüksekliğinde kendi içinde kayar; üstteki sekmeler ve arama yerinde kalır.
 // Telefonda iç içe kaydırma zor olduğundan liste normal akar, üst bar yapışır (CSS).
+const ROOTV = {};
+const rootVar = (k, v) => { if (ROOTV[k] === v) return; ROOTV[k] = v; document.documentElement.style.setProperty(k, v); };
 function fitBoxes() {
   const desk = window.matchMedia('(min-width: 761px)').matches, H = window.innerHeight;
   const tb = document.querySelector('.topbar'), bb = document.getElementById('bambu-events');
   const bbh = bb ? bb.offsetHeight : 0;
-  document.documentElement.style.setProperty('--bbh', `${bbh}px`);
+  rootVar('--bbh', `${bbh}px`);
   const sn = document.getElementById('subnav'), snh = sn && !sn.hidden ? sn.offsetHeight + 14 : 0;
   const tn = desk && document.documentElement.dataset.navl === 'top' ? (document.querySelector('.rail')?.offsetHeight || 0) : 0;
-  if (tb) { document.documentElement.style.setProperty('--tbh', `${tb.offsetHeight + bbh + snh + tn}px`); document.documentElement.style.setProperty('--tbh0', `${tb.offsetHeight}px`); }
+  if (tb) { rootVar('--tbh', `${tb.offsetHeight + bbh + snh + tn}px`); rootVar('--tbh0', `${tb.offsetHeight}px`); }
   const Z = ZF();
   $$('.fitbox').forEach((el) => {
     if (!desk) { el.style.maxHeight = ''; return; }
@@ -10140,6 +10168,7 @@ PAGES.ayarlar = {
         <div class="field"><span>Koyu tema tonu</span><div class="swatches" id="tone-pick">${THEME_TONES.map(([v, l, c]) => `<button type="button" class="tone-sw${themeOpt('tone') === v ? ' on' : ''}" data-v="${v}" style="--c1:${c[0]};--c2:${c[1]};--c3:${c[2]}"><i></i><span>${l}</span></button>`).join('')}</div></div>
         <div class="row">
           <div class="field"><span>Menü</span><div class="seg" id="navl-seg">${[['top', 'Üstte'], ['rail', 'Solda (ince şerit)']].map(([v, l]) => `<button data-v="${v}" class="${(document.documentElement.dataset.navl || 'top') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Bilgisayarda ana menünün yeri; telefonda menü her zaman altta.</small></div>
+          <div class="field"><span>Kare hızı göstergesi <span class="faint">(bu cihaz)</span></span><div class="seg" id="fps-seg">${[['0', 'Kapalı'], ['1', 'Açık']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('fps') || '0') === v ? 'on' : ''}" type="button">${l}</button>`).join('')}</div><small class="faint">Köşede saniyedeki kare sayısını ve en uzun kareyi gösterir. Denemeyi bitirince kapatın.</small></div>
           <div class="field"><span>Cam görünüm <span class="faint">(bu cihaz)</span></span><div class="seg" id="glass-seg">${[['0', 'Kapalı'], ['1', 'Açık']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('glass') || '0') === v ? 'on' : ''}" type="button">${l}</button>`).join('')}</div><small class="faint">Buzlu cam yüzeyler, yavaş akan renkli zemin, yaylı geçişler. Eski bilgisayarda yavaşlarsa kapat; sade modda kendiliğinden kapalıdır.</small></div>
           <div class="field"><span>Sade mod <span class="faint">(bu cihaz)</span></span><div class="seg" id="sade-seg">${[['0', 'Tam panel'], ['1', 'Sade']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('sade') || '0') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Sade: açılışta büyük düğmeli ekran (Paketle, Bas, Tabla boşaltıldı, yazıcılar).</small></div>
           <div class="field"><span>Sipariş ekranı <span class="faint">(bu cihaz)</span></span><div class="seg" id="ordold-seg">${[['0', 'Paketleme masası'], ['1', 'Eski sipariş ekranı']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('ordOld') || '0') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Eski: Siparişler → Trendyol her zaman eski liste görünümünde açılır; Masa/Liste düğmesi görünmez. Yalnız bu bilgisayarı etkiler.</small></div>
@@ -10204,6 +10233,7 @@ PAGES.ayarlar = {
     $('#theme-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('theme', b.dataset.v); themeSwitch(e, applyTheme); $$('#theme-seg button').forEach((x) => x.classList.toggle('on', x === b)); };
     $('#tone-pick').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('tone', b.dataset.v); themeSwitch(e, applyTheme); $$('#tone-pick button').forEach((x) => x.classList.toggle('on', x === b)); if (!document.documentElement.dataset.theme && !matchMedia('(prefers-color-scheme: dark)').matches) toast('Ton koyu modda görünür'); };
     $('#navl-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('navl', b.dataset.v); } catch { /* */ } document.documentElement.dataset.navl = b.dataset.v; $$('#navl-seg button').forEach((x) => x.classList.toggle('on', x === b)); fitBoxes(); };
+    $('#fps-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('fps', b.dataset.v); } catch { /* */ } $$('#fps-seg button').forEach((x) => x.classList.toggle('on', x === b)); fpsApply(); };
     $('#glass-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('glass', b.dataset.v); } catch { /* */ } $$('#glass-seg button').forEach((x) => x.classList.toggle('on', x === b)); glassApply(); toast(b.dataset.v === '1' ? 'Cam görünüm açıldı (bu cihaz)' : 'Cam görünüm kapatıldı'); };
     $('#sade-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; dzSadeSet(b.dataset.v === '1'); };
     $('#ordold-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('ordOld', b.dataset.v); } catch { /* */ } $$('#ordold-seg button').forEach((x) => x.classList.toggle('on', x === b)); toast(b.dataset.v === '1' ? 'Bu bilgisayarda eski sipariş ekranı açık' : 'Bu bilgisayarda paketleme masası açık'); };
@@ -13890,18 +13920,17 @@ function glassDrop(box, sel) {
   let d = box.querySelector(':scope > .g-drop');
   const a = box.querySelector(sel), row = getComputedStyle(box).flexDirection === 'row' || box.classList.contains('tabbar');
   if (!glassOn() || !a || !a.offsetWidth || !row) { d?.classList.remove('on'); return; }
-  if (!d) {
-    // menü yeniden çizilince damla da yeniden doğuyor: son konumundan başlatıp yeni sekmeye kaydır (yoksa zıplıyordu)
-    d = document.createElement('span'); d.className = 'g-drop'; box.prepend(d);
-    const last = GDROP_LAST[box.id];
-    if (last) { d.style.transition = 'none'; Object.assign(d.style, last); d.classList.add('on'); void d.offsetWidth; d.style.transition = ''; }
-  }
-  const moved = d.classList.contains('on') && d.style.left && d.style.left !== `${a.offsetLeft}px`;
-  Object.assign(d.style, { left: `${a.offsetLeft}px`, top: `${a.offsetTop}px`, width: `${a.offsetWidth}px`, height: `${a.offsetHeight}px` });
-  if (box.id) GDROP_LAST[box.id] = { left: d.style.left, top: d.style.top, width: d.style.width, height: d.style.height };
-  d.classList.add('on');
-  if (moved && !REDUCED()) { d.classList.add('squish'); setTimeout(() => d.classList.remove('squish'), 200); }
+  const x = a.offsetLeft, y = a.offsetTop, w = a.offsetWidth, h = a.offsetHeight, last = GDROP_LAST[box.id];
+  if (!d) { d = document.createElement('span'); d.className = 'g-drop'; box.prepend(d); }   // menü yeniden çizilince damla da yeniden doğar
+  else if (last && last.x === x && last.y === y && last.w === w && last.h === h && d.classList.contains('on')) return;
+  // yeni yerine hemen oturur, eski yerinden kayması yalnız transform ile oynar (her karede yerleşim hesabı yok)
+  const from = last && !REDUCED() && (last.x !== x || last.y !== y) ? d.classList.contains('on') && d._an?.playState === 'running' ? dropNow(d, box) : last : null;
+  Object.assign(d.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+  d._an?.cancel(); d.classList.add('on'); GDROP_LAST[box.id] = { x, y, w, h };
+  if (from) d._an = d.animate([{ transform: `translate(${from.x - x}px, ${from.y - y}px) scale(${from.w / w}, ${from.h / h})` }, { transform: 'none' }],
+    { duration: 500, easing: getComputedStyle(document.documentElement).getPropertyValue('--g-spring').trim() || 'cubic-bezier(.3,1.3,.5,1)' });
 }
+const dropNow = (d, box) => { const r = d.getBoundingClientRect(), b = box.getBoundingClientRect(); return { x: r.left - b.left + box.scrollLeft - box.clientLeft, y: r.top - b.top - box.clientTop, w: r.width, h: r.height }; };
 function glassDrops() { glassDrop($('#nav'), '.nav-g.active'); glassDrop($('#tabbar'), 'a.active'); }
 {
   const mo = new MutationObserver((ms) => { if (ms.some((m) => !m.target.classList?.contains('g-drop'))) requestAnimationFrame(glassDrops); });
@@ -14070,3 +14099,16 @@ document.addEventListener('click', (e) => {
 });
 // + düğmesi aşağı kaydırınca çekilir, yukarı kaydırınca döner
 { let y0 = 0; addEventListener('scroll', () => { const y = scrollY; if (Math.abs(y - y0) < 8) return; document.body.classList.toggle('m-down', y > y0 && y > 80); y0 = y; }, { passive: true }); }
+
+// ---------- Kare hızı göstergesi (Ayarlar → Tema ve görünüm). Kapalıyken hiçbir iş yapmaz.
+const FPS = { raf: 0, el: null };
+function fpsApply() {
+  let on = false; try { on = localStorage.getItem('fps') === '1'; } catch { /* */ }
+  if (!on) { cancelAnimationFrame(FPS.raf); FPS.raf = 0; FPS.el?.remove(); FPS.el = null; return; }
+  if (FPS.raf) return;
+  FPS.el = document.createElement('div'); FPS.el.id = 'fps'; FPS.el.setAttribute('aria-hidden', 'true'); document.body.append(FPS.el);
+  let n = 0, worst = 0, last = performance.now(), t0 = last;
+  const f = (t) => { n++; worst = Math.max(worst, t - last); last = t; if (t - t0 >= 500) { FPS.el.textContent = `${Math.round(n * 1000 / (t - t0))} FPS · en uzun ${worst.toFixed(1)} ms`; n = 0; worst = 0; t0 = t; } FPS.raf = requestAnimationFrame(f); };
+  FPS.raf = requestAnimationFrame(f);
+}
+fpsApply();

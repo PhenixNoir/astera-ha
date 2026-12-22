@@ -1,5 +1,12 @@
 # Sürüm notları
 
+## 1.17.27
+- Akıcılık: durmadan yanıp sönen süsler artık sayfayı her karede yeniden hesaplatmıyor; panel boştayken neredeyse hiç iş yapmıyor, kaydırma hafifledi.
+- Daha önce açılan sayfalar sunucuyu beklemeden geliyor, güncel veri arkadan yükleniyor.
+- Uzun tablolar parça parça ekleniyor; üst menüdeki cam damla ekran kartında kayıyor.
+- Cam görünümde pencerelerin arkası artık bulanık değil, neredeyse opak. Listelerdeki "gecikti" rozetleri yanıp sönmüyor.
+- Ayarlar → Genel → Tema ve görünüm: Kare hızı göstergesi (bu cihaz).
+
 ## 1.17.26
 - Telefon sürümü elden geçirildi: bölümler başlığa dokununca açılıp kapanıyor (Ayarlar, Giderler, Makine çizelgesi, istatistiklerin çoğu kapalı geliyor, son hali hatırlanıyor); az kullanılan düğmeler "Seçenekler" altında.
 - Telefonda tablolar satır kartı olarak görünüyor; uzun bildirimler, makara penceresi ve Masa'daki paket şeridi ekrana sığıyor.

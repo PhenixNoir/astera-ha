@@ -6583,7 +6583,7 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
 [data-glass="1"].g-scrolled .topbar { background: color-mix(in srgb, var(--plate) 30%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
 @media (max-width: 760px) { [data-glass="1"] .topbar { margin-inline: -16px; padding-inline: 16px; } [data-glass="1"] #toasts { bottom: calc(96px + env(safe-area-inset-bottom)); } }
 /* pencereler: içinde çalışıldığı için daha az saydam; arkası karartılıp bulanır */
-[data-glass="1"] .modal { background: color-mix(in srgb, var(--sheet-o) 84%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+[data-glass="1"] .modal { background: color-mix(in srgb, var(--sheet-o) 96%, transparent); }
 [data-glass="1"] .modal-back { background: color-mix(in srgb, #05070a 40%, transparent); }
 [data-glass="1"] .drw { background: color-mix(in srgb, var(--sheet-o) 70%, transparent); }
 
@@ -6600,9 +6600,8 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
 }
 [data-glass="1"] .g-drop { position: absolute; z-index: 0; border-radius: 99px; pointer-events: none; opacity: 0;
   background: color-mix(in srgb, var(--ink) 13%, transparent); box-shadow: inset 0 1px 0 var(--g-hi), inset 0 -1px 0 rgba(0, 0, 0, .12), 0 6px 16px -10px rgba(0, 0, 0, .5);
-  transition: left .5s var(--g-spring), top .5s var(--g-spring), width .5s var(--g-spring), height .5s var(--g-spring), opacity .25s, transform .25s; }
+  transform-origin: 0 0; transition: opacity .25s; }
 [data-glass="1"] .g-drop.on { opacity: 1; }
-[data-glass="1"] .g-drop.squish { transform: scale(1.08, .84); }
 
 /* telefon: alt dock */
 @media (max-width: 760px) {
@@ -6854,3 +6853,51 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
   .adv-nav { grid-template-columns: minmax(0, 1fr); } .adv-nav li { flex-wrap: wrap; gap: 4px 8px; }
   .settings-grid .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 }
+
+/* ================================================================== AKICILIK (180 Hz)
+   Kural: durmadan süren hiçbir süs gölge, zemin ya da konum oynatmaz; yalnız opacity / transform (ekran kartı yürütür).
+   Aynı adlı @keyframes'in sonuncusu geçerlidir: aşağıdakiler eski, her karede boyama yaptıran tanımların yerine geçer. */
+@keyframes due-ring { 50% { opacity: .62; } }
+@keyframes ring { 50% { opacity: .62; } }
+@keyframes nf-glow { 50% { opacity: .62; } }
+@keyframes nf-blink { 50% { opacity: .62; } }
+@keyframes nf-blink-b { 50% { opacity: .62; } }
+@keyframes pb-heatup { 50% { opacity: .62; } }
+@keyframes hc-glow { 50% { opacity: .62; } }
+@keyframes no-beat { 50% { opacity: .62; } }
+@keyframes no-beat2 { 50% { opacity: .62; } }
+@keyframes st-pulse { 50% { opacity: .62; } }
+@keyframes haPing { 50% { opacity: .62; } }
+@keyframes shipRing { 50% { opacity: .62; } }
+@keyframes atWarn { 50% { opacity: .62; } }
+@keyframes dzPulse { 50% { opacity: .62; } }
+@keyframes dzBreathe { 50% { opacity: .62; } }
+@keyframes ms-glow { 50% { opacity: .62; } }
+@keyframes hl-pulse { 50% { opacity: .62; } }
+@keyframes paLamp { 50% { opacity: .62; } }
+@keyframes ptBreathe { 50% { opacity: .62; } }
+@keyframes oc-pulse { 50% { opacity: .62; } }
+@keyframes brm-pulse { 50% { opacity: .62; } }
+@keyframes hs-pulse { 50% { opacity: .62; } }
+@keyframes gd-pulse { 50% { opacity: .62; } }
+@keyframes tl-unk-pulse { 50% { opacity: .62; } }
+@keyframes dzShine { 50% { opacity: .62; } }
+@keyframes pb-slow { 50% { opacity: .25; } }
+@keyframes tl-unk-move { to { opacity: 1; } }
+@keyframes sweep { from { left: 0; transform: translateX(6cqw); } to { left: 0; transform: translateX(calc(94cqw - 12px)); } }
+.stack .nozzle { container-type: inline-size; }
+@keyframes ip-sweep { from { left: 0; transform: none; } to { left: 0; transform: translateX(9px); } }
+/* listelerde onlarca rozet aynı anda yanıp sönmesin: renk zaten uyarıyor */
+.ms-ql .dl-late, .tyo-row .dl-late, .dz-lanes-w .dl-late, .fitbox .dl-late, .oc-out, .pk-card.out .pk-ic { animation: none; }
+/* boş sayfa çizimleri SVG içinde oynar (ana iş parçacığı): üç tur oynayıp dinlenir */
+.empty-art * { animation-iteration-count: 3 !important; }
+.hc.up svg .w { animation: none; }
+/* doluluk çubukları: saniyede bir ilerler, araya her karede yerleşim sokmaz */
+.stack .nozzle, .prog i, .at-bed i, .pq-bar i, .dz-bar { transition: none; }
+/* ekran dışındaki satır ve kartlar çizilmez */
+.ms-qi { content-visibility: auto; contain-intrinsic-size: auto 84px; }
+/* yalnız ilk ekrandakiler hareketle gelir */
+.ms-qi:nth-child(n+10), .oc-item:nth-child(n+10), .cl-card:nth-child(n+16), .q-card:nth-child(n+16) { animation: none; }
+tbody tr:nth-child(n+14) .kt-bar, .kt-tbl tbody tr:nth-child(n+14) { animation: none; }
+#fps { position: fixed; right: 10px; bottom: 10px; z-index: 900; padding: 5px 10px; border-radius: 8px; background: #101418; color: #9dff8a; font: 700 12px/1.4 ui-monospace, Consolas, monospace; pointer-events: none; contain: strict; width: 210px; height: 27px; }
+@media (max-width: 760px) { #fps { bottom: calc(100px + env(safe-area-inset-bottom)); } }
