@@ -46,6 +46,7 @@ else:
 import trendyol
 import bambu
 import alarm
+import profil
 import wa
 import kuyruk
 import hata
@@ -490,6 +491,8 @@ def init_db():
         asama.migrate(db())
         asama.normalize_all()
         isler.init(db)
+        profil.init(db)
+        profil.migrate(db())
         canli.init(db, DB_LOCK)
         _indexes()
         isler.migrate(db())
@@ -5998,6 +6001,81 @@ def api_ty_ignore(req, key):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- profiller
+
+def _prof_try(fn, *a):
+    """Günlük tutulamazsa asıl işlem yine başarılı sayılır."""
+    try:
+        with DB_LOCK:
+            try:
+                r = fn(*a)
+                db().commit()
+                return r
+            except Exception:
+                db().rollback()
+                raise
+    except Exception:  # noqa
+        traceback.print_exc()
+        return None
+
+
+def _prof(fn, *a):
+    try:
+        return fn(*a)
+    except LookupError as e:
+        raise ApiError(str(e), 404)
+    except ValueError as e:
+        raise ApiError(str(e))
+
+
+@route("GET", "/api/profiles")
+def api_profiles(req):
+    return profil.listing()
+
+
+@route("POST", "/api/profiles")
+def api_profile_add(req):
+    return {"id": _prof(profil.save, req.json()), **profil.listing()}
+
+
+@route("GET", "/api/profiles/stats")
+def api_profile_stats(req):
+    return profil.stats(req.query.get("period"))
+
+
+@route("GET", "/api/profiles/log")
+def api_profile_log(req):
+    return _prof(profil.log, req.query)
+
+
+@route("PUT", "/api/profiles/log/{lid}")
+def api_profile_log_assign(req, lid):
+    _prof(profil.assign, lid, req.json().get("profile_id"))
+    return {"ok": True}
+
+
+@route("GET", "/api/profiles/{pid}/prefs")
+def api_profile_prefs(req, pid):
+    return _prof(profil.prefs, pid, req.query.get("dev"))
+
+
+@route("PUT", "/api/profiles/{pid}/prefs")
+def api_profile_prefs_save(req, pid):
+    return _prof(profil.prefs_patch, pid, req.query.get("dev"), req.json())
+
+
+@route("PUT", "/api/profiles/{pid}")
+def api_profile_save(req, pid):
+    _prof(profil.save, req.json(), pid)
+    return profil.listing()
+
+
+@route("DELETE", "/api/profiles/{pid}")
+def api_profile_del(req, pid):
+    _prof(profil.delete, pid)
+    return profil.listing()
+
+
 # ---------------------------------------------------------------- HTTP server
 
 class Req:
@@ -6108,7 +6186,10 @@ class Handler(BaseHTTPRequestHandler):
             mt = rx.match(u.path)
             if mt:
                 req = Req(self, query)
+                hooked, pre = fn.__name__ in profil.HOOKED, None
                 try:
+                    if hooked:   # kim yaptı günlüğü: işlemden önceki hâl
+                        pre = _prof_try(profil.before, fn.__name__, req, mt.groupdict())
                     if fn in NOLOCK:
                         res = fn(req, **mt.groupdict())
                     else:
@@ -6119,6 +6200,8 @@ class Handler(BaseHTTPRequestHandler):
                             except Exception:
                                 db().rollback()
                                 raise
+                    if hooked:
+                        _prof_try(profil.hook, fn.__name__, req, mt.groupdict(), res, pre)
                     self._send(200, res, extra=req.out_headers or None)
                 except (ConnectionError, TimeoutError):
                     self.close_connection = True

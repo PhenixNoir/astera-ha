@@ -174,6 +174,10 @@ def end():
     key_col = {"ty_lines": "line_key"}
     for tbl, key in rows:
         c.execute(f"DELETE FROM {tbl} WHERE {key_col.get(tbl, 'id')}=?", (key,))
+    try:
+        c.execute("DELETE FROM profile_log WHERE ref LIKE 'DEMOP%'")
+    except Exception:  # noqa
+        pass
     c.execute("DELETE FROM demo_rows")
     prev = _get("demo_prev_printers", None)
     if prev is not None:

@@ -6901,3 +6901,34 @@ body.dz-drag-on, body.dz-drag-on * { cursor: grabbing !important; user-select: n
 tbody tr:nth-child(n+14) .kt-bar, .kt-tbl tbody tr:nth-child(n+14) { animation: none; }
 #fps { position: fixed; right: 10px; bottom: 10px; z-index: 900; padding: 5px 10px; border-radius: 8px; background: #101418; color: #9dff8a; font: 700 12px/1.4 ui-monospace, Consolas, monospace; pointer-events: none; contain: strict; width: 210px; height: 27px; }
 @media (max-width: 760px) { #fps { bottom: calc(100px + env(safe-area-inset-bottom)); } }
+
+/* ================================================================== PROFİLLER */
+.prof-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 3px 12px 3px 4px; border: 1px solid var(--line); border-radius: 99px; background: var(--sheet); cursor: pointer; flex: none; }
+.prof-btn:hover { border-color: var(--ink-3); } .prof-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pf-av { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--pc); color: #fff; font: 700 15px/1 var(--ui); vertical-align: middle; }
+.pf-av svg { width: 58%; height: 58%; } .pf-av.lg { width: 48px; height: 48px; font-size: 21px; } .pf-av.xs { width: 20px; height: 20px; font-size: 11px; margin-right: 5px; }
+.pf-n { display: grid; line-height: 1.15; } .pf-n b { font-size: 13.5px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pf-n small { font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+#pf-pop { position: fixed; z-index: 120; width: 310px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 90px); overflow-y: auto; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--sheet-o); box-shadow: 0 18px 50px -12px rgba(0, 0, 0, .4); transform-origin: 100% 0; animation: pf-in .18s cubic-bezier(.2,.8,.2,1); }
+@keyframes pf-in { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
+.pf-me { display: flex; align-items: center; gap: 12px; } .pf-me > div { flex: 1; min-width: 0; display: grid; } .pf-me b { font-size: 17px; } .pf-me small { color: var(--ink-2); }
+.pf-3 { display: grid; grid-template-columns: repeat(3, 1fr); margin: 12px 0 4px; border-block: 1px solid var(--line-2); } .pf-3 span { display: grid; padding: 9px 4px; text-align: center; font-size: 12px; color: var(--ink-2); } .pf-3 b { font-size: 21px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.pf-none { margin: 0 0 8px; color: var(--ink-2); font-size: 14px; }
+.pf-l, .pf-a { display: grid; padding-top: 8px; } .pf-l > small { padding: 4px 8px; color: var(--ink-3); font-size: 12px; } .pf-a { margin-top: 8px; border-top: 1px solid var(--line-2); }
+.pf-l button, .pf-a > * { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 5px 8px; border-radius: 10px; cursor: pointer; font-size: 14.5px; }
+.pf-l button b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pf-l button small { color: var(--ink-2); font-size: 12.5px; }
+.pf-l button:hover, .pf-a > *:hover { background: var(--sheet-2o); } .pf-l button:focus-visible, .pf-a > *:focus-visible { outline: 2px solid var(--focus); } .pf-a svg { width: 18px; height: 18px; color: var(--ink-2); }
+.pf-cs { display: flex; flex-wrap: wrap; gap: 10px; } .pf-cs button { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--pc); cursor: pointer; } .pf-cs button.on { box-shadow: 0 0 0 3px var(--sheet-o), 0 0 0 5px var(--pc); }
+.pf-ask { display: flex; flex-wrap: wrap; gap: 10px; } .pf-ask button { all: unset; box-sizing: border-box; display: grid; justify-items: center; gap: 8px; flex: 1 1 110px; padding: 18px 10px; border: 1px solid var(--line); border-radius: var(--r-l); cursor: pointer; } .pf-ask button:hover { border-color: var(--ink-3); } .pf-ask button:focus-visible { outline: 2px solid var(--focus); }
+.pf-tb { margin-bottom: 14px; } .pf-tb .chip .pf-av { margin: 0 6px 0 -4px; } .pf-sum { margin-bottom: 16px; } #view .panel + .panel { margin-top: 16px; }
+.pf-r { border-bottom: 1px solid var(--line-2); } .pf-r:last-child { border-bottom: 0; }
+.pf-rb { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 170px minmax(90px, 1fr) minmax(0, auto) 120px; align-items: center; gap: 16px; width: 100%; padding: 10px 6px; cursor: pointer; border-radius: 8px; }
+.pf-rb:hover { background: var(--sheet-2); } .pf-rb[disabled] { opacity: .5; cursor: default; background: none; } .pf-rb:focus-visible { outline: 2px solid var(--focus); }
+.pf-d { display: grid; } .pf-d small { color: var(--ink-2); font-size: 12.5px; } .pf-bar { display: flex; gap: 2px; height: 12px; } .pf-bar i { background: var(--pc); border-radius: 3px; min-width: 3px; }
+.pf-by { display: flex; flex-wrap: wrap; gap: 4px 14px; } .pf-by em { font-style: normal; font-size: 13px; color: var(--ink-2); white-space: nowrap; } .pf-by em b { color: var(--ink); }
+.pf-t { text-align: right; font-size: 13px; color: var(--ink-2); } .pf-t b { font-size: 19px; color: var(--ink); font-variant-numeric: tabular-nums; } .pf-t small { display: block; }
+.pf-det { padding: 2px 6px 12px; } .pf-o { display: grid; grid-template-columns: 96px 130px minmax(0, 1fr) 64px 130px; align-items: center; gap: 12px; padding: 6px 0; border-top: 1px dashed var(--line-2); font-size: 13.5px; }
+.pf-o time, .pf-o small { color: var(--ink-2); font-variant-numeric: tabular-nums; } .pf-o span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pf-o select { height: 32px; }
+@media (max-width: 1240px) { .prof-btn { padding: 3px; } .pf-n { display: none; } }
+@media (max-width: 760px) { .prof-btn { height: 40px; border: 0; background: none; } .pf-rb { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; } .pf-bar { grid-column: 1 / -1; order: 3; height: 8px; } .pf-by { grid-column: 1 / -1; order: 4; }
+  .pf-o { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; } .pf-o span { grid-column: 1 / -1; white-space: normal; } .pf-o select { grid-column: 1 / -1; height: 40px; } .pf-tb .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .pf-tb .chip { flex: none; } }
+.pf-t { white-space: nowrap; } .pf-t b { display: inline; } .pf-rb[disabled] { padding-block: 5px; } .pf-rb[disabled] .pf-t small { display: none; }

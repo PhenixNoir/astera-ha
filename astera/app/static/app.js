@@ -43,6 +43,7 @@ function liveApply(kinds) {
   const has = (k) => kinds.includes(k), r = route(), mine = Date.now() - LIVE.mut < 3000;
   ldStale(...[['jobs', 'jobs'], ['products', 'products'], ['custom', 'orders'], ['orders', 'dash'], ['products', 'dash'], ['jobs', 'plan'], ['custom', 'plan'], ['products', 'plan'], ['jobs', 'dash'], ['jobs', 'dashx'], ['products', 'dashx'], ['products', 'issues'], ['orders', 'tyo']].filter(([k]) => has(k)).map(([, v]) => v));
   if (has('notifs') || has('jobs')) poll(true);
+  if (has('prof')) profSoon();
   if (has('orders') || (has('products') && !mine)) { S.pickAt = 0; NO.at = 0; }
   if (mine) return;
   if (has('orders') || has('products')) {
@@ -56,8 +57,36 @@ function liveApply(kinds) {
   if (has('todos') && r === '') liveSoft('td', async () => { S.tdMetaAt = 0; await loadTodos(); fillTodo(); calm($('#td-body'), '.drop'); });
 }
 
+// ---------- profil: hangi kişi çalışıyor (bu cihazda seçili) + görünüm seçimlerinin profile yazılması
+// Panel seçimleri her zaman localStorage'dan okunur; profil seçiliyken aşağıdaki anahtarlardaki her değişiklik ayrıca sunucudaki profile gider.
+const PROF = { list: null, dirty: {}, t: 0, raw: { set: Storage.prototype.setItem, del: Storage.prototype.removeItem } };
+const PROF_KEYS = new Set(['theme', 'tone', 'ltone', 'accent', 'palette', 'skin', 'density', 'uisize', 'navl', 'motion', 'glass', 'sade', 'fps', 'ordOld', 'uiPrefs', 'dashLayout', 'dashMode',
+  'edSecs', 'tyoDet', 'tyoCompact', 'tyoSort', 'tyoPf', 'tyBarem', 'coView', 'coSort', 'pview', 'pSort', 'pSec', 'pSecClosed', 'tsort', 'histSize', 'deadDays', 'shelfDpi', 'sdOpts', 'nfFold', 'mFold', 'gmOff', 'oSrc', 'lastPrinter']);
+const profLs = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const profId = () => +(profLs('prof') || 0) || 0;
+const profDev = () => (matchMedia('(max-width: 760px)').matches ? 'mob' : 'desk');
+const prefWhere = () => (profId() ? 'profilinize kaydedilir' : 'bu cihaz');
+const lsRaw = (k, v) => { try { if (v === null) PROF.raw.del.call(localStorage, k); else PROF.raw.set.call(localStorage, k, v); } catch { /* */ } };
+function profTouch(k, v) {
+  if (!PROF_KEYS.has(k) || !profId()) return;
+  PROF.dirty[k] = v; lsRaw('profDirty', JSON.stringify(PROF.dirty));   // sayfa kapanırsa sonraki açılışta gönderilir
+  clearTimeout(PROF.t); PROF.t = setTimeout(() => profFlush().catch(() => {}), 700);
+}
+Storage.prototype.setItem = function (k, v) { PROF.raw.set.call(this, k, v); if (this === localStorage) profTouch(String(k), String(v)); };
+Storage.prototype.removeItem = function (k) { PROF.raw.del.call(this, k); if (this === localStorage) profTouch(String(k), null); };
+async function profFlush() {
+  clearTimeout(PROF.t); const id = profId(), d = PROF.dirty, ks = Object.keys(d); if (!id || !ks.length) return;
+  PROF.dirty = {};
+  try {
+    const r = await api('PUT', `/api/profiles/${id}/prefs?dev=${profDev()}`, { set: Object.fromEntries(ks.filter((k) => d[k] !== null).map((k) => [k, d[k]])), del: ks.filter((k) => d[k] === null) });
+    if (+(profLs('profRev') || 0) === r.base) lsRaw('profRev', String(r.rev));   // arada başka bilgisayar da yazdıysa sonraki açılışta onunki de alınır
+    lsRaw('profDirty', Object.keys(PROF.dirty).length ? JSON.stringify(PROF.dirty) : null);
+  } catch (e) { PROF.dirty = { ...d, ...PROF.dirty }; throw e; }
+}
+
 async function api(method, path, body, rawBody) {
   const opt = { method, headers: {} };
+  const pf = profId(); if (pf) opt.headers['X-Astera-Profile'] = String(pf);
   if (method !== 'GET') { LIVE.mut = Date.now(); ldStale(); }   // kendi değişikliğimiz: canlı haber sayfayı ikinci kez çizdirmesin, önbellek tazelensin
   if (rawBody) { opt.body = rawBody; opt.headers['Content-Type'] = 'application/octet-stream'; }
   else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
@@ -67,6 +96,7 @@ async function api(method, path, body, rawBody) {
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && data.login) { location.href = '/giris?next=' + encodeURIComponent(location.pathname + location.search + location.hash); throw new Error('Giriş gerekli'); }
   if (!res.ok) throw new Error(data.error || `İstek başarısız (${res.status})`);
+  if (method !== 'GET' && /trendyol\/(picking|label|back)|hb\/unpack/.test(path)) profSoon();
   return data;
 }
 
@@ -236,6 +266,7 @@ const NAV = [
   { r: 'hazirla', label: 'Gerekenler', icon: 'pack', title: 'Gerekenler' },
   { r: 'siparisler', label: 'Siparişler', icon: 'clip', title: 'Siparişler' },
   { r: 'iadeler', label: 'İadeler', icon: 'return', title: 'İadeler' },
+  { r: 'profil', label: 'Hazırlananlar', icon: 'users', title: 'Hazırlananlar' },
   { r: 'sorular', label: 'Sorular', icon: 'chat', title: 'Müşteri soruları' },
   { r: 'yorumlar', label: 'Yorumlar', icon: 'star', title: 'Trendyol yorumları' },
   { r: 'satis', label: 'Satış', icon: 'cart', title: 'Satış ve Trendyol' },
@@ -252,7 +283,7 @@ const NAV = [
 // Menü grupları: solda ince ikon şeridi, grubun sayfaları içeriğin üstünde sekme. "sayfa?kaynak" = Siparişler'in Trendyol / Özel görünümü
 const NAV_GROUPS = [
   { k: 'bugun', label: 'Bugün', icon: 'home', tabs: ['bugun', ''] },
-  { k: 'siparis', label: 'Siparişler', icon: 'clip', tabs: ['siparisler?ty', 'siparisler?custom', 'hazirla', 'iadeler'] },
+  { k: 'siparis', label: 'Siparişler', icon: 'clip', tabs: ['siparisler?ty', 'siparisler?custom', 'hazirla', 'iadeler', 'profil'] },
   { k: 'uretim', label: 'Üretim', icon: 'layers', tabs: ['uretim', 'hazir', 'yazicilar', 'baskilar', 'kuyruk', 'plan'] },
   { k: 'urun', label: 'Ürünler', icon: 'box', tabs: ['urunler', 'satis', 'buybox', 'termin'] },
   { k: 'musteri', label: 'Müşteri', icon: 'chat', tabs: ['gelen', 'sorular', 'yorumlar', 'musteriler'] },
@@ -845,7 +876,7 @@ PAGES[''] = {
     const layout = dashLayout(), editing = !!S.dashEdit;
     if (!editing && dashMode() === 'atolye') return `${recordHTML()}${issuesHTML()}${atolyeHTML()}`;
     return `${editing ? '' : recordHTML()}<div class="dash-tools">${editing
-        ? `<span class="muted">Bölümleri sürükleyin ya da oklarla taşıyın. Düzen bu cihaza kaydedilir.</span><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-act="dash-reset">Varsayılana dön</button><button class="btn btn-sm btn-primary" data-act="dash-edit">Bitti</button>`
+        ? `<span class="muted">Bölümleri sürükleyin ya da oklarla taşıyın. Düzen ${profId() ? 'profilinize' : 'bu cihaza'} kaydedilir.</span><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-act="dash-reset">Varsayılana dön</button><button class="btn btn-sm btn-primary" data-act="dash-edit">Bitti</button>`
         : `${dashModeSeg()}<span class="spacer"></span><button class="btn btn-sm btn-ghost" data-act="dash-edit">${icon('edit')} Panoyu düzenle</button>`}</div>
       ${editing ? '' : issuesHTML()}
       <div class="dash-grid${editing ? ' editing' : ''}">${layout.map((L, i) => {
@@ -9996,7 +10027,7 @@ function remoteSetHTML() {
         ${a.has_password ? '<button class="btn btn-ghost btn-sm" data-act="ra-clear">Uzaktan erişimi kapat</button>' : ''}
         ${a.has_password ? '<small class="muted" style="align-self:center">Şifre değişince tüm cihazların oturumu kapanır.</small>' : ''}</div>`}
     </div>
-    ${dev.length ? `<div class="field"><span>Giriş yapmış cihazlar</span><ul class="lst ra-dev">${dev.map((d) => `<li><span class="ra-k">${d.kind === 'app' ? 'Uygulama' : 'Tarayıcı'}</span><div class="grow"><div class="t">${esc(d.name)}${d.current ? ' <span class="faint">(bu cihaz)</span>' : ''}</div><div class="s">Son görülme ${fmtWhen(d.seen_at)}${d.ip ? ' · ' + esc(d.ip) : ''}</div></div>
+    ${dev.length ? `<div class="field"><span>Giriş yapmış cihazlar</span><ul class="lst ra-dev">${dev.map((d) => `<li><span class="ra-k">${d.kind === 'app' ? 'Uygulama' : 'Tarayıcı'}</span><div class="grow"><div class="t">${esc(d.name)}${d.current ? ' <span class="faint">(${prefWhere()})</span>' : ''}</div><div class="s">Son görülme ${fmtWhen(d.seen_at)}${d.ip ? ' · ' + esc(d.ip) : ''}</div></div>
       <button class="btn btn-sm btn-ghost" data-act="ra-revoke" data-id="${esc(d.id)}">Çıkış yaptır</button></li>`).join('')}</ul></div>` : ''}
     ${a.remote ? '<div><button class="btn btn-sm" data-act="ra-logout">Bu cihazda çıkış yap</button></div>' : ''}
   </div></section>`;
@@ -10159,7 +10190,7 @@ PAGES.ayarlar = {
       ${geliverSetHTML()}
       ${daysSetHTML()}
 
-      <section class="panel"><div class="panel-h"><h2>Tema ve görünüm</h2><span class="muted" style="font-size:13px">bu cihaza kaydedilir</span></div><div class="panel-b theme-box">
+      <section class="panel"><div class="panel-h"><h2>Tema ve görünüm</h2><span class="muted" style="font-size:13px">${profId() ? 'profilinize kaydedilir' : 'bu cihaza kaydedilir'}</span></div><div class="panel-b theme-box">
         <div class="field"><span>Tema</span><div class="skin-pick" id="skin-pick">${THEME_SKINS.map(([v, l, d]) => `<button type="button" data-v="${v}" class="${uiOpt('skin', 'classic') === v ? 'on' : ''}" aria-pressed="${uiOpt('skin', 'classic') === v}"><span class="skin-prev ${v}"><b>Pano</b></span><b>${l}</b><small>${d}</small></button>`).join('')}</div></div>
         <div class="field"><span>Renk paleti <span class="faint">(seçince aşağıdaki mod, ton ve vurgu ona göre ayarlanır; sonra tek tek değiştirebilirsiniz)</span></span><div class="pal-pick" id="pal-pick">${THEME_PALETTES.map(([v, l, d, , c]) => `<button type="button" data-v="${v}" class="${uiOpt('palette', '') === v ? 'on' : ''}"><span class="pal-prev" style="--p1:${c[0]};--p2:${c[1]};--p3:${c[2]};--p4:${c[3]}"><i></i><span><em></em><em></em><em></em></span></span><b>${l}</b><small>${d}</small></button>`).join('')}</div></div>
         <div class="field"><span>Animasyonlar</span><div class="seg" id="motion-seg">${[['full', 'Tam'], ['calm', 'Sade'], ['off', 'Kapalı']].map(([v, l]) => `<button type="button" data-v="${v}" class="${MOTION() === v ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -10168,10 +10199,10 @@ PAGES.ayarlar = {
         <div class="field"><span>Koyu tema tonu</span><div class="swatches" id="tone-pick">${THEME_TONES.map(([v, l, c]) => `<button type="button" class="tone-sw${themeOpt('tone') === v ? ' on' : ''}" data-v="${v}" style="--c1:${c[0]};--c2:${c[1]};--c3:${c[2]}"><i></i><span>${l}</span></button>`).join('')}</div></div>
         <div class="row">
           <div class="field"><span>Menü</span><div class="seg" id="navl-seg">${[['top', 'Üstte'], ['rail', 'Solda (ince şerit)']].map(([v, l]) => `<button data-v="${v}" class="${(document.documentElement.dataset.navl || 'top') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Bilgisayarda ana menünün yeri; telefonda menü her zaman altta.</small></div>
-          <div class="field"><span>Kare hızı göstergesi <span class="faint">(bu cihaz)</span></span><div class="seg" id="fps-seg">${[['0', 'Kapalı'], ['1', 'Açık']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('fps') || '0') === v ? 'on' : ''}" type="button">${l}</button>`).join('')}</div><small class="faint">Köşede saniyedeki kare sayısını ve en uzun kareyi gösterir. Denemeyi bitirince kapatın.</small></div>
-          <div class="field"><span>Cam görünüm <span class="faint">(bu cihaz)</span></span><div class="seg" id="glass-seg">${[['0', 'Kapalı'], ['1', 'Açık']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('glass') || '0') === v ? 'on' : ''}" type="button">${l}</button>`).join('')}</div><small class="faint">Buzlu cam yüzeyler, yavaş akan renkli zemin, yaylı geçişler. Eski bilgisayarda yavaşlarsa kapat; sade modda kendiliğinden kapalıdır.</small></div>
-          <div class="field"><span>Sade mod <span class="faint">(bu cihaz)</span></span><div class="seg" id="sade-seg">${[['0', 'Tam panel'], ['1', 'Sade']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('sade') || '0') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Sade: açılışta büyük düğmeli ekran (Paketle, Bas, Tabla boşaltıldı, yazıcılar).</small></div>
-          <div class="field"><span>Sipariş ekranı <span class="faint">(bu cihaz)</span></span><div class="seg" id="ordold-seg">${[['0', 'Paketleme masası'], ['1', 'Eski sipariş ekranı']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('ordOld') || '0') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Eski: Siparişler → Trendyol her zaman eski liste görünümünde açılır; Masa/Liste düğmesi görünmez. Yalnız bu bilgisayarı etkiler.</small></div>
+          <div class="field"><span>Kare hızı göstergesi <span class="faint">(${prefWhere()})</span></span><div class="seg" id="fps-seg">${[['0', 'Kapalı'], ['1', 'Açık']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('fps') || '0') === v ? 'on' : ''}" type="button">${l}</button>`).join('')}</div><small class="faint">Köşede saniyedeki kare sayısını ve en uzun kareyi gösterir. Denemeyi bitirince kapatın.</small></div>
+          <div class="field"><span>Cam görünüm <span class="faint">(${prefWhere()})</span></span><div class="seg" id="glass-seg">${[['0', 'Kapalı'], ['1', 'Açık']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('glass') || '0') === v ? 'on' : ''}" type="button">${l}</button>`).join('')}</div><small class="faint">Buzlu cam yüzeyler, yavaş akan renkli zemin, yaylı geçişler. Eski bilgisayarda yavaşlarsa kapat; sade modda kendiliğinden kapalıdır.</small></div>
+          <div class="field"><span>Sade mod <span class="faint">(${prefWhere()})</span></span><div class="seg" id="sade-seg">${[['0', 'Tam panel'], ['1', 'Sade']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('sade') || '0') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Sade: açılışta büyük düğmeli ekran (Paketle, Bas, Tabla boşaltıldı, yazıcılar).</small></div>
+          <div class="field"><span>Sipariş ekranı <span class="faint">(${prefWhere()})</span></span><div class="seg" id="ordold-seg">${[['0', 'Paketleme masası'], ['1', 'Eski sipariş ekranı']].map(([v, l]) => `<button data-v="${v}" class="${(localStorage.getItem('ordOld') || '0') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Eski: Siparişler → Trendyol her zaman eski liste görünümünde açılır; Masa/Liste düğmesi görünmez. Yalnız bu bilgisayarı etkiler.</small></div>
           <div class="field"><span>Yoğunluk <span class="faint">(Sıkı: aynı ekrana yaklaşık 1,5 kat fazla satır; Ctrl+K → “Sıkı görünüm”)</span></span><div class="seg" id="density-seg">${[['comfy', 'Rahat'], ['compact', 'Sıkı']].map(([v, l]) => `<button data-v="${v}" class="${uiOpt('density', 'comfy') === v ? 'on' : ''}">${l}</button>`).join('')}</div><small>Sıkı: satırlar ve boşluklar daralır, ekrana daha çok şey sığar.</small></div>
           <div class="field"><span>Yazı ve arayüz boyutu</span><div class="seg" id="uisize-seg">${UI_SIZES.map(([v, l]) => `<button data-v="${v}" class="${uiOpt('uisize', '100') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         </div>
@@ -10234,7 +10265,7 @@ PAGES.ayarlar = {
     $('#tone-pick').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('tone', b.dataset.v); themeSwitch(e, applyTheme); $$('#tone-pick button').forEach((x) => x.classList.toggle('on', x === b)); if (!document.documentElement.dataset.theme && !matchMedia('(prefers-color-scheme: dark)').matches) toast('Ton koyu modda görünür'); };
     $('#navl-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('navl', b.dataset.v); } catch { /* */ } document.documentElement.dataset.navl = b.dataset.v; $$('#navl-seg button').forEach((x) => x.classList.toggle('on', x === b)); fitBoxes(); };
     $('#fps-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('fps', b.dataset.v); } catch { /* */ } $$('#fps-seg button').forEach((x) => x.classList.toggle('on', x === b)); fpsApply(); };
-    $('#glass-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('glass', b.dataset.v); } catch { /* */ } $$('#glass-seg button').forEach((x) => x.classList.toggle('on', x === b)); glassApply(); toast(b.dataset.v === '1' ? 'Cam görünüm açıldı (bu cihaz)' : 'Cam görünüm kapatıldı'); };
+    $('#glass-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('glass', b.dataset.v); } catch { /* */ } $$('#glass-seg button').forEach((x) => x.classList.toggle('on', x === b)); glassApply(); toast(b.dataset.v === '1' ? 'Cam görünüm açıldı' : 'Cam görünüm kapatıldı'); };
     $('#sade-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; dzSadeSet(b.dataset.v === '1'); };
     $('#ordold-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('ordOld', b.dataset.v); } catch { /* */ } $$('#ordold-seg button').forEach((x) => x.classList.toggle('on', x === b)); toast(b.dataset.v === '1' ? 'Bu bilgisayarda eski sipariş ekranı açık' : 'Bu bilgisayarda paketleme masası açık'); };
     $('#density-seg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('density', b.dataset.v); applyTheme(); $$('#density-seg button').forEach((x) => x.classList.toggle('on', x === b)); };
@@ -10268,7 +10299,7 @@ function advancedHTML() {
   const printers = (S.settings?.printers || []).map((p) => p.name).filter(Boolean);
   const dash = dashLayout();
   return `<details class="panel adv" id="adv" ${S.advOpen ? 'open' : ''}>
-    <summary><h2>${icon('gear')} Görünüm ve düzen <span class="faint">(gelişmiş)</span></h2><span class="muted">bu cihaza kaydedilir</span></summary>
+    <summary><h2>${icon('gear')} Görünüm ve düzen <span class="faint">(gelişmiş)</span></h2><span class="muted">${profId() ? 'profilinize kaydedilir' : 'bu cihaza kaydedilir'}</span></summary>
     <div class="adv-body">
       <section class="adv-g"><h3>Menü sayfaları</h3><p class="muted">Sayfalar soldaki gruplarda (Siparişler, Üretim, Ürünler, Para) üstte sekme olarak durur. Buradaki sıra grup içindeki sekme sırasıdır; gizlenen sayfalar sekmelerde görünmez, Ctrl+K aramasından yine açılır.</p>
         <ol class="adv-nav" id="adv-nav">${nav.map((n, i) => `<li draggable="true" data-r="${n.r}" class="${hidden.includes(n.r) ? 'off' : ''}"><span class="grip" aria-hidden="true">⠿</span>${icon(n.icon)}<b>${n.label}</b>
@@ -13270,6 +13301,7 @@ async function morningCard() {
   if (!location.hash || location.hash === '#' || location.hash === '#/') { try { history.replaceState(null, '', '#/bugun'); } catch { /* */ } }
   applyTheme(); applyUI();
   await syncTime();
+  if (await profBoot()) return;   // profilin ayarları başka bilgisayarda değişmiş: yeni hâliyle yeniden açılıyor
   await Promise.all([loadSettings().catch(() => {}), loadProducts().catch(() => {}), loadCategories()]);
   loadNotifs(); notifBind();
   // telefonda tam sürüm açıldıysa sade mobil uygulamayı bir kez öner
@@ -13277,6 +13309,7 @@ async function morningCard() {
   if ((S.settings?.printers || []).some(hasLink)) loadBambu();
   await render();
   renderPBar();
+  setTimeout(profAsk, 600);
   S.booted = true;
   // ilk açılış: hiç ürün ve Trendyol bağlantısı yoksa kurulum sihirbazı
   if (S.settings && !S.settings.setup_done && !(S.products || []).length && !S.settings.ty_seller_id) openWizard();
@@ -14112,3 +14145,142 @@ function fpsApply() {
   FPS.raf = requestAnimationFrame(f);
 }
 fpsApply();
+
+// ================================================================== profiller (sağ üstteki düğme, Hazırlananlar sayfası)
+const profOf = (id) => [...(PROF.list?.profiles || []), ...(PROF.list?.old || [])].find((p) => p.id === +id);
+const profMe = () => (PROF.list?.profiles || []).find((p) => p.id === profId());
+const profAv = (p, cls = '') => `<span class="pf-av ${cls}" style="--pc:${esc(p?.color || '#8A949C')}">${p ? esc([...p.name][0].toLocaleUpperCase('tr')) : icon('users')}</span>`;
+const profName = (id) => (+id ? profOf(id)?.name || 'Silinmiş profil' : 'Profilsiz');
+async function profLoad() { PROF.list = await api('GET', '/api/profiles'); profBtn(); return PROF.list; }
+function profSoon() { clearTimeout(PROF.lt); PROF.lt = setTimeout(async () => { try { await profLoad(); if ($('#pf-pop')) profPop(true); if (route() === 'profil' && liveIdle()) { await PAGES.profil.load(); if (route() === 'profil') render({ quiet: true, noload: true }); } } catch { /* sessiz */ } }, 600); }
+function profBtn() {
+  const b = $('#prof-btn'); if (!b) return; const me = profMe();
+  b.innerHTML = `${profAv(me)}${me ? `<span class="pf-n"><b>${esc(me.name)}</b><small>bugün ${me.today}</small></span>` : '<span class="pf-n"><b>Profil</b></span>'}`;
+  b.title = me ? `${me.name}: bugün ${me.today} sipariş hazırladı` : 'Profil seç'; b.setAttribute('aria-label', b.title);
+}
+// Açılış: seçili profilin ayarları sunucuda daha yeniyse alınır (true: sayfa yeniden yükleniyor)
+async function profBoot() {
+  try {
+    try { PROF.dirty = JSON.parse(profLs('profDirty') || '{}') || {}; } catch { PROF.dirty = {}; }
+    await profLoad(); const id = profId(); if (!id) return false;
+    if (!profMe()) { ['prof', 'profRev', 'profDirty'].forEach((k) => lsRaw(k, null)); PROF.dirty = {}; profBtn(); return false; }
+    if (Object.keys(PROF.dirty).length) await profFlush();
+    const r = await api('GET', `/api/profiles/${id}/prefs?dev=${profDev()}`);
+    if (r.data && (r.rev !== +(profLs('profRev') || 0) || profLs('profDev') !== profDev())) { if (profApply(r)) { location.reload(); return true; } }
+  } catch { /* profil alınamazsa panel bu cihazdaki son hâliyle açılır */ }
+  return false;
+}
+function profApply(r) {
+  let ch = false;
+  for (const k of PROF_KEYS) { const v = r.data?.[k] ?? null; if (profLs(k) !== v) { lsRaw(k, v); ch = true; } }
+  lsRaw('profRev', String(r.rev)); lsRaw('profDev', profDev()); lsRaw('profDirty', null); PROF.dirty = {};
+  return ch;
+}
+const profSnap = () => Object.fromEntries([...PROF_KEYS].map((k) => [k, profLs(k)]).filter(([, v]) => v !== null));
+async function profSwitch(id) {
+  if (+id === profId()) { profPopClose(); return; }
+  await profFlush();
+  if (!+id) { ['prof', 'profRev', 'profDirty'].forEach((k) => lsRaw(k, null)); lsRaw('profNo', '1'); location.reload(); return; }
+  const dev = profDev(); let r = await api('GET', `/api/profiles/${+id}/prefs?dev=${dev}`);
+  if (!r.data) { const data = profSnap(); r = { ...(await api('PUT', `/api/profiles/${+id}/prefs?dev=${dev}`, { set: data })), data }; }   // yeni profil bu ekrandaki görünümle başlar
+  profApply(r); lsRaw('prof', String(+id)); lsRaw('profNo', null); location.reload();
+}
+function profPopClose() { $('#pf-pop')?.remove(); $('#prof-btn')?.setAttribute('aria-expanded', 'false'); }
+function profPop(redraw) {
+  const old = $('#pf-pop'); if (old && !redraw) return profPopClose(); old?.remove();
+  const L = PROF.list || { profiles: [] }, me = profMe(), rest = L.profiles.filter((p) => p !== me), r = $('#prof-btn').getBoundingClientRect(), el = document.createElement('div');
+  el.id = 'pf-pop'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Profil');
+  el.innerHTML = `${me ? `<div class="pf-me">${profAv(me, 'lg')}<div><b>${esc(me.name)}</b><small>${me.today ? `Bugün ${me.today} sipariş, ${me.today_qty} ürün hazırladı` : 'Bugün henüz sipariş hazırlamadı'}</small></div><button type="button" class="icon-btn" data-act="pf-edit" data-id="${me.id}" aria-label="Profili düzenle">${icon('edit')}</button></div>
+      <div class="pf-3"><span><b>${me.today}</b>bugün</span><span><b>${me.week}</b>bu hafta</span><span><b>${me.total}</b>toplam</span></div>` : `<p class="pf-none">${L.profiles.length ? 'Profil seçili değil. Hazırladığınız siparişler kimseye yazılmaz.' : 'Kimin kaç sipariş hazırladığını görmek için her kişiye bir profil ekleyin. Görünüm ayarları da kişiye özel olur.'}</p>`}
+    ${rest.length ? `<div class="pf-l"><small>${me ? 'Profil değiştir' : 'Kim çalışıyor?'}</small>${rest.map((p) => `<button type="button" data-act="pf-go" data-id="${p.id}">${profAv(p)}<b>${esc(p.name)}</b><small>bugün ${p.today}</small></button>`).join('')}</div>` : ''}
+    <div class="pf-a"><button type="button" data-act="pf-new">${icon('plus')} Profil ekle</button><a href="#/profil" data-pfx>${icon('chart')} Hazırlanan siparişler</a><a href="#/ayarlar" data-pfx class="pf-set">${icon('gear')} Ayarlar</a>
+      ${me ? `<button type="button" data-act="pf-go" data-id="0">${icon('x')} Profilden çık</button>` : ''}</div>`;
+  if (redraw) el.style.animation = 'none';
+  document.body.append(el); const Z = typeof ZF === 'function' ? ZF() : 1;
+  el.style.top = `${(r.bottom + 8) / Z}px`; el.style.right = `${Math.max(8, innerWidth - r.right) / Z}px`; $('#prof-btn').setAttribute('aria-expanded', 'true');
+}
+document.addEventListener('click', (e) => { if (e.target.closest?.('#prof-btn')) { profPop(); return; } if ($('#pf-pop') && (!e.target.closest?.('#pf-pop') || e.target.closest('[data-pfx]'))) profPopClose(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#pf-pop')) { profPopClose(); $('#prof-btn').focus(); } });
+function profForm(p) {
+  const cs = PROF.list?.colors || [], used = new Set((PROF.list?.profiles || []).map((x) => x.color)); let col = p?.color || cs.find((c) => !used.has(c)) || cs[0];
+  openModal(`<div class="modal-h"><h2>${p ? 'Profili düzenle' : 'Yeni profil'}</h2><button class="icon-btn" data-act="close" aria-label="Kapat">${icon('x')}</button></div>
+    <div class="modal-b"><label class="field"><span>Ad</span><input class="input" id="pf-name" maxlength="24" autocomplete="off" value="${esc(p?.name || '')}"></label>
+      <div class="field"><span>Renk</span><div class="pf-cs" id="pf-cs">${cs.map((c) => `<button type="button" data-c="${c}" style="--pc:${c}" class="${c === col ? 'on' : ''}" aria-label="Renk ${c}" aria-pressed="${c === col}"></button>`).join('')}</div></div>
+      ${p ? '' : '<p class="muted">Yeni profil bu ekrandaki görünümle başlar. Sonrasında yaptığınız görünüm değişiklikleri yalnız bu profile kaydedilir.</p>'}</div>
+    <div class="modal-f">${p ? '<button class="btn btn-ghost bad" id="pf-del">Profili sil</button>' : ''}<div class="right"><button class="btn" data-act="close">Vazgeç</button><button class="btn btn-primary" id="pf-ok">${p ? 'Kaydet' : 'Ekle ve bu profile geç'}</button></div></div>`, 'narrow');
+  $('#pf-name').focus();
+  $('#pf-cs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; col = b.dataset.c; $$('#pf-cs button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); };
+  const ok = async () => {
+    const btn = $('#pf-ok'); btn.disabled = true;
+    try { if (p) { await api('PUT', `/api/profiles/${p.id}`, { name: $('#pf-name').value, color: col }); await profLoad(); closeModal(); if (route() === 'profil') render(); toast('Profil kaydedildi'); }
+      else { const r = await api('POST', '/api/profiles', { name: $('#pf-name').value, color: col }); await profSwitch(r.id); } }
+    catch (e) { btn.disabled = false; fail(e); }
+  };
+  $('#pf-ok').onclick = ok; $('#pf-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } };
+  if (p) $('#pf-del').onclick = async () => {
+    if (!confirm(`${p.name} profili silinsin mi?\n\nHazırladığı siparişlerin kaydı durur, görünüm ayarları silinir.`)) return;
+    try { await api('DELETE', `/api/profiles/${p.id}`); if (p.id === profId()) { ['prof', 'profRev', 'profDirty'].forEach((k) => lsRaw(k, null)); PROF.dirty = {}; } await profLoad(); closeModal(); if (route() === 'profil') render(); toast('Profil silindi'); } catch (e) { fail(e); }
+  };
+}
+// Bu cihazda profil seçilmemişse bir kez sorulur
+function profAsk() {
+  if (!PROF.list?.profiles.length || profId() || profLs('profNo')) return;
+  if ($('#modal-root').children.length || document.querySelector('.gm-ovl, .al-ov')) { setTimeout(profAsk, 4000); return; }
+  openModal(`<div class="modal-h"><h2>Kim çalışıyor?</h2><button class="icon-btn" data-act="close" aria-label="Kapat">${icon('x')}</button></div>
+    <div class="modal-b"><div class="pf-ask">${PROF.list.profiles.map((p) => `<button type="button" data-act="pf-go" data-id="${p.id}">${profAv(p, 'lg')}<b>${esc(p.name)}</b></button>`).join('')}</div>
+    <p class="muted">Seçim bu cihazda hatırlanır; sağ üstteki profil düğmesinden değiştirebilirsiniz.</p></div>
+    <div class="modal-f"><div class="right"><button class="btn" data-act="pf-noask">Profilsiz devam et</button></div></div>`, 'narrow');
+}
+Object.assign(ACTIONS, {
+  'pf-go': (el) => { el.disabled = true; profSwitch(+el.dataset.id).catch((e) => { el.disabled = false; fail(e); }); },
+  'pf-new': () => { profPopClose(); profForm(); },
+  'pf-edit': (el) => { profPopClose(); profForm(profOf(el.dataset.id)); },
+  'pf-noask': () => { lsRaw('profNo', '1'); closeModal(); },
+  'pf-per': async (el) => { S.pfPer = el.dataset.v; S.pfOpen = null; await PAGES.profil.load(); render({ noload: true }); },
+  'pf-who': async (el) => { S.pfWho = el.dataset.v; S.pfOpen = null; await PAGES.profil.load(); render({ noload: true }); },
+  'pf-row': async (el) => {
+    const k = el.dataset.k; if (S.pfOpen === k) { S.pfOpen = null; render({ noload: true, quiet: true }); return; }
+    const r = S.pfs.rows.find((x) => x.from === k); try { S.pfLog = await pfLogGet({ kind: 'hazir', from: r.from, to: r.to, limit: 1000 }); S.pfOpen = k; render({ noload: true, quiet: true }); } catch (e) { fail(e); }
+  },
+});
+const pfLogGet = (q) => api('GET', `/api/profiles/log?${new URLSearchParams({ ...q, ...(S.pfWho && S.pfWho !== 'all' ? { profile: S.pfWho } : {}) })}`);
+const PF_D = (d, o) => new Date(`${d}T12:00:00`).toLocaleDateString('tr-TR', o);
+function pfLabel(x, per) {
+  const t = PROF.list?.day;
+  if (per === 'month') return `<b>${PF_D(x.from, { month: 'long', year: 'numeric' })}</b>`;
+  if (per === 'week') return `<b>${PF_D(x.from, { day: 'numeric', month: 'short' })} – ${PF_D(x.to, { day: 'numeric', month: 'short' })}</b>${x.from <= t && t <= x.to ? '<small>bu hafta</small>' : ''}`;
+  return `<b>${PF_D(x.from, { day: 'numeric', month: 'long' })}</b><small>${x.from === t ? 'bugün' : PF_D(x.from, { weekday: 'long' })}</small>`;
+}
+PAGES.profil = {
+  async load() {
+    const per = S.pfPer || 'day';
+    [S.pfs, S.pfAct] = await Promise.all([api('GET', `/api/profiles/stats?period=${per}`), pfLogGet({ limit: 40 })]);
+    PROF.list = S.pfs; profBtn();
+    if (S.pfOpen) { const r = S.pfs.rows.find((x) => x.from === S.pfOpen); if (r) S.pfLog = await pfLogGet({ kind: 'hazir', from: r.from, to: r.to, limit: 1000 }); else S.pfOpen = null; }
+  },
+  html() {
+    const d = S.pfs, per = d.period, who = S.pfWho || 'all', ps = [...d.profiles, ...d.old], none = { id: 0, name: 'Profilsiz', ...d.none };
+    const cols = [...ps, ...(d.none.total ? [none] : [])], sel = who === 'all' ? null : cols.find((p) => p.id === +who) || none;
+    const src = sel ? [sel] : cols, sum = (k) => src.reduce((a, p) => a + (p[k] || 0), 0), val = (x) => (sel ? x.by[sel.id]?.o || 0 : x.orders), qv = (x) => (sel ? x.by[sel.id]?.q || 0 : x.qty);
+    const rows = d.rows.filter((x, i) => i < (per === 'day' ? 7 : 4) || val(x)), max = Math.max(1, ...d.rows.map(val)), one = src.length === 1, b = sel ? d.best[sel.id] : null;
+    const act = S.pfAct?.rows || [], cell = (x) => `<td>${profAv(x.profile_id ? profOf(x.profile_id) : null, 'xs')} ${esc(profName(x.profile_id))}</td>`;
+    const open = (x) => { const L = S.pfLog; if (!L) return ''; return `<div class="pf-det">${L.rows.map((r) => `<div class="pf-o"><time>${per === 'day' ? '' : `${PF_D(r.day, { day: 'numeric', month: 'short' })} `}${fmtClock(r.at)}</time><b>#${esc(r.title || r.ref)}</b><span>${esc(r.detail || '')}</span><small>${r.qty} ürün</small>
+        <select class="input sm" data-pfl="${r.id}" aria-label="Hazırlayan">${r.profile_id && !d.profiles.some((p) => p.id === r.profile_id) ? `<option value="${r.profile_id}" selected>${esc(profName(r.profile_id))}</option>` : ''}<option value="0" ${r.profile_id ? '' : 'selected'}>Profilsiz</option>${d.profiles.map((p) => `<option value="${p.id}" ${p.id === r.profile_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`).join('') || '<p class="muted">Bu aralıkta hazırlanan sipariş yok.</p>'}${L.total > L.rows.length ? `<p class="muted">İlk ${L.rows.length} kayıt gösteriliyor, toplam ${L.total}.</p>` : ''}</div>`; };
+    return `<div class="toolbar pf-tb"><div class="seg" role="group" aria-label="Dönem">${[['day', 'Günlük'], ['week', 'Haftalık'], ['month', 'Aylık']].map(([v, l]) => `<button type="button" data-act="pf-per" data-v="${v}" class="${per === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="chips">${[{ id: 'all', name: 'Herkes' }, ...cols].map((p) => `<button type="button" class="chip${String(p.id) === String(who) ? ' on' : ''}" data-act="pf-who" data-v="${p.id}">${p.id === 'all' ? '' : profAv(p.id ? p : null, 'xs')}${esc(p.name)}</button>`).join('')}</div>
+      <span class="spacer"></span><button class="btn" data-act="pf-new">${icon('plus')} Profil ekle</button></div>
+    ${!ps.length ? '<div class="notice">Henüz profil yok. Profil ekleyince, o profil seçiliyken hazırlanan her sipariş o kişiye yazılır.</div>' : ''}
+    <div class="readout pf-sum"><div><span>Bugün</span><b>${sum('today')}</b><small>${sum('today_qty')} ürün</small></div><div><span>Bu hafta</span><b>${sum('week')}</b><small>sipariş</small></div><div><span>Bu ay</span><b>${sum('month')}</b><small>sipariş</small></div><div><span>Toplam</span><b>${sum('total')}</b><small>${sum('total_qty')} ürün</small></div>
+      ${b ? `<div><span>En iyi gün</span><b>${b.best}</b><small>${PF_D(b.best_day, { day: 'numeric', month: 'short' })} · çalıştığı ${b.days} gün</small></div>` : ''}</div>
+    <section class="panel pf-list"><div class="panel-h"><h2>Hazırlanan siparişler</h2><span class="muted">satıra tıklayınca siparişler açılır</span></div><div class="panel-b">
+      ${rows.map((x) => `<div class="pf-r${S.pfOpen === x.from ? ' open' : ''}"><button type="button" class="pf-rb" data-act="pf-row" data-k="${x.from}" aria-expanded="${S.pfOpen === x.from}" ${val(x) ? '' : 'disabled'}>
+        <span class="pf-d">${pfLabel(x, per)}</span><span class="pf-bar" aria-hidden="true">${src.map((p) => (x.by[p.id]?.o ? `<i style="width:${(x.by[p.id].o / max * 100).toFixed(1)}%;--pc:${esc(p.color || '#8A949C')}"></i>` : '')).join('')}</span>
+        <span class="pf-by">${one ? '' : src.filter((p) => x.by[p.id]?.o).map((p) => `<em>${profAv(p.id ? p : null, 'xs')}${esc(p.name)} <b>${x.by[p.id].o}</b></em>`).join('')}</span><span class="pf-t"><b>${val(x)}</b> sipariş<small>${qv(x)} ürün</small></span></button>${S.pfOpen === x.from ? open(x) : ''}</div>`).join('')}</div></section>
+    <section class="panel"><div class="panel-h"><h2>Son işlemler</h2><span class="muted">hazırlama, barkod, baskı, stok ve özel sipariş</span></div><div class="panel-b">${act.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Ne</th><th>Kim</th><th>İşlem</th><th>Zaman</th><th class="num">Adet</th></tr></thead><tbody>${act.map((x) => `<tr><td>${x.kind === 'hazir' || x.kind === 'etiket' ? '#' : ''}${esc(x.title || x.ref || '')}</td>${cell(x)}<td>${esc(d.kind_labels[x.kind] || x.kind)}${x.kind === 'ozel' && x.detail ? `: ${esc(x.detail)}` : ''}</td><td>${fmtWhen(x.at)}</td><td class="num">${x.kind === 'stok' && x.qty > 0 ? '+' : ''}${x.qty || ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Henüz kayıt yok.</p>'}</div></section>
+    ${ps.length ? `<section class="panel"><div class="panel-h"><h2>Kişilere göre toplam</h2></div><div class="panel-b"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Kişi</th><th class="num">Sipariş</th><th class="num">Ürün</th><th class="num">Barkod</th><th class="num">Verdiği baskı</th><th class="num">Onayladığı baskı</th><th></th></tr></thead><tbody>${cols.map((p) => { const k = d.kinds[p.id] || {}; return `<tr><td>${profAv(p.id ? p : null, 'xs')} ${esc(p.name)}${p.archived ? ' <small class="muted">silindi</small>' : ''}</td><td class="num">${p.total}</td><td class="num">${p.total_qty}</td><td class="num">${k.etiket?.n || 0}</td><td class="num">${k.baski?.n || 0}</td><td class="num">${k.bitti?.n || 0}</td><td class="num">${p.id && !p.archived ? `<button type="button" class="btn btn-sm" data-act="pf-edit" data-id="${p.id}">Düzenle</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div></div></section>` : ''}`;
+  },
+  after() {
+    $$('[data-pfl]').forEach((s) => { s.onchange = async () => { try { await api('PUT', `/api/profiles/log/${s.dataset.pfl}`, { profile_id: +s.value }); toast(`Hazırlayan: ${profName(s.value)}`); await PAGES.profil.load(); render({ noload: true, quiet: true }); } catch (e) { fail(e); } }; });
+  },
+};
+

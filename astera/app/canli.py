@@ -25,6 +25,8 @@ SIGS = {
     "products": "SELECT COUNT(*), MAX(updated_at), SUM(stock), SUM(archived) FROM products",
     "todos": "SELECT COUNT(*), MAX(updated_at), (SELECT COUNT(*) || ':' || GROUP_CONCAT(label || color, '') FROM todo_cats) FROM todos",
     "custom": "SELECT COUNT(*), MAX(updated_at) FROM custom_orders",
+    "prof": """SELECT COUNT(*), MAX(undone_at), SUM(COALESCE(profile_id,0) * id), (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at),0) || ':' || COALESCE(SUM(archived),0) FROM profiles)
+               FROM profile_log""",
 }
 
 

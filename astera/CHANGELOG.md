@@ -1,5 +1,12 @@
 # Sürüm notları
 
+## 1.17.28
+- Profiller: sağ üstteki düğmeden profil ekleyin, değiştirin. Hazırlanan her sipariş o an seçili profile yazılır; düğmede bugünkü sayı görünür.
+- Yeni sayfa: Siparişler → Hazırlananlar. Günlük, haftalık ve aylık liste, kişi süzgeci, günün siparişleri ve kimin hazırladığı (yanlışsa oradan düzeltilir).
+- Barkod, baskı, stok ve özel sipariş işlemleri de kişi başına kaydedilir.
+- Tema, renk, cam görünüm, menü düzeni ve liste seçimleri profile kaydedilir, başka bilgisayarda da gelir. Yazıcı, Trendyol ve kargo ayarları ortaktır.
+- Telefonda Ayarlar, profil düğmesinin altında.
+
 ## 1.17.27
 - Akıcılık: durmadan yanıp sönen süsler artık sayfayı her karede yeniden hesaplatmıyor; panel boştayken neredeyse hiç iş yapmıyor, kaydırma hafifledi.
 - Daha önce açılan sayfalar sunucuyu beklemeden geliyor, güncel veri arkadan yükleniyor.

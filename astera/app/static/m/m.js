@@ -21,7 +21,7 @@ const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || '
 const M = { route: 'baskilar', products: [], jobs: [], spools: [], bambu: { printers: [], events: [] }, notif: { items: [], active: 0 }, q: '', sq: '', fq: '', stockF: 'all', spoolF: 'use' };
 
 async function api(method, path, body) {
-  const r = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
+  const r = await fetch(path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(+(localStorage.getItem('prof') || 0) ? { 'X-Astera-Profile': localStorage.getItem('prof') } : {}) }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && d.login) { location.href = '/giris?next=' + encodeURIComponent(location.pathname + location.hash); throw new Error('Giriş gerekli'); }
   if (!r.ok) throw new Error(d.error || `Hata (${r.status})`);
