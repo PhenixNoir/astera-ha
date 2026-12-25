@@ -713,7 +713,7 @@ function masaHTML() {
     const step = p.tab === 'picking' ? 3 : 1, idx = Q.indexOf(p);
     S.masaChk = true; let body; try { body = tyoBody(p); } finally { S.masaChk = false; }
     const attn = msAttn(p);
-    t = `<section class="ms-t${attn ? ' has-attn' : ''}${p.micro ? ' is-mk' : ''}" data-pkg="${esc(p.package_id)}">
+    t = `<section class="ms-t${attn ? ' has-attn' : ''}${p.micro ? ' is-mk' : ''}" data-pkg="${esc(p.package_id)}">${nearBand(p)}
       <div class="ms-steps" data-step="${step}">${[['Ürünleri kontrol et', 1], ["Hazırlanıyor'a çek", 2], ['Barkodu bas', 3]].map(([l, n], i) => `${i ? '<span class="ln"></span>' : ''}<span class="st" data-n="${n}"><i>${n}</i>${l}</span>`).join('')}</div>
       <div class="ms-who"><div>${p.micro ? `<div class="ms-mk">${mkBadge(p, true)}<span>Yurt dışına gidecek paket · faturada menşe ülke (Türkiye) yazmalı</span></div>` : ''}<small class="muted">${chBadge0(p)}#${esc(p.order_number)}${p.city ? ` · ${esc(p.city)}${p.district ? ` / ${esc(p.district)}` : ''}` : ''}${p.repeat?.prev?.length ? ` · ${p.repeat.prev.length + 1}. siparişi` : ''}</small><h2>${esc(p.customer || 'Müşteri')}</h2></div>
         <span class="spacer"></span>${p.tab === 'picking' ? '<span class="ms-wait big">Hazırlandı · barkod bekliyor</span>' : dlChip(effDeadline(p.deadline))}
@@ -749,6 +749,9 @@ function masaBind() {
     });
     t.querySelector('.oc-items')?.addEventListener('click', () => setTimeout(masaSteps, 0));
     masaSteps();
+    // sipariş değiştiyse (tıklama, ok, barkod sonrası sıradaki) not kartı yanıp söner
+    const pk = t.dataset.pkg, fresh = S.msPinged !== pk; if (fresh) { S.msPinged = pk; S.msPingW = { band: 1, card: 1 }; }
+    orderPing(t, '.ms-attn:has(.ms-attn-note)', !fresh, S.msPingW);
   }
   $('#ms-all')?.addEventListener('change', (e) => { masaQueue().forEach((x) => (e.target.checked ? S.tyo.sel.add(x.package_id) : S.tyo.sel.delete(x.package_id))); tyoRes(); });
   $$('[data-ms-sel]').forEach((cb) => { cb.addEventListener('click', (e) => e.stopPropagation()); cb.addEventListener('change', () => { cb.checked ? S.tyo.sel.add(cb.dataset.msSel) : S.tyo.sel.delete(cb.dataset.msSel); tyoRes(); }); });

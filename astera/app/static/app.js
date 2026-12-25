@@ -60,7 +60,7 @@ function liveApply(kinds) {
 // ---------- profil: hangi kişi çalışıyor (bu cihazda seçili) + görünüm seçimlerinin profile yazılması
 // Panel seçimleri her zaman localStorage'dan okunur; profil seçiliyken aşağıdaki anahtarlardaki her değişiklik ayrıca sunucudaki profile gider.
 const PROF = { list: null, dirty: {}, t: 0, raw: { set: Storage.prototype.setItem, del: Storage.prototype.removeItem } };
-const PROF_KEYS = new Set(['theme', 'tone', 'ltone', 'accent', 'palette', 'skin', 'density', 'uisize', 'navl', 'motion', 'glass', 'sade', 'fps', 'ordOld', 'uiPrefs', 'dashLayout', 'dashMode',
+const PROF_KEYS = new Set(['theme', 'tone', 'ltone', 'accent', 'palette', 'skin', 'density', 'uisize', 'navl', 'motion', 'glass', 'sade', 'fps', 'ordOld', 'uiPrefs', 'dashLayout', 'dashMode', 'wkMode',
   'edSecs', 'tyoDet', 'tyoCompact', 'tyoSort', 'tyoPf', 'tyBarem', 'coView', 'coSort', 'pview', 'pSort', 'pSec', 'pSecClosed', 'tsort', 'histSize', 'deadDays', 'shelfDpi', 'sdOpts', 'nfFold', 'mFold', 'gmOff', 'oSrc', 'lastPrinter']);
 const profLs = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const profId = () => +(profLs('prof') || 0) || 0;
@@ -869,12 +869,13 @@ PAGES[''] = {
     todoBind();
     bindPackBar();
     loadDays().then(fillDays);
+    weekLoad();
     if (!S.pack || Date.now() - (S.packAt || 0) > 60000) api('GET', '/api/pack').then((r) => { S.pack = r; S.packAt = Date.now(); fillPackBar(); }).catch(() => {});
     if (!S.todos || Date.now() - (S.todosAt || 0) > 30000) loadTodos().then(() => { S.todosAt = Date.now(); fillTodo(); atFill('cork'); });
   },
   html() {
     const layout = dashLayout(), editing = !!S.dashEdit;
-    if (!editing && dashMode() === 'atolye') return `${recordHTML()}${issuesHTML()}${atolyeHTML()}`;
+    if (!editing && dashMode() === 'atolye') return `${weekHTML()}${recordHTML()}${issuesHTML()}${atolyeHTML()}`;
     return `${editing ? '' : recordHTML()}<div class="dash-tools">${editing
         ? `<span class="muted">Bölümleri sürükleyin ya da oklarla taşıyın. Düzen ${profId() ? 'profilinize' : 'bu cihaza'} kaydedilir.</span><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-act="dash-reset">Varsayılana dön</button><button class="btn btn-sm btn-primary" data-act="dash-edit">Bitti</button>`
         : `${dashModeSeg()}<span class="spacer"></span><button class="btn btn-sm btn-ghost" data-act="dash-edit">${icon('edit')} Panoyu düzenle</button>`}</div>
@@ -895,6 +896,70 @@ PAGES[''] = {
   },
 };
 
+
+// ================================================================== PANO · HAFTALIK İSTATİSTİK
+// Pazartesi–pazar gelen siparişler (arkada bir önceki hafta), kategori halkası ve en çok giden ürünler
+const WK_D = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'], WK_DU = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
+// renk kategoriye bağlıdır (sıralamaya değil): haftadan haftaya aynı kategori aynı renkte kalır
+const WK_C = ['#8FB800', '#3987E5', '#D95926', '#9085E9', '#1F9E78', '#D55181', '#C98500', '#4FA3B8'];
+const WK = { mode: lsGet('wkMode', 'week') === 'avg' ? 'avg' : 'week', off: 0, d: {} };
+const wkKey = () => (WK.mode === 'avg' ? 'avg' : 'w' + WK.off);
+const wkNum = (v) => String(v).replace('.', ',');
+function wkArc(cx, cy, r0, r1, a, b) {
+  const P = (r, t) => `${(cx + r * Math.sin(t)).toFixed(2)} ${(cy - r * Math.cos(t)).toFixed(2)}`, l = b - a > Math.PI ? 1 : 0;
+  return `M${P(r1, a)}A${r1} ${r1} 0 ${l} 1 ${P(r1, b)}L${P(r0, b)}A${r0} ${r0} 0 ${l} 0 ${P(r0, a)}Z`;
+}
+function wkDays(d) {
+  const avg = d.mode === 'avg', pv = d.prev || [], mx = Math.max(4, ...d.days, ...pv), H = (v) => v / mx * 126, X = (i) => 28 + i * 50, td = d.today ?? 6;
+  const pd = pv.slice(0, td + 1).reduce((a, b) => a + b, 0), sub = avg ? `son ${d.weeks} hafta, haftada ortalama` : d.today != null && d.today < 6 ? `geçen hafta aynı güne kadar ${pd}` : `bir önceki hafta ${pd}`;
+  const bar = (i, v, w, a) => { const h = Math.max(H(v), 4); return `<path d="M${X(i) - w} 160V${(164 - h).toFixed(1)}q0-4 4-4h${w * 2 - 8}q4 0 4 4V160" ${a}/>`; };
+  return `<div class="wk-cap"><b>${avg ? '≈' : ''}${wkNum(avg ? Math.round(d.total / d.weeks) : d.total)} sipariş</b><span>${sub}</span></div>
+    <svg viewBox="0 0 356 186" class="wk-bars" role="img" aria-label="Günlere göre sipariş: ${d.days.map((v, i) => `${WK_DU[i]} ${wkNum(v)}`).join(', ')}"><path d="M4 160H352" class="wk-ax"/>${WK_D.map((n, i) => {
+      const v = d.days[i], p = pv[i] || 0, now = i === d.today, fut = d.today != null && i > d.today;
+      return `<g><title>${WK_DU[i]}: ${fut ? 'henüz gelmedi' : `${avg ? 'ortalama ' : ''}${wkNum(v)} sipariş`}${avg ? '' : ` · bir önceki hafta ${p}`}</title><rect x="${X(i) - 24}" y="0" width="48" height="186" fill="transparent"/>
+        ${p ? bar(i, p, 16, 'class="wk-old"') : ''}${v ? bar(i, v, 12, `class="wk-new${now ? ' now' : ''}"`) : ''}${fut ? '' : `<text class="v" x="${X(i)}" y="${(152 - Math.max(v ? H(v) : 0, p ? H(p) : 0)).toFixed(1)}" text-anchor="middle">${wkNum(v)}</text>`}<text x="${X(i)}" y="180" text-anchor="middle"${now ? ' class="td"' : ''}>${n}</text></g>`; }).join('')}</svg>
+    ${avg ? '' : `<div class="wk-key"><span><i class="n"></i>${d.off ? 'bu hafta (seçili)' : 'bu hafta'}</span><span><i class="o"></i>bir önceki</span></div>`}`;
+}
+// 24 saatlik kadran (gece yarısı üstte): sipariş sayısı kadar nokta dışa doğru dizilir; çok siparişte bir nokta birkaç siparişi temsil eder
+const WK_P = [['Gece', '#7F86F0'], ['Sabah', '#E0A03A'], ['Öğleden sonra', '#2FB8B1'], ['Akşam', '#F5794A']];
+function wkDots(d) {
+  const n = d.mode === 'avg' ? d.weeks : 1, H = d.hours.map((v) => v / n), mx = Math.max(...H), unit = Math.max(1, Math.ceil(mx / 7)), T = Math.PI * 2;
+  const P = (r, h) => [150 + r * Math.sin(h / 24 * T), 150 - r * Math.cos(h / 24 * T)].map((x) => x.toFixed(1)), hh = (h) => `${String(h % 24).padStart(2, '0')}:00`;
+  const pk = H.indexOf(mx), f = (v) => wkNum(Math.round(v * 10) / 10);
+  const wedge = (h) => `M150 150L${P(134, h - .5).join(' ')}A134 134 0 0 1 ${P(134, h + .5).join(' ')}Z`;
+  return `<div class="wk-dots"><svg viewBox="0 0 300 300" role="img" aria-label="Saatlere göre sipariş, en yoğun saat ${mx ? hh(pk) : 'yok'}">${H.map((v, h) => {
+    const [x, y] = P(62, h), c = v ? Math.max(1, Math.round(v / unit)) : 0;
+    return `<g><title>${hh(h)}–${hh(h + 1)}: ${n > 1 ? 'haftada ortalama ' : ''}${f(v)} sipariş</title><path d="${wedge(h)}" fill="transparent"/><circle cx="${x}" cy="${y}" r="1.8" class="z"/>${Array.from({ length: c }, (_, k) => { const [a, b] = P(72 + k * 9.4, h); return `<circle cx="${a}" cy="${b}" r="${(3.5 + k * .18).toFixed(1)}" style="fill:${WK_P[Math.floor(h / 6)][1]}"/>`; }).join('')}</g>`; }).join('')}
+    ${[0, 6, 12, 18].map((h) => { const [x, y] = P(143, h); return `<text x="${x}" y="${+y + 4}" text-anchor="middle">${String(h).padStart(2, '0')}</text>`; }).join('')}
+    <text class="big" x="150" y="156" text-anchor="middle">${mx ? hh(pk) : '–'}</text><text x="150" y="176" text-anchor="middle">${mx ? 'en yoğun saat' : 'sipariş yok'}</text></svg>
+    <div class="wk-key">${WK_P.map(([l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}</div>${unit > 1 ? `<p class="wk-u">Bir nokta yaklaşık ${unit} sipariş</p>` : ''}</div>`;
+}
+function wkCats(d) {
+  if (!d.qty) return '<p class="wk-none">Satılan ürün yok.</p>';
+  const names = catNames(), named = d.cats.filter((c) => c.name), show = named.slice(0, 5), rest = [...named.slice(5), ...d.cats.filter((c) => !c.name)];
+  // aynı renge düşen iki kategori yan yana gelirse ikincisi sıradaki boş rengi alır
+  const used = new Set(), col = (n) => { let i = names.indexOf(n); if (i < 0) i = [...n].reduce((a, ch) => a + ch.codePointAt(0), 0); i %= WK_C.length; while (used.has(i)) i = (i + 1) % WK_C.length; used.add(i); return WK_C[i]; };
+  const rows = show.map((c) => ({ ...c, c: col(c.name) }));
+  if (rest.length) rows.push({ name: named.length > 5 ? 'Diğer' : 'Kategorisiz', qty: rest.reduce((a, c) => a + c.qty, 0), top: rest.flatMap((c) => c.top).sort((a, b) => b[1] - a[1]).slice(0, 3), c: 'var(--ink-3)' });
+  let a = 0; const T = Math.PI * 2, pc = (v) => `%${Math.round(v / d.qty * 100)}`;
+  const arcs = rows.map((r) => { const b = a + r.qty / d.qty * T, s = `<path d="${wkArc(100, 100, 62, 92, a, Math.min(b, a + T - .001))}" style="fill:${r.c}" class="wk-sl"><title>${esc(r.name)}: ${r.qty} adet, ${pc(r.qty)}</title></path>`; a = b; return s; }).join('');
+  return `<div class="wk-cat"><svg viewBox="0 0 200 200" role="img" aria-label="Kategorilere göre satış">${arcs}<text class="big" x="100" y="108" text-anchor="middle">${d.qty}</text><text x="100" y="126" text-anchor="middle">${d.mode === 'avg' ? `adet, ${d.weeks} hafta` : 'adet satıldı'}</text></svg>
+    <ul>${rows.map((r) => `<li><i style="background:${r.c}"></i><b>${esc(r.name)}</b><em>${pc(r.qty)}</em><small title="${esc(r.top.map(([n, q]) => `${n}: ${q}`).join('\n'))}">${r.top.slice(0, 2).map(([n, q]) => `<span><u>${esc(n)}</u> ${q}</span>`).join('')}</small></li>`).join('')}</ul></div>`;
+}
+function weekHTML() {
+  const d = WK.d[wkKey()], avg = WK.mode === 'avg', f = (t) => new Date(t * 1000).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
+  const nm = avg ? 'Haftalık ortalama' : WK.off === 0 ? 'Bu hafta' : WK.off === 1 ? 'Geçen hafta' : `${WK.off} hafta önce`;
+  return `<section class="panel wk" id="wk" aria-label="Haftalık istatistik"><div class="wk-h"><h2>${nm}</h2><span class="muted">${d ? `${f(d.start)} – ${f(d.end)}` : ''}</span><span class="spacer"></span>
+      ${avg ? '' : `<span class="wk-nav"><button type="button" class="icon-btn" data-act="wk-go" data-d="1" aria-label="Önceki hafta">${icon('chevron-left')}</button><button type="button" class="icon-btn" data-act="wk-go" data-d="-1" aria-label="Sonraki hafta" ${WK.off ? '' : 'disabled'}>${icon('chevron-right')}</button></span>`}
+      <div class="seg" role="group" aria-label="Dönem"><button type="button" class="${avg ? '' : 'on'}" data-act="wk-mode" data-v="week" aria-pressed="${!avg}">Haftalık</button><button type="button" class="${avg ? 'on' : ''}" data-act="wk-mode" data-v="avg" aria-pressed="${avg}">4 hafta ort.</button></div></div>
+    <div class="wk-b">${d ? `<div>${wkDays(d)}</div><div>${wkDots(d)}</div><div>${wkCats(d)}</div>` : '<div class="wk-load" aria-busy="true"></div>'}</div></section>`;
+}
+function weekFill() { const el = $('#wk'); if (el && !S.dashEdit) { const h = weekHTML(); if (el.dataset.h !== h) { const t = document.createElement('template'); t.innerHTML = h; const n = t.content.firstElementChild; n.dataset.h = h; el.replaceWith(n); } } }
+async function weekLoad() {
+  const k = wkKey(), o = WK.d[k]; if (o && Date.now() - o.at < 60000) return;
+  try { const r = await api('GET', '/api/week-stats?' + (WK.mode === 'avg' ? 'mode=avg' : `off=${WK.off}`)); r.at = Date.now(); WK.d[k] = r; if (route() === '' && wkKey() === k) weekFill(); }
+  catch { if (!o && wkKey() === k) { const b = $('#wk .wk-b'); if (b) b.innerHTML = '<p class="wk-none">İstatistik alınamadı. Sayfayı yenileyince yeniden denenir.</p>'; } }
+}
 
 // ================================================================== PANO · ATÖLYE ZEMİNİ
 // Makineler istasyon olarak, raf (eksik ürünler), kargo masası ve mantar pano (yapılacaklar) tek bakışta.
@@ -1071,6 +1136,7 @@ function atBind() {
 
 // ---------- pano bölümleri: sırası, genişliği ve görünürlüğü cihaz başına kaydedilir
 const DASH_SECTIONS = {
+  week: { title: 'Haftalık istatistik', w: 'full', html: () => weekHTML() },
   packbar: { title: 'Ambalaj şeridi', w: 'full', html: () => packBarHTML() },
   tonight: { title: 'Bu geceki iş (akşamları)', w: 'full', html: () => tonightHTML() },
   days: { title: 'Özel günler', w: 'full', html: () => daysHTML() },
@@ -1086,7 +1152,7 @@ const DASH_SECTIONS = {
   log: { title: 'Son stok hareketleri', w: 'half', html: () => `<section class="panel"><div class="panel-h"><h2>Son stok hareketleri</h2></div><div class="panel-b">${logList(S.log)}</div></section>` },
   colors: { title: 'Kullanılan renkler', w: 'full', html: () => colorsHTML() },
 };
-const DASH_DEFAULT = ['packbar', 'tonight', 'days', 'todo', 'neworders', 'plan', 'timeline', 'bed', 'terms', 'ty', 'readout', 'low', 'log', 'colors'];
+const DASH_DEFAULT = ['week', 'packbar', 'tonight', 'days', 'todo', 'neworders', 'plan', 'timeline', 'bed', 'terms', 'ty', 'readout', 'low', 'log', 'colors'];
 const DASH_W = { full: 'Tam', half: 'Yarım', third: 'Üçte bir' };
 function dashLayout() {
   let saved = [];
@@ -3374,6 +3440,53 @@ function soundQuestion() {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); const t = audioCtx.currentTime + 0.02;
     tone(t, 1568, 0.9, 'sine', 0.18); tone(t + 0.18, 2093, 1.1, 'sine', 0.14);
   } catch { /* ses yok */ }
+}
+// Notlu sipariş açıldı: hafif, iki notalık "tık-tın" (yeni sipariş sesinden belirgin biçimde daha kısık)
+function soundNote() {
+  if (U('nf.sound') === false || !(navigator.userActivation?.hasBeenActive ?? true)) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const go = () => { const t = audioCtx.currentTime + 0.02; tone(t, 988, 0.28, 'sine', 0.09); tone(t + 0.14, 1319, 0.5, 'sine', 0.08); };
+    audioCtx.state === 'running' ? go() : audioCtx.resume().then(go).catch(() => {});
+  } catch { /* ses yok */ }
+}
+// Mağazayla aynı ilçeden sipariş: yükselen dört nota (not sesinden ayrı)
+function soundNear() {
+  if (U('nf.sound') === false || !(navigator.userActivation?.hasBeenActive ?? true)) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const go = () => { const t = audioCtx.currentTime + 0.02; [523, 659, 784, 1047].forEach((f, i) => tone(t + i * 0.13, f, 0.45, 'triangle', 0.1)); };
+    audioCtx.state === 'running' ? go() : audioCtx.resume().then(go).catch(() => {});
+  } catch { /* ses yok */ }
+}
+// "Kırklareli'nden" değil "Kırklareli'den": şehir adına ayrılma eki
+function cityDen(c) {
+  const l = trLow(c), v = (l.match(/[aeıioöuü]/g) || ['e']).pop(), hard = /[fstkçşhp]$/.test(l);
+  return `${c}'${hard ? 't' : 'd'}${'aıou'.includes(v) ? 'an' : 'en'}`;
+}
+const NEAR_PIN = '<svg class="nb-pin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.3 7-11.5a7 7 0 0 0-14 0C5 14.7 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>';
+function nearBand(p) {
+  if (!TYO_ACTIVE.has(p.tab) || !isNear(p)) return '';
+  const sd = !!S.settings?.store_district;
+  return `<div class="near-band" role="note"><i></i><i></i><i></i>${NEAR_PIN}<div><b>${esc(cityDen(S.settings.store_city))} sipariş!</b><small>${p.district ? `${esc(p.district)} · ` : ''}mağazanla aynı ${sd ? 'ilçe' : 'şehir'}</small></div></div>`;
+}
+// sipariş seçilince: önce şehir bandı, notu da varsa ardından not kartı ses verir
+// w: henüz görülmemiş ışıklar (ekran dışında kalıp sayfa yenilenirse kaybolmasın)
+function orderPing(root, noteSel, quiet, w = { band: 1, card: 1 }) {
+  const band = root.querySelector('.near-band'), card = root.querySelector(noteSel);
+  if (band && w.band) notePing(band, quiet, () => { w.band = 0; }, 'nb-play', soundNear);
+  if (card && w.card) { notePing(card, quiet || !!band, () => { w.card = 0; }); if (band && !quiet) setTimeout(() => { if (card.isConnected) soundNote(); }, 950); }
+}
+// not kartını yanıp söndürür; yalnız sipariş yeni seçildiğinde çağrılır (yenilemelerde tekrar etmez)
+// kart ekranın dışındaysa (telefonda listenin altında kalır) ışık, kart görününce başlar
+function notePing(card, quiet, done, cls = 'tn-ping', snd = soundNote) {
+  if (!card) return;
+  if (!quiet) snd();
+  const io = new IntersectionObserver((es) => {
+    if (!es.some((e) => e.isIntersecting)) return;
+    io.disconnect(); card.classList.remove(cls); void card.offsetWidth; card.classList.add(cls); done?.();
+  }, { threshold: .6 });
+  io.observe(card);
 }
 document.addEventListener('pointerdown', () => { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch { /* */ } }, { once: true });
 
@@ -7067,7 +7180,7 @@ const DRAWER_KINDS = {
         <div class="drw-who">${p.customer ? `<button type="button" class="cu-name-btn" data-act="cust-open" data-key="" data-ty="${esc(p.order_number)}" title="Müşteri kartını aç">${esc(p.customer)} <span aria-hidden="true">›</span></button>` : '<b>—</b>'}<small>${esc(p.district ? `${p.district}, ` : '')}${esc(p.city || '')} · ${date}</small>
           <span class="drw-tags">${plusTags(p, true)}${orderRuleHits(p).map((h) => `<span class="rule-tag t-${h.tone}">${{ gift: '🎁', info: 'ℹ️', warn: '⚠️' }[h.tone] || '🎁'} ${esc(h.text)}</span>`).join('')}${isNear(p) ? `<span class="near-tag">${icon('pin')} Yakın · not ekle</span>` : ''}</span></div>`;
     },
-    body: (p) => tyoBody(p),
+    body: (p) => nearBand(p) + tyoBody(p),
     foot(p) {
       return `<button type="button" class="btn btn-ghost btn-sm" data-drw-copy="${esc(p.order_number)}">${icon('copy')} Sipariş no</button>${p.customer ? `<button type="button" class="btn btn-ghost btn-sm" data-drw-copy="${esc(p.customer)}" data-what="Müşteri adı">${icon('copy')} Müşteri</button>` : ''}
         <button type="button" class="btn btn-ghost btn-sm" data-act="td-new" data-k="ty" data-id="${esc(p.order_number)}" data-l="Sipariş ${esc(p.order_number)}${p.customer ? ' · ' + esc(p.customer) : ''}" data-c="mus">${icon('note')} Yapılacak ekle</button>
@@ -7112,7 +7225,7 @@ function drawerOpen(kind, key, dir = 0) {
   const K = DRAWER_KINDS[kind], it = K?.item(String(key)); if (!it) return;
   key = String(key);
   let root = $('#drw');
-  const swap = root && !root.classList.contains('out') && DRW.kind === kind;
+  const swap = root && !root.classList.contains('out') && DRW.kind === kind, isNew = !swap || DRW.key !== key;
   if (!root || root.classList.contains('out')) {
     root?.remove();
     root = document.createElement('aside'); root.id = 'drw'; root.className = 'drw'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', K.label);
@@ -7126,6 +7239,7 @@ function drawerOpen(kind, key, dir = 0) {
   DRW.kind = kind; DRW.key = key;
   root.innerHTML = drawerHTML(K, it); root.dataset.sig = root.innerHTML.length;
   K.bind?.(root);
+  if (kind === 'ty' && isNew) orderPing(root, '.tn-sticky');
   document.body.classList.add('drw-on');
   drawerMark(true);
   if (!swap) root.querySelector('[data-drw="x"]')?.focus({ preventScroll: true });
@@ -14191,7 +14305,8 @@ function profPop(redraw) {
   const L = PROF.list || { profiles: [] }, me = profMe(), rest = L.profiles.filter((p) => p !== me), r = $('#prof-btn').getBoundingClientRect(), el = document.createElement('div');
   el.id = 'pf-pop'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Profil');
   el.innerHTML = `${me ? `<div class="pf-me">${profAv(me, 'lg')}<div><b>${esc(me.name)}</b><small>${me.today ? `Bugün ${me.today} sipariş, ${me.today_qty} ürün hazırladı` : 'Bugün henüz sipariş hazırlamadı'}</small></div><button type="button" class="icon-btn" data-act="pf-edit" data-id="${me.id}" aria-label="Profili düzenle">${icon('edit')}</button></div>
-      <div class="pf-3"><span><b>${me.today}</b>bugün</span><span><b>${me.week}</b>bu hafta</span><span><b>${me.total}</b>toplam</span></div>` : `<p class="pf-none">${L.profiles.length ? 'Profil seçili değil. Hazırladığınız siparişler kimseye yazılmaz.' : 'Kimin kaç sipariş hazırladığını görmek için her kişiye bir profil ekleyin. Görünüm ayarları da kişiye özel olur.'}</p>`}
+      <div class="pf-3"><span><b>${me.today}</b>bugün</span><span><b>${me.week}</b>bu hafta</span><span><b>${me.total}</b>toplam</span></div>
+      <button type="button" class="btn btn-primary pf-fin" data-act="pf-fin">${icon('check')} Paketleme bitti</button>` : `<p class="pf-none">${L.profiles.length ? 'Profil seçili değil. Hazırladığınız siparişler kimseye yazılmaz.' : 'Kimin kaç sipariş hazırladığını görmek için her kişiye bir profil ekleyin. Görünüm ayarları da kişiye özel olur.'}</p>`}
     ${rest.length ? `<div class="pf-l"><small>${me ? 'Profil değiştir' : 'Kim çalışıyor?'}</small>${rest.map((p) => `<button type="button" data-act="pf-go" data-id="${p.id}">${profAv(p)}<b>${esc(p.name)}</b><small>bugün ${p.today}</small></button>`).join('')}</div>` : ''}
     <div class="pf-a"><button type="button" data-act="pf-new">${icon('plus')} Profil ekle</button><a href="#/profil" data-pfx>${icon('chart')} Hazırlanan siparişler</a><a href="#/ayarlar" data-pfx class="pf-set">${icon('gear')} Ayarlar</a>
       ${me ? `<button type="button" data-act="pf-go" data-id="0">${icon('x')} Profilden çık</button>` : ''}</div>`;
@@ -14235,6 +14350,25 @@ Object.assign(ACTIONS, {
   'pf-go': (el) => { el.disabled = true; profSwitch(+el.dataset.id).catch((e) => { el.disabled = false; fail(e); }); },
   'pf-new': () => { profPopClose(); profForm(); },
   'pf-edit': (el) => { profPopClose(); profForm(profOf(el.dataset.id)); },
+  'pf-fin': () => {
+    profPopClose(); const me = profMe(); if (!me) return;
+    openModal(`<div class="modal-h"><h2>Paketleme bitti mi?</h2><button class="icon-btn" data-act="close" aria-label="Kapat">${icon('x')}</button></div>
+      <div class="modal-b"><p style="margin:0">Emin misin ${esc(me.name)}? Bugünkü paketlemeyi bitiriyorsun.</p></div>
+      <div class="modal-f"><div class="right"><button class="btn" data-act="close">Hayır</button><button class="btn btn-primary" id="pf-fin-ok">Evet, bitti</button></div></div>`, 'narrow');
+    $('#pf-fin-ok').focus();
+    $('#pf-fin-ok').onclick = async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      try {
+        const r = await api('POST', `/api/profiles/${me.id}/finish`), m = btn.closest('.modal'); if (!m?.isConnected) return;
+        m.querySelector('h2').textContent = 'Paketleme bitti';
+        m.querySelector('.modal-b').innerHTML = `<div class="pf-end" role="status"><div><b>${r.today}</b><span>bugün paketlenen sipariş</span></div><div><b>${r.left}</b><span>kalan sipariş</span></div></div><p class="pf-thx">Eline sağlık <i>♥</i></p>`;
+        m.querySelector('.modal-f .right').innerHTML = '<button class="btn btn-primary" data-act="close">Kapat</button>'; m.querySelector('.modal-f .btn').focus();
+        if (r.today && FX()) confetti();
+      } catch (err) { btn.disabled = false; fail(err); }
+    };
+  },
+  'wk-mode': (el) => { WK.mode = el.dataset.v; lsSet('wkMode', WK.mode); weekFill(); weekLoad(); $(`#wk [data-act="wk-mode"][data-v="${WK.mode}"]`)?.focus({ preventScroll: true }); },
+  'wk-go': (el) => { const d = +el.dataset.d; WK.off = Math.max(0, Math.min(104, WK.off + d)); weekFill(); weekLoad(); const b = $(`#wk [data-act="wk-go"][data-d="${d}"]`); (b?.disabled ? $('#wk [data-act="wk-go"]') : b)?.focus({ preventScroll: true }); },
   'pf-noask': () => { lsRaw('profNo', '1'); closeModal(); },
   'pf-per': async (el) => { S.pfPer = el.dataset.v; S.pfOpen = null; await PAGES.profil.load(); render({ noload: true }); },
   'pf-who': async (el) => { S.pfWho = el.dataset.v; S.pfOpen = null; await PAGES.profil.load(); render({ noload: true }); },

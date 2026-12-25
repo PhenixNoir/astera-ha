@@ -1,5 +1,13 @@
 # Sürüm notları
 
+## 1.17.29
+- Pano'nun en üstünde haftalık istatistik: pazartesiden pazara gelen siparişler (arkada bir önceki hafta), günün yoğun saatleri ve kategoriye göre satış. Oklarla eski haftalar, düğmeyle son 4 haftanın ortalaması.
+- Mağazanızla aynı ilçeden sipariş açılınca üstten turkuaz bant iner ve kendi sesi çalar (il ve ilçe: Ayarlar → Kargo).
+- Notu olan sipariş açılınca not kartı yanıp söner, hafif bir ses çalar. "Ses kapalı" ise yalnız görüntü çıkar.
+- Profil menüsünde "Paketleme bitti": bugün paketlenen ve kalan sipariş sayısını gösterir.
+- Telefonda Pano: uzun baskı adı sayfayı genişletip alt menüyü ekranın altına itmiyor; "Bölümler" düğmesi artık kırpılmıyor.
+- Boş veriyle ilk kurulumda panelin açılmaması düzeltildi.
+
 ## 1.17.28
 - Profiller: sağ üstteki düğmeden profil ekleyin, değiştirin. Hazırlanan her sipariş o an seçili profile yazılır; düğmede bugünkü sayı görünür.
 - Yeni sayfa: Siparişler → Hazırlananlar. Günlük, haftalık ve aylık liste, kişi süzgeci, günün siparişleri ve kimin hazırladığı (yanlışsa oradan düzeltilir).

@@ -12,7 +12,7 @@ import time
 
 _db = None
 COLORS = ("#3C7DD9", "#D9577C", "#2F9E6E", "#C9822B", "#7B5BD6", "#1E9AA8", "#C4473A", "#5F6B76")
-KINDS = {"hazir": "Sipariş hazırladı", "etiket": "Barkod bastı", "baski": "Baskı verdi", "bitti": "Baskı onayladı", "stok": "Stok değiştirdi", "ozel": "Özel sipariş"}
+KINDS = {"hazir": "Sipariş hazırladı", "etiket": "Barkod bastı", "baski": "Baskı verdi", "bitti": "Baskı onayladı", "stok": "Stok değiştirdi", "ozel": "Özel sipariş", "paydos": "Paketlemeyi bitirdi"}
 MAX_PREFS = 200_000
 
 

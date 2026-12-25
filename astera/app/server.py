@@ -492,7 +492,6 @@ def init_db():
         asama.normalize_all()
         isler.init(db)
         profil.init(db)
-        profil.migrate(db())
         canli.init(db, DB_LOCK)
         _indexes()
         isler.migrate(db())
@@ -508,6 +507,7 @@ def init_db():
         gunler.init(db, get_setting)
         hepsiburada.migrate(db())
         gunler.migrate(db())
+        profil.migrate(db())   # ty_lines.channel sütunundan sonra gelmeli
         sync_part_grams()
         for col in ("order_date", "due_date"):   # eski örnek veriler tarihi saniye olarak yazmıştı → YYYY-AA-GG
             db().execute(f"UPDATE custom_orders SET {col}=date(CAST({col} AS INTEGER),'unixepoch','localtime') "
@@ -4163,6 +4163,49 @@ def api_stock_issue_resolve_all(req):
     return {"ok": True}
 
 
+def _week_agg(c, t0, t1):
+    """[t0, t1) arasında pazaryerlerinden gelen siparişler: gün (Pzt=0) ve saat sayıları, kategori → ürün adetleri. İptaller sayılmaz."""
+    days, hours, cats, seen = [0] * 7, [0] * 24, {}, set()
+    for r in c.execute("""SELECT COALESCE(l.package_id, l.order_number) k, l.order_date od, l.quantity q, COALESCE(p.name, l.product_name) nm,
+                                 l.product_id pid, p.category cat, l.ty_status st
+                          FROM ty_lines l LEFT JOIN products p ON p.id=l.product_id
+                          WHERE l.order_date >= ? AND l.order_date < ?""", (t0 * 1000, t1 * 1000)):
+        if r["st"] in trendyol.CANCEL_STATES:
+            continue
+        lt = time.localtime(r["od"] / 1000)
+        if r["k"] not in seen:
+            seen.add(r["k"])
+            days[lt.tm_wday] += 1
+            hours[lt.tm_hour] += 1
+        ps = cats.setdefault(r["cat"] or "", {})
+        x = ps.setdefault(r["pid"] or r["nm"], [r["nm"] or "Adsız ürün", 0])
+        x[1] += r["q"] or 1
+    out = [{"name": k, "qty": sum(x[1] for x in v.values()), "top": sorted(v.values(), key=lambda x: -x[1])[:3]} for k, v in cats.items()]
+    out.sort(key=lambda x: (x["name"] == "", -x["qty"]))
+    return {"days": days, "hours": hours, "cats": out, "total": sum(days), "qty": sum(x["qty"] for x in out)}
+
+
+@route("GET", "/api/week-stats")
+def api_week_stats(req):
+    """Haftalık istatistik (Pazartesi–Pazar). off=1: geçen hafta… mode=avg: bitmiş son 4 haftanın ortalaması."""
+    try:
+        off = max(0, min(104, int(req.query.get("off") or 0)))
+    except ValueError:
+        off = 0
+    c, lt = db(), time.localtime()
+    # mktime taşan günü kendi düzeltir; yaz saati değişse de hafta gece yarısında başlar
+    mon = lambda k: int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday - lt.tm_wday - 7 * k, 0, 0, 0, 0, 0, -1)))
+    if req.query.get("mode") == "avg":
+        first = c.execute("SELECT MIN(order_date) FROM ty_lines WHERE order_date > 0").fetchone()[0]
+        n = 4
+        while n > 1 and (not first or first / 1000 >= mon(n - 1)):
+            n -= 1   # panel yeni kurulduysa boş haftalar ortalamayı düşürmesin
+        a = _week_agg(c, mon(n), mon(0))
+        return {**a, "mode": "avg", "weeks": n, "start": mon(n), "end": mon(0) - 1, "days": [round(x / n, 1) for x in a["days"]]}
+    cur, prev = _week_agg(c, mon(off), mon(off - 1)), _week_agg(c, mon(off + 1), mon(off))
+    return {**cur, "mode": "week", "off": off, "start": mon(off), "end": mon(off - 1) - 1, "prev": prev["days"], "today": lt.tm_wday if off == 0 else None}
+
+
 @route("GET", "/api/dashboard")
 def api_dashboard(req):
     c = db()
@@ -6062,6 +6105,17 @@ def api_profile_prefs(req, pid):
 @route("PUT", "/api/profiles/{pid}/prefs")
 def api_profile_prefs_save(req, pid):
     return _prof(profil.prefs_patch, pid, req.query.get("dev"), req.json())
+
+
+@route("POST", "/api/profiles/{pid}/finish")
+def api_profile_finish(req, pid):
+    """Paketleme bitti: kişinin bugünkü sayısı + hâlâ Yeni'de duran sipariş sayısı; günlüğe de yazılır."""
+    me = next((p for p in profil.listing()["profiles"] if str(p["id"]) == str(pid)), None)
+    if not me:
+        raise ApiError("Profil bulunamadı", 404)
+    left = sum(1 for p in trendyol.orders(None, None, None)["packages"] if p.get("tab") == "new")
+    profil.add(me["id"], "paydos", title=f"{me['today']} sipariş hazırlandı, {left} kaldı", qty=me["today"])
+    return {"name": me["name"], "today": me["today"], "left": left}
 
 
 @route("PUT", "/api/profiles/{pid}")
