@@ -3466,7 +3466,7 @@ function cityDen(c) {
 }
 const NEAR_PIN = '<svg class="nb-pin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.3 7-11.5a7 7 0 0 0-14 0C5 14.7 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>';
 function nearBand(p) {
-  if (!TYO_ACTIVE.has(p.tab) || !isNear(p)) return '';
+  if (p.tab === 'cancelled' || !isNear(p)) return '';
   const sd = !!S.settings?.store_district;
   return `<div class="near-band" role="note"><i></i><i></i><i></i>${NEAR_PIN}<div><b>${esc(cityDen(S.settings.store_city))} sipariş!</b><small>${p.district ? `${esc(p.district)} · ` : ''}mağazanla aynı ${sd ? 'ilçe' : 'şehir'}</small></div></div>`;
 }

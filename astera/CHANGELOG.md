@@ -1,5 +1,8 @@
 # Sürüm notları
 
+## 1.17.30
+- Mağazanızla aynı ilçeden sipariş bandı artık Kargoda ve Teslim siparişlerinde de çıkıyor (iptal ve iadelerde çıkmaz).
+
 ## 1.17.29
 - Pano'nun en üstünde haftalık istatistik: pazartesiden pazara gelen siparişler (arkada bir önceki hafta), günün yoğun saatleri ve kategoriye göre satış. Oklarla eski haftalar, düğmeyle son 4 haftanın ortalaması.
 - Mağazanızla aynı ilçeden sipariş açılınca üstten turkuaz bant iner ve kendi sesi çalar (il ve ilçe: Ayarlar → Kargo).
