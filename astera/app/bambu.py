@@ -454,9 +454,9 @@ def handle(printer, gstate, prev_state, task_key, prev_task, s):
     if gstate in ACTIVE:
         # Yazıcı aynı anda tek iş basar: bu yazıcıda başka göreve bağlı açık baskı varsa o bitmiştir, sonucunu sor.
         # Sadece hazırlık aşamasını görmüş (hiç basmamış) kayıt bitmiş sayılmaz: aynı baskıdır, yeni göreve taşınır.
-        for old in _db().execute("""SELECT id, ends_at, bambu_state, bambu_percent FROM print_jobs WHERE status='printing' AND printer=?
+        for old in _db().execute("""SELECT id, ends_at, bambu_state, bambu_percent, batch FROM print_jobs WHERE status='printing' AND printer=?
                                     AND bambu_task IS NOT NULL AND bambu_task<>?""", (printer, task_key)).fetchall():
-            if _pre_only(old) and not linked:
+            if _pre_only(old) and (not linked or (old["batch"] and linked["batch"] == old["batch"])):
                 _db().execute("UPDATE print_jobs SET bambu_task=? WHERE id=?", (task_key, old["id"]))
                 linked = _db().execute("SELECT * FROM print_jobs WHERE id=?", (old["id"],)).fetchone()
                 continue
@@ -468,7 +468,9 @@ def handle(printer, gstate, prev_state, task_key, prev_task, s):
             j = _db().execute("""SELECT * FROM print_jobs WHERE status='printing' AND printer=? AND bambu_task IS NULL
                                  ORDER BY id DESC LIMIT 1""", (printer,)).fetchone()
             if j:
-                _db().execute("UPDATE print_jobs SET bambu_task=? WHERE id=?", (task_key, j["id"]))
+                # aynı tablada birlikte açılmış ürünler (batch) de aynı göreve bağlanır
+                _db().execute("UPDATE print_jobs SET bambu_task=? WHERE id=? OR (batch IS NOT NULL AND batch=? AND status='printing' AND bambu_task IS NULL)",
+                              (task_key, j["id"], j["batch"]))
                 linked = j
             elif (printer, task_key) in _ignored:
                 return
@@ -508,7 +510,8 @@ def handle(printer, gstate, prev_state, task_key, prev_task, s):
         j = linked or _db().execute("SELECT * FROM print_jobs WHERE status='printing' AND bambu_task=?", (task_key,)).fetchone()
         if not j or _pre_only(j):
             if j:
-                _db().execute("UPDATE print_jobs SET bambu_task=NULL, bambu_state=NULL WHERE id=?", (j["id"],))
+                _db().execute("UPDATE print_jobs SET bambu_task=NULL, bambu_state=NULL WHERE id=? OR (status='printing' AND printer=? AND bambu_task=?)",
+                              (j["id"], printer, task_key))
             with _ev_lock:
                 _events[:] = [e for e in _events if not (e["printer"] == printer and e["task"] == task_key)]
             return
@@ -617,6 +620,33 @@ def link_event(event_id, job_id, file_name, product_id, component_id=None, remem
             nm = ev.get("names") or []
             if len(nm) == 1 and nm[0].get("name"):
                 remember(_obj_key(nm[0]["name"]), product_id=None if component_id else product_id, component_id=component_id)
+
+
+def link_batch(event_id, ids):
+    """Tek tabladaki birden çok ürün: hepsi yazıcının aynı görevine bağlanır. Dosya tek bir ürüne öğretilmez,
+    dosyadaki gram ürünlerin bilinen gramlarına (yoksa adetlerine) göre bölünür."""
+    if not ids:
+        return
+    if len(ids) == 1:
+        return link_event(event_id, ids[0], None, None, remember_file=False)
+    with _ev_lock:
+        ev = next((e for e in _events if e["id"] == event_id), None)
+        grams = ev.pop("grams", None) if ev else None
+    link_event(event_id, ids[0], None, None, remember_file=False)
+    if not ev:
+        return
+    f = _db().execute("SELECT * FROM print_jobs WHERE id=?", (ids[0],)).fetchone()
+    for i in ids[1:]:
+        _db().execute("""UPDATE print_jobs SET bambu_task=?, bambu_state=?, bambu_percent=?, started_at=?, ends_at=?, note=? WHERE id=?""",
+                      (f["bambu_task"], f["bambu_state"], f["bambu_percent"], f["started_at"], f["ends_at"], f["note"], i))
+    if grams:
+        js = _db().execute(f"""SELECT j.id, j.quantity, p.grams FROM print_jobs j LEFT JOIN products p ON p.id=j.product_id
+                               WHERE j.id IN ({','.join('?' * len(ids))})""", ids).fetchall()
+        w = [(j["quantity"] or 1) * (j["grams"] or 0) for j in js]
+        if not all(w):
+            w = [j["quantity"] or 1 for j in js]
+        for j, x in zip(js, w):
+            _db().execute("UPDATE print_jobs SET file_grams=? WHERE id=?", (round(grams * x / (sum(w) or 1), 1), j["id"]))
 
 
 def event_for(printer):
@@ -1547,8 +1577,14 @@ def apply_names(printer, task_key, file_name, names):
             # kendiliğinden başlatılamadı ama nesnelerden bulunan ürün pencerede hazır seçili gelsin (dosya adından tahmin edilen değil)
             pids = {p["id"] for p, _ in matched}
             if ev is not None:
+                agg0 = {}
+                for p, n in matched:
+                    agg0.setdefault(p["id"], [p, 0])[1] += n
                 with _ev_lock:
                     ev["auto_why"] = why
+                    # tablada birden çok tür nesne var: tanınanlar pencerede işaretli gelsin
+                    if len(groups) > 1 and agg0:
+                        ev["items"] = [{"product_id": p["id"], "quantity": max(1, n // max(1, int(p["set_size"] or 1)))} for p, n in agg0.values()]
                     if len(pids) == 1:
                         p, n = matched[0][0], sum(x[1] for x in matched)
                         has_parts = "parçalı" in why

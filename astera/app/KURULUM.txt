@@ -5,29 +5,37 @@ Astera, bilgisayarında çalışan ve tarayıcıdan açılan bir stok / üretim 
 yönetim paneli. Tek ihtiyacı Python. Başka hiçbir program ya da paket kurman gerekmez.
 
 
-1) PYTHON'U KUR (bir kez)
--------------------------
-1. https://www.python.org/downloads/ adresine gir, sarı "Download Python 3.x" düğmesine bas.
-2. İnen dosyayı çalıştır.
-3. İLK EKRANDA EN ALTTAKİ "Add python.exe to PATH" KUTUSUNU İŞARETLE.  (Çok önemli!)
-4. "Install Now" de, bitince "Close".
-
-Kontrol: Başlat menüsüne "cmd" yaz, aç ve şunu yaz:
-      py --version
-"Python 3.x.x" yazıyorsa tamam. Hata verirse Python'u kaldırıp 3. adımı unutmadan tekrar kur.
+RESİMLİ ANLATIM:  Kurulum_Kilavuzu.html  dosyasına çift tıkla.
 
 
-2) ASTERA'YI YERLEŞTİR
-----------------------
+1) ZIP'İ ÇIKAR
+--------------
 1. Zip dosyasına sağ tıkla > "Tümünü ayıkla".
 2. Çıkan "Atolye" klasörünü kalıcı bir yere taşı, örneğin  C:\Atolye
    (Masaüstü ya da İndirilenler'de bırakma; yanlışlıkla silinmesin.)
+Zip'in içinden çalıştırma; dosyaları bulamaz.
+
+
+2) PYTHON'U KUR (bir kez)
+-------------------------
+1. https://www.python.org/downloads/ adresine gir.
+2. Büyük sarı düğmenin ALTINDAKİ "standalone installer for Python 3.x" bağlantısına bas, inen dosyayı aç.
+3. İLK EKRANDA EN ALTTAKİ "Add python.exe to PATH" KUTUSUNU İŞARETLE.  (Çok önemli!)
+4. "Install Now" de, bitince "Close".
+Sarı düğmeye ("Download Python install manager") bastıysan o da olur: "Install" de,
+siyah pencerede soru gelirse Y yazıp Enter'a bas.
+
+Kontrol: Başlat menüsüne "cmd" yaz, aç ve şunu yaz:
+      py --version
+"Python 3.x.x" yazıyorsa tamam.
 
 
 3) ÇALIŞTIR
 -----------
 1. Atolye klasöründeki  Baslat.bat  dosyasına çift tıkla.
-2. Siyah bir pencere açılır ve tarayıcı kendiliğinden  http://localhost:8080  adresinde açılır.
+   "Windows kişisel bilgisayarınızı korudu" derse: Ek bilgi > Yine de çalıştır.
+2. Siyah bir pencere açılır, panel hazır olunca tarayıcı kendiliğinden  http://localhost:8080  adresini açar.
+   Python yoksa siyah pencere bunu söyler, indirme sayfasını ve resimli kılavuzu açar.
 3. Windows Güvenlik Duvarı soru sorarsa "Özel ağlar" için İZİN VER.
    (Telefondan ve diğer bilgisayarlardan erişim bununla açılır.)
 4. Siyah pencere açık kaldığı sürece panel çalışır. Pencereyi kapatırsan panel durur.
@@ -83,7 +91,10 @@ Bilgisayar değiştirirken: Atolye klasörünün tamamını (data dahil) yeni bi
 
 SORUN GİDERME
 -------------
-- "Python bulunamadı": Python'u "Add python.exe to PATH" işaretli olarak yeniden kur.
+- "PYTHON BULUNAMADI": Python kurulu değil ya da çok eski. 2. adımı yap, Baslat'ı yeniden aç.
+- Python'u kurdun, yine aynı: bilgisayarı yeniden başlat. Olmazsa Başlat menüsüne "diğer adları" yaz,
+  "Uygulama yürütme diğer adlarını yönet"te "Uygulama Yükleyicisi" python.exe ve python3.exe satırlarını kapat.
+- "ASTERA DOSYALARI BULUNAMADI": Baslat zip'in içinden açılmış. 1. adımı yap.
 - Tarayıcı açılmadı: elle  http://localhost:8080  adresini aç.
-- Pencere hemen kapanıyor / "8080 kullanılıyor": Astera zaten arka planda çalışıyor olabilir; Durdur.bat'a bas, tekrar dene.
+- "WinError 10048": 8080'i başka bir program kullanıyor. Durdur.bat'a bas, tekrar dene.
 - Telefondan açılmıyor: bilgisayar ve telefon aynı Wi-Fi'de mi? Güvenlik Duvarı'nda Python'a "Özel ağ" izni verildi mi?

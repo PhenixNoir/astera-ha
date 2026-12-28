@@ -220,6 +220,9 @@ def hook(name, req, args, res, pre):
         undo(ids if ok is None else ok)
     elif name == "api_job_create":
         add(pid, "baski", res.get("id"), res.get("product_name") or res.get("name") or res.get("title") or "Baskı", res.get("printer"), res.get("quantity") or 0)
+    elif name == "api_jobs_multi":
+        for j in res.get("jobs") or []:
+            add(pid, "baski", j["id"], j.get("product_name") or "Baskı", j.get("printer"), j.get("quantity") or 0)
     elif name == "api_pq_start":
         b = req.json()
         add(pid, "baski", f"p{b.get('product_id')}", _prod(b.get("product_id")), ", ".join(str(x) for x in (b.get("printers") or [])), int(b.get("qty") or 0) * max(1, int(b.get("repeat") or 1)))
@@ -237,7 +240,7 @@ def hook(name, req, args, res, pre):
             add(pid, "ozel", args["oid"], " ".join(x for x in (res.get("first_name"), res.get("last_name")) if x) or res.get("title") or f"#{args['oid']}", res.get("stage_label") or {"new": "Yeni", "printing": "Baskıda", "ready": "Hazır", "delivered": "Teslim edildi", "cancelled": "İptal"}.get(res.get("status"), res.get("stage") or ""))
 
 
-HOOKED = {"api_ty_picking", "api_ty_label", "api_ty_label_data", "api_ty_label_mark", "api_ty_back", "api_hb_unpack", "api_job_create", "api_pq_start",
+HOOKED = {"api_ty_picking", "api_ty_label", "api_ty_label_data", "api_ty_label_mark", "api_ty_back", "api_hb_unpack", "api_job_create", "api_jobs_multi", "api_pq_start",
           "api_job_complete", "api_product_stock", "api_order_update"}
 
 

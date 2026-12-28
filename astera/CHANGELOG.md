@@ -1,5 +1,15 @@
 # Sürüm notları
 
+## 1.17.31
+
+- Yeni baskı: "Tablada birden fazla ürün var" tiki. Pencere genişler, birden çok ürün işaretlenir, her birinin adedi ayrı girilir; aynı renkler tek satırda toplanır
+- Tabla bitince bütün ürünlerin sağlam adedi tek pencerede sorulur; tek bildirim gelir, makine saati bir kez sayılır
+- Makine çizelgesinde aynı tabladaki ürünler tek çubukta görünür
+- Özel siparişte toplam fiyat her zaman elle yazılabilir
+- Üst menüde Ayarlar düğmesi yenilendi, geçiş animasyonu düzeldi
+- Cam görünümde sayfa kaydırılınca üstte kalan sert kenarlı bulanık şerit düzeldi
+- Windows için yeni Baslat.bat ve görselli kurulum kılavuzu
+
 ## 1.17.30
 - Mağazanızla aynı ilçeden sipariş bandı artık Kargoda ve Teslim siparişlerinde de çıkıyor (iptal ve iadelerde çıkmaz).
 

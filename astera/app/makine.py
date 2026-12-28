@@ -38,7 +38,7 @@ def _day_end(d):
 
 def _dur(r, now):
     s = r["started_at"] or 0
-    if not s:
+    if not s or r.get("_sib"):
         return 0
     if r["status"] == "printing":
         e = min(now, r["ends_at"] or now)
@@ -50,12 +50,19 @@ def _dur(r, now):
 
 
 def _jobs():
-    return [dict(r) for r in _db().execute(
-        """SELECT j.printer, j.status, j.started_at, j.ends_at, j.finished_at, j.quantity, j.good_quantity, j.product_id, j.component_id, j.order_id,
+    rows = [dict(r) for r in _db().execute(
+        """SELECT j.id, j.batch, j.bambu_task, j.printer, j.status, j.started_at, j.ends_at, j.finished_at, j.quantity, j.good_quantity, j.product_id, j.component_id, j.order_id,
                   COALESCE(p.name, c.name, o.title, NULLIF(TRIM(COALESCE(o.first_name,'') || ' ' || COALESCE(o.last_name,'')), ''), 'Diğer') name
            FROM print_jobs j LEFT JOIN products p ON p.id=j.product_id LEFT JOIN components c ON c.id=j.component_id
            LEFT JOIN custom_orders o ON o.id=j.order_id
-           WHERE j.status IN ('success','partial','failed','printing') AND j.printer IS NOT NULL AND j.printer<>''""")]
+           WHERE j.status IN ('success','partial','failed','printing') AND j.printer IS NOT NULL AND j.printer<>'' ORDER BY j.id""")]
+    seen = set()   # tek tablada birden çok ürün: makine bir kez çalıştı, süre yalnız ilk kayıtta sayılır
+    for r in rows:
+        k = (r["printer"], r["batch"] or (r["bambu_task"] and (r["bambu_task"], r["started_at"])))
+        if k[1]:
+            r["_sib"] = k in seen
+            seen.add(k)
+    return rows
 
 
 def _stats(mine, now):
@@ -75,7 +82,7 @@ def _stats(mine, now):
         g["hours"] = round(g["hours"], 1)
     ok = sum(1 for j in done if j["status"] == "success")
     part = sum(1 for j in done if j["status"] == "partial")
-    durs = [_dur(j, now) for j in done]
+    durs = [_dur(j, now) for j in done if not j.get("_sib")]
     longest = max(done, key=lambda j: _dur(j, now)) if done else None
     units = sum((j["good_quantity"] if j["good_quantity"] is not None else (j["quantity"] or 0)) for j in done if j["status"] != "failed")
     first = min((j["started_at"] or now) for j in mine) if mine else None

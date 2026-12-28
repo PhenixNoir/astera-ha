@@ -395,7 +395,7 @@ def migrate():
             c.execute(f"ALTER TABLE products ADD COLUMN {col} {typ}")
     jcols = _columns("print_jobs")
     for col, typ in (("bambu_task", "TEXT"), ("bambu_state", "TEXT"), ("bambu_percent", "INTEGER"), ("bambu_layer", "TEXT"),
-                     ("component_id", "INTEGER"), ("file_grams", "REAL"), ("order_items", "TEXT")):
+                     ("component_id", "INTEGER"), ("file_grams", "REAL"), ("order_items", "TEXT"), ("batch", "TEXT")):
         if col not in jcols:
             c.execute(f"ALTER TABLE print_jobs ADD COLUMN {col} {typ}")
     if "price" not in _columns("spools"):
@@ -1906,6 +1906,40 @@ def api_job_create(req):
     return _job1(res["id"])
 
 
+@route("POST", "/api/jobs/multi")
+def api_jobs_multi(req):
+    """Tek tablada birden çok ürün: her ürün kendi baskı kaydıyla açılır, ortak "batch" ile birlikte yürür.
+    items: [{product_id, quantity, parts, spools}]; makine, süre ve yazıcı görevi ortaktır."""
+    b = req.json()
+    items = [x for x in (b.get("items") or []) if isinstance(x, dict)][:40]
+    if not items:
+        raise ApiError("Tabladaki ürünleri seçin")
+    if len({int(x.get("product_id") or 0) for x in items}) != len(items):
+        raise ApiError("Aynı ürün iki kez seçilmiş")
+    ids = []
+    for it in items:
+        body = {k: b.get(k) for k in ("duration_minutes", "printer", "finished")}
+        body.update({k: it.get(k) for k in ("product_id", "quantity", "parts")})
+        j = _create_job(_FakeReq(body))
+        attach_spools(j["id"], it.get("spools"))
+        ids.append(j["id"])
+    if len(ids) > 1:
+        db().execute(f"UPDATE print_jobs SET batch=? WHERE id IN ({','.join('?' * len(ids))})", (f"b{ids[0]}", *ids))
+    if b.get("bambu_event"):
+        bambu.link_batch(b["bambu_event"], ids)
+    return {"jobs": [_job1(i) for i in ids]}
+
+
+def plate_mates(jid):
+    """Aynı tabladaki açık baskılar (kendisi dahil): birlikte açılmış ya da yazıcının aynı görevine bağlı olanlar."""
+    j = db().execute("SELECT * FROM print_jobs WHERE id=?", (int(jid),)).fetchone()
+    if not j:
+        return []
+    return [r[0] for r in db().execute(
+        """SELECT id FROM print_jobs WHERE status='printing' AND (id=? OR (batch IS NOT NULL AND batch=?)
+           OR (bambu_task IS NOT NULL AND bambu_task=? AND printer=?)) ORDER BY id""", (j["id"], j["batch"], j["bambu_task"], j["printer"]))]
+
+
 def attach_spools(jid, items):
     for it in items or []:
         sid = int(it.get("spool_id") or 0)
@@ -2196,13 +2230,15 @@ def _job1(jid):
 @route("POST", "/api/jobs/{jid}/snooze")
 def api_job_snooze(req, jid):
     minutes = max(1, int(req.json().get("minutes") or 15))
-    db().execute("UPDATE print_jobs SET ends_at=? WHERE id=? AND status='printing'", (now() + minutes * 60, int(jid)))
+    for i in plate_mates(jid):
+        db().execute("UPDATE print_jobs SET ends_at=? WHERE id=? AND status='printing'", (now() + minutes * 60, i))
     return _job1(int(jid))
 
 
 @route("POST", "/api/jobs/{jid}/finish-now")
 def api_job_finish_now(req, jid):
-    db().execute("UPDATE print_jobs SET ends_at=? WHERE id=? AND status='printing'", (now(), int(jid)))
+    for i in plate_mates(jid):
+        db().execute("UPDATE print_jobs SET ends_at=? WHERE id=? AND status='printing'", (now(), i))
     return _job1(int(jid))
 
 
@@ -2355,19 +2391,31 @@ def api_job_printer(req, jid):
         raise ApiError("Makine bulunamadı")
     if pr == (j["printer"] or ""):
         return _job1(int(jid))
-    db().execute("UPDATE print_jobs SET printer=?, bambu_task=NULL, bambu_state=NULL, bambu_percent=NULL, bambu_layer=NULL WHERE id=?",
-                 (pr or None, int(jid)))
+    mates = plate_mates(jid)
+    for i in mates:
+        db().execute("UPDATE print_jobs SET printer=?, bambu_task=NULL, bambu_state=NULL, bambu_percent=NULL, bambu_layer=NULL WHERE id=?",
+                     (pr or None, i))
     if j["order_id"] and pr:
         db().execute("UPDATE custom_orders SET printer=? WHERE id=? AND COALESCE(printer,'')=?", (pr, j["order_id"], j["printer"] or ""))
     ev = bambu.event_for(pr) if pr else None
     if ev:
-        bambu.link_event(ev["id"], int(jid), None, None, remember_file=False)
+        if len(mates) > 1:
+            bambu.link_batch(ev["id"], mates)
+        else:
+            bambu.link_event(ev["id"], int(jid), None, None, remember_file=False)
     db().commit()
     return _job1(int(jid))
 
 
 @route("POST", "/api/jobs/{jid}/ignore")
 def api_job_ignore(req, jid):
+    ids = plate_mates(jid) if req.json().get("plate") else [int(jid)]
+    for i in ids or [int(jid)]:
+        _ignore_job(i)
+    return {"ok": True}
+
+
+def _ignore_job(jid):
     """Baskıyı yok say: hiç açılmamış gibi silinir. Stok, fire, makara ve istatistik değişmez.
     Yazıcı görevine bağlıysa o görev bir daha sorulmaz."""
     j = db().execute("SELECT * FROM print_jobs WHERE id=? AND status='printing'", (int(jid),)).fetchone()
@@ -2387,11 +2435,11 @@ def api_job_ignore(req, jid):
 
 @route("POST", "/api/jobs/{jid}/cancel")
 def api_job_cancel(req, jid):
-    j = db().execute("SELECT * FROM print_jobs WHERE id=? AND status='printing'", (int(jid),)).fetchone()
-    db().execute("UPDATE print_jobs SET status='cancelled', good_quantity=0, finished_at=? WHERE id=? AND status='printing'",
-                 (now(), int(jid)))
-    if j and j["order_id"]:
-        order_after_job(j["order_id"])
+    for i in (plate_mates(jid) if req.json().get("plate") else [int(jid)]):
+        j = db().execute("SELECT * FROM print_jobs WHERE id=? AND status='printing'", (i,)).fetchone()
+        db().execute("UPDATE print_jobs SET status='cancelled', good_quantity=0, finished_at=? WHERE id=? AND status='printing'", (now(), i))
+        if j and j["order_id"]:
+            order_after_job(j["order_id"])
     return {"ok": True}
 
 
@@ -3031,7 +3079,7 @@ def clean_order(b):
             out[f] = (str(out[f] or "").strip()[:60]) or None
     if "item_opts" in out:
         o = out["item_opts"] if isinstance(out["item_opts"], dict) else {}
-        out["item_opts"] = json.dumps({k: bool(o.get(k)) for k in ("parts", "priced", "color", "steps")})
+        out["item_opts"] = json.dumps({k: bool(o.get(k)) for k in ("parts", "priced", "color", "steps", "mtotal")})
     return out
 
 
@@ -3054,7 +3102,10 @@ def apply_items(data, old_items=None, total_grams=None):
         if opts.get("priced"):
             g = sum((gr or 0) * n for _, n, gr, _, _ in lv)
             data["grams"] = round(g / units, 3) if g else None
-            data["price"] = round(sum((k.get("price") or 0) * k["qty"] for k in items), 2) or None
+            # toplam elle yazıldıysa (mtotal) ya da kalemlere hiç fiyat girilmediyse yazılan toplam korunur
+            s = round(sum((k.get("price") or 0) * k["qty"] for k in items), 2)
+            if s and not (opts.get("mtotal") and data.get("price") is not None):
+                data["price"] = s
         elif total_grams not in (None, ""):
             data["grams"] = round(max(0.0, float(total_grams)) / units, 3)
     return data

@@ -183,12 +183,25 @@ def _printers():
 
 def _jobs():
     wanted = {}
-    for j in _db().execute("""SELECT j.id, j.quantity, j.printer, j.ends_at, j.bambu_state,
+    rows = _db().execute("""SELECT j.id, j.quantity, j.printer, j.ends_at, j.bambu_state, j.batch, j.bambu_task,
                                      COALESCE(p.name || COALESCE(' — ' || NULLIF(p.variant_label,''), ''), c.name, 'Özel sipariş') name
                               FROM print_jobs j LEFT JOIN products p ON p.id=j.product_id LEFT JOIN components c ON c.id=j.component_id
                               WHERE j.status='printing' AND j.ends_at<=?
-                                AND COALESCE(j.bambu_state,'') NOT IN ('RUNNING','PREPARE','PAUSE','SLICING')""", (_now(),)):
+                                AND COALESCE(j.bambu_state,'') NOT IN ('RUNNING','PREPARE','PAUSE','SLICING') ORDER BY j.id""", (_now(),)).fetchall()
+    plates = {}
+    for j in rows:
+        if j["bambu_task"] or j["batch"]:
+            plates.setdefault((j["printer"], j["bambu_task"] or j["batch"]), []).append(j)
+    for j in rows:
         failed = j["bambu_state"] == "FAILED"
+        mates = plates.get((j["printer"], j["bambu_task"] or j["batch"])) or []
+        if len(mates) > 1:   # tek tablada birden çok ürün: tek bildirim
+            if j["id"] != mates[0]["id"]:
+                continue
+            wanted[f"job:{j['id']}"] = ("print_done", "bad" if failed else "ok",
+                                        f"Baskı {'durdu' if failed else 'bitti'}: {len(mates)} ürün{' · ' + j['printer'] if j['printer'] else ''}",
+                                        ", ".join(f"{m['name']} ×{m['quantity']}" for m in mates)[:180] + " · sonucu girin", {"t": "job", "id": j["id"]})
+            continue
         try:
             queued = _db().execute("SELECT 1 FROM print_queue WHERE job_id=?", (j["id"],)).fetchone()
         except Exception:  # noqa — tablo yoksa (eski veri)

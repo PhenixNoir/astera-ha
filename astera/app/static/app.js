@@ -2449,8 +2449,10 @@ async function openNewPrint(arg) {
         <label class="search">${icon('search')}<input class="input" id="np-q" placeholder="Ara" autocomplete="off"></label>
         <div class="picker" id="np-list"></div>
       </div>
+      <label class="switch sm np-mt" id="np-mt"><input type="checkbox" id="np-mt-in"><span><b>Tablada birden fazla ürün var</b><small class="muted">Listeden hepsini işaretle, her birinin adedini gir</small></span></label>
       <label class="switch sm np-remember hidden" id="np-remember"><input type="checkbox" id="np-remember-in" checked><span>Yazıcıdaki dosyayı (<b id="np-remember-file"></b>) bu kayda bağla <small class="muted">— sonraki seferde kendiliğinden tanınır. Tek seferlik baskıysa işareti kaldırın.</small></span></label>
       </div>
+      <div class="np-c np-cm hidden" id="np-cm"></div>
       <div class="np-c np-c2">
       <div class="field hidden" id="np-parts-field"><span>Bu baskıda hangi parçalar var?</span><div id="np-parts"></div></div>
       <div class="row" style="align-items:end">
@@ -2477,6 +2479,9 @@ async function openNewPrint(arg) {
     <div class="modal-f"><span class="np-fsum" id="np-fsum"></span><div class="right"><button class="btn" data-act="close">Vazgeç</button><span class="rep hidden" id="np-rep" title="Aynı tablalar art arda kaç kez kuyruğa girsin"><button type="button" class="icon-btn" data-act="rep-step" data-k="np" data-d="-1" aria-label="Azalt">−</button><b id="np-rep-n">1×</b><button type="button" class="icon-btn" data-act="rep-step" data-k="np" data-d="1" aria-label="Artır">+</button></span><button class="btn btn-primary btn-lg" data-act="np-start" id="np-start">Baskıyı başlat</button></div></div>`, 'np-modal');
 
   $('#np-side').addEventListener('click', npSideClick);
+  $('#np-mt-in').addEventListener('change', (e) => npMultiSet(e.target.checked));
+  $('#np-cm').addEventListener('click', npMultiClick);
+  $('#np-cm').addEventListener('input', (e) => { const i = e.target.closest('[data-nm-q]'); if (!i) return; const [pid, part] = i.dataset.nmQ.split(':').map(Number); npMultiQty(pid, part || 0, parseInt(i.value) || 0, true); });
   $('#np-side').addEventListener('input', (e) => { const i = e.target.closest('[data-np-leaf]'); if (!i) return; npSideSet(i.dataset.npLeaf, parseInt(i.value) || 0, false); });
   $('#np-q').addEventListener('input', (e) => { NP.q = e.target.value; npRenderList(); });
   ['#np-h', '#np-m', '#np-qty'].forEach((s) => $(s).addEventListener('input', npEnds));
@@ -2542,6 +2547,8 @@ function npRememberUI() {
 function npSetModeLabel() { const l = $('#np-qty-label'); if (l) l.textContent = 'Kaç adet?'; }
 function npSetMode(mode, initial) {
   npSetModeLabel();
+  if (NP.multi) npMultiSet(false, true);
+  $('#np-mt')?.classList.toggle('hidden', mode !== 'product');
   NP.mode = mode; NP.pid = null; NP.oid = null; NP.cid = null; NP.q = ''; NP.parts = null; NP.slots = []; setTimeout(npInfo); setTimeout(npSendUI);
   $('#np-parts-field').classList.add('hidden'); $('#np-qty-field').classList.remove('hidden');
   if (!initial) $('#np-q').value = '';
@@ -2652,13 +2659,86 @@ function npRenderList() {
   } else {
     const list = S.products.filter((x) => !q || trLower(x.name + ' ' + (x.file_name || '')).includes(q));
     const groups = npGroups(list);
-    const item = (x) => `<button type="button" class="pick${NP.pid === x.id ? ' on' : ''}" data-act="np-pick" data-id="${x.id}">
-      ${miniThumb(x.thumbnail)}<span><span class="t">${esc(x.name)}</span>${x._need ? ` <span class="tag tag-bad">${x._need} eksik</span>` : ''}<br><span class="s">${x.category ? esc(x.category) + ' · ' : ''}${x.print_type} · ${fmtDur(x.print_minutes)}${x.set_size > 1 ? ` · ${x.set_size}'lü set` : ''} · stok ${x.stock}${x.printed_90 ? ` · 90 günde ${x.printed_90} basıldı` : ''}</span></span>${spools(x.materials, 4)}</button>`;
+    const mi = NP.multi ? new Set(NP.items.map((q) => q.pid)) : null;
+    const item = (x) => `<button type="button" class="pick${mi ? `${mi.has(x.id) ? ' on' : ''} mt` : NP.pid === x.id ? ' on' : ''}" data-act="np-pick" data-id="${x.id}"${mi ? ` aria-pressed="${mi.has(x.id)}"` : ''}>
+      ${mi ? `<span class="mt-cb" aria-hidden="true">${icon('check')}</span>` : ''}${miniThumb(x.thumbnail)}<span><span class="t">${esc(x.name)}</span>${x._need ? ` <span class="tag tag-bad">${x._need} eksik</span>` : ''}<br><span class="s">${x.category ? esc(x.category) + ' · ' : ''}${x.print_type} · ${fmtDur(x.print_minutes)}${x.set_size > 1 ? ` · ${x.set_size}'lü set` : ''} · stok ${x.stock}${x.printed_90 ? ` · 90 günde ${x.printed_90} basıldı` : ''}</span></span>${spools(x.materials, 4)}</button>`;
     $('#np-list').innerHTML = list.length ? groups.map((g) => `${g.title ? `<div class="pick-group">${g.title}</div>` : ''}${g.items.map(item).join('')}`).join('')
       : `<p class="muted">Eşleşen ürün yok.</p>`;
   }
-  $('#np-list .pick.on')?.scrollIntoView({ block: 'nearest' });
+  if (!NP.multi) $('#np-list .pick.on')?.scrollIntoView({ block: 'nearest' });
 }
+// ---------- tablada birden fazla ürün: her birinin adedi ayrı, süre / makine / makaralar ortak
+function npMultiItem(p, qty = 1) {
+  const it = { pid: p.id, qty: Math.max(1, qty), parts: null };
+  if (p.parts?.length) {   // parçalı ürün: önce eksik parçalar, eksik yoksa tam set
+    it.parts = Object.fromEntries(p.parts.map((x) => [x.id, Math.max(0, x.per_unit - (x.stock + x.in_print - p.sets_after_print * x.per_unit))]));
+    if (!Object.values(it.parts).some(Boolean)) p.parts.forEach((x) => { it.parts[x.id] = x.per_unit; });
+  }
+  return it;
+}
+const npItemN = (it) => (it.parts ? Object.values(it.parts).reduce((a, b) => a + b, 0) : it.qty);
+// ürün başına set / adet karşılığı (parçalı üründe basılan parça ÷ setteki parça)
+const npItemShare = (it, p) => (it.parts ? npItemN(it) / Math.max(1, p.parts_total) : it.qty);
+function npMultiSet(on, silent) {
+  const was = !!NP.multi; NP.multi = !!on;
+  const cb = $('#np-mt-in'); if (cb) cb.checked = NP.multi;
+  const m = $('#np-cm')?.closest('.modal'); m?.classList.toggle('np-multi', NP.multi);
+  $('#np-cm')?.classList.toggle('hidden', !NP.multi);
+  if (NP.multi && !was) {
+    const p = productById(NP.pid);
+    NP.items = p ? [npMultiItem(p, parseInt($('#np-qty')?.value) || 1)] : [];
+    if (p && NP.parts) NP.items[0].parts = { ...NP.parts };
+    NP.parts = null; NP.slots = [];
+    $('#np-parts-field').classList.add('hidden'); $('#np-qty-field').classList.add('hidden');
+  } else if (!NP.multi && was) {
+    const it = NP.items?.[0]; NP.items = []; NP.slots = []; $('#np-qty-field').classList.remove('hidden');
+    if (!silent) {
+      if (it) { const tt = NP.timeTouched; npPickProduct(it.pid); if (it.parts) { NP.parts = { ...it.parts }; npRenderParts(); } else { $('#np-qty').value = it.qty; if (tt) NP.timeTouched = true; npAutoTime(); } }
+      else NP.pid = null;
+    }
+  }
+  if (!silent) npMultiSync();
+}
+function npMultiSync(keep) {
+  if (NP.multi) NP.pid = NP.items[0]?.pid || null;
+  npRenderList(); if (NP.multi && !keep) npMultiDraw(); else if (NP.multi) npMultiSum();
+  if (NP.multi) npMultiTime(); npEnds(); npSendUI(); npResSync();
+}
+function npMultiTime() {
+  if (NP.timeTouched) return;
+  const m = Math.round(NP.items.reduce((a, it) => { const p = productById(it.pid); return a + (p?.print_minutes || 0) * npItemShare(it, p || {}); }, 0));
+  $('#np-h').value = Math.floor(m / 60); $('#np-m').value = m % 60;
+}
+function npMultiToggle(pid) {
+  const i = NP.items.findIndex((x) => x.pid === pid), p = productById(pid);
+  if (i >= 0) NP.items.splice(i, 1); else if (p) NP.items.push(npMultiItem(p));
+  npMultiSync();
+  if (i < 0) { const el = $(`#np-cm [data-nm="${pid}"]`); el?.scrollIntoView({ block: 'nearest' }); el?.classList.add('fresh'); }
+}
+function npMultiQty(pid, part, v, typing) {
+  const it = NP.items.find((x) => x.pid === pid); if (!it) return;
+  if (part) it.parts[part] = Math.max(0, Math.min(999, v)); else it.qty = Math.max(1, Math.min(999, v || 1));
+  if (!typing) { const i = $(`[data-nm-q="${pid}:${part || 0}"]`); if (i) i.value = part ? it.parts[part] : it.qty; }
+  npMultiSync(true);
+}
+function npMultiClick(e) {
+  const b = e.target.closest('[data-nm-a]'); if (!b) return;
+  const [pid, part] = (b.dataset.k || '').split(':').map(Number), it = NP.items.find((x) => x.pid === pid);
+  if (b.dataset.nmA === 'x') return npMultiToggle(pid);
+  if (it) npMultiQty(pid, part || 0, (part ? it.parts[part] : it.qty) + +b.dataset.d);
+}
+const nmStep = (k, v, min) => `<div class="stepper sm"><button type="button" data-nm-a="d" data-k="${k}" data-d="-1" aria-label="Azalt">${icon('minus')}</button><input type="number" inputmode="numeric" min="${min}" max="999" value="${v}" data-nm-q="${k}" aria-label="Adet"><button type="button" data-nm-a="d" data-k="${k}" data-d="1" aria-label="Arttır">${icon('plus')}</button></div>`;
+function npMultiDraw() {
+  const box = $('#np-cm'); if (!box) return;
+  box.innerHTML = `<div class="nm-h"><b>Bu tablada</b><span class="muted" id="nm-sum"></span></div>
+    <div class="nm-list">${NP.items.map((it) => { const p = productById(it.pid); if (!p) return '';
+      return `<div class="nm-it" data-nm="${p.id}"><div class="nm-r">${miniThumb(p.thumbnail)}<span class="nm-t"><b>${esc(p.name)}</b><small>${it.parts ? 'parça parça' : p.set_size > 1 ? `${p.set_size}'lü set` : `stok ${p.stock}`}</small></span>
+        ${it.parts ? '' : nmStep(`${p.id}:0`, it.qty, 1)}<button type="button" class="icon-btn nm-x" data-nm-a="x" data-k="${p.id}" aria-label="${esc(p.name)} tabladan çıkar" title="Tabladan çıkar">${icon('x')}</button></div>
+        ${it.parts ? `<div class="nm-parts">${p.parts.map((x) => `<div><span>${partDot(p, x.id)}${esc(x.name)}<small>sette ${x.per_unit}</small></span>${nmStep(`${p.id}:${x.id}`, it.parts[x.id] || 0, 0)}</div>`).join('')}</div>` : ''}</div>`; }).join('')
+      || '<p class="nm-none">Soldaki listeden tabladaki ürünleri işaretle. Seçtiklerin buraya gelir.</p>'}</div>`;
+  npMultiSum();
+}
+function npMultiSum() { const el = $('#nm-sum'); if (el) el.innerHTML = NP.items.length ? `${NP.items.length} ürün · toplam <b>${NP.items.reduce((a, it) => a + npItemN(it), 0)}</b>` : ''; }
 function npFill(qty, minutes) {
   $('#np-qty').value = qty || 1;
   $('#np-h').value = Math.floor((minutes || 0) / 60); $('#np-m').value = (minutes || 0) % 60;
@@ -2669,6 +2749,7 @@ function npAutoTime() {
     const mins = (compById(NP.cid)?.print_minutes || 0) * Math.max(1, parseInt($('#np-qty').value) || 1);
     $('#np-h').value = Math.floor(mins / 60); $('#np-m').value = mins % 60; npEnds(); return;
   }
+  if (NP.multi) { npMultiTime(); npEnds(); return; }
   if (NP.mode !== 'product' || NP.parts || NP.timeTouched) return;
   const p = productById(NP.pid); if (!p) return;
   const mins = (p.print_minutes || 0) * Math.max(1, parseInt($('#np-qty').value) || 1);
@@ -2677,6 +2758,7 @@ function npAutoTime() {
 }
 function npPickProduct(id) {
   const p = productById(id); if (!p) return;
+  if (NP.multi) return npMultiToggle(p.id);
   NP.pid = p.id; NP.timeTouched = false; NP.slots = [];
   $('#np-qty-label').textContent = p.set_size > 1 ? `Kaç set? (${p.set_size}'lü)` : 'Kaç adet?';
   const multi = p.parts?.length > 0;
@@ -2824,14 +2906,26 @@ function npSlotDefs() {
   const qty = Math.max(1, parseInt($('#np-qty')?.value) || 1);
   if (NP.mode === 'comp' || NP.mode === 'misc') { const c = compById(NP.cid); return c ? [{ hex: c.color_hex, label: c.color_name || colorName(c.color_hex) || 'Renk', grams: (c.grams || 0) * qty }] : []; }
   if (NP.mode === 'order') { const o = S.orders.find((x) => x.id === NP.oid); return o ? [{ hex: null, label: o.resin || (o.print_type === 'FDM' ? 'Filament' : 'Reçine'), grams: (+o.grams || 0) * qty }] : []; }
-  const p = productById(NP.pid); if (!p) return [];
+  if (NP.multi) {   // aynı renk tek yuvada toplanır; hangi ürüne kaç gram düştüğü (by) baskı kayıtlarına bölünerek yazılır
+    const out = [];
+    NP.items.forEach((it) => { const p = productById(it.pid); if (!p) return;
+      npProdSlots(p, it.qty, it.parts).forEach((d) => {
+        const k = String(d.hex || '').toUpperCase(); let s = out.find((x) => x.k === k);
+        if (!s) out.push(s = { ...d, k, grams: 0, by: {} });
+        s.grams += d.grams; s.by[p.id] = (s.by[p.id] || 0) + d.grams;
+      }); });
+    return out;
+  }
+  const p = productById(NP.pid); return p ? npProdSlots(p, qty, NP.parts) : [];
+}
+function npProdSlots(p, qty, parts) {
   let total = (p.grams || 0) * qty;
-  if (NP.parts) {
-    const sel = Object.values(NP.parts).reduce((a, b) => a + b, 0);
+  if (parts) {
+    const sel = Object.values(parts).reduce((a, b) => a + b, 0);
     total = (p.grams || 0) * sel / Math.max(1, p.parts_total);
     if (!p.parts_same_color) {
       const by = {};
-      p.parts.forEach((x) => { const q = NP.parts[x.id] || 0; if (!q || !x.color_hex) return; const k = x.color_hex.toUpperCase(); (by[k] ||= { hex: x.color_hex, label: x.color_name || colorName(x.color_hex) || 'Renk', n: 0 }).n += q; });
+      p.parts.forEach((x) => { const q = parts[x.id] || 0; if (!q || !x.color_hex) return; const k = x.color_hex.toUpperCase(); (by[k] ||= { hex: x.color_hex, label: x.color_name || colorName(x.color_hex) || 'Renk', n: 0 }).n += q; });
       const n = Object.values(by).reduce((a, x) => a + x.n, 0);
       return Object.values(by).map((x) => ({ hex: x.hex, label: x.label, grams: n ? total * x.n / n : 0 }));
     }
@@ -2852,7 +2946,7 @@ function npSyncSlots() {
   const defs = npSlotDefs(), old = NP.slots || [];
   const taken = new Set();
   NP.slots = defs.map((d, i) => {
-    const prev = old[i] && old[i].hex === d.hex ? old[i] : null;
+    const prev = NP.multi ? old.find((o) => o.k === d.k) || null : old[i] && old[i].hex === d.hex ? old[i] : null;
     let sid = prev ? prev.spool_id : bestSpool(d.hex, d.brand, d.grams, taken);
     if (sid) taken.add(sid);
     return { ...d, spool_id: sid, grams: prev?.gramsTouched ? prev.grams : Math.round(d.grams), gramsTouched: prev?.gramsTouched };
@@ -2901,7 +2995,7 @@ function openSpoolPicker(btn, i) {
 const NPH = {};
 function npInfo() {
   const host = $('#np-info'); if (!host) return;
-  const p = NP?.mode === 'product' && NP.pid ? productById(NP.pid) : null;
+  const p = NP?.mode === 'product' && NP.pid && !NP.multi ? productById(NP.pid) : null;
   if (!p) { host.innerHTML = ''; host.dataset.pid = ''; return; }
   const qty = Math.max(1, parseInt($('#np-qty')?.value) || 1), multi = p.parts?.length > 0;
   const pi = (S.pick?.items || []).find((i) => i.product_id === p.id);
@@ -2933,7 +3027,7 @@ function npEnds() { npEnds0(); npFootSum(); npAccWarn(); npInfo(); }
 let npAccT = 0;
 function npAccWarn() {
   clearTimeout(npAccT); const host = $('#np-acc'); if (!host) return;
-  if (!NP || NP.mode !== 'product' || !NP.pid || !(S.pack?.acc?.[NP.pid]?.length ?? true)) { host.innerHTML = ''; return; }
+  if (!NP || NP.multi || NP.mode !== 'product' || !NP.pid || !(S.pack?.acc?.[NP.pid]?.length ?? true)) { host.innerHTML = ''; return; }
   npAccT = setTimeout(() => accWarn(NP.pid, parseInt($('#np-qty')?.value) || 1, host), 250);
 }
 // Alt çubukta kısa özet: ne · kaç · hangi makine · ne zaman biter
@@ -2942,6 +3036,7 @@ function npFootSum() {
   const picked = NP.mode === 'order' ? S.orders.find((o) => o.id === NP.oid) : NP.mode === 'comp' || NP.mode === 'misc' ? compById(NP.cid) : productById(NP.pid);
   if (!picked) { el.innerHTML = ''; return; }
   const min = npMinutes(), qty = parseInt($('#np-qty')?.value) || 1;
+  if (NP.multi) { el.innerHTML = [`<b>${NP.items.length} ürün</b> · toplam ${NP.items.reduce((a, it) => a + npItemN(it), 0)}`, NP.printer ? esc(NP.printer) : '<span class="warn-text">makine seçilmedi</span>', !NP.finished && min >= 1 ? `${fmtClock(nowS() + min * 60)}'te biter` : ''].filter(Boolean).join(' · '); return; }
   const nParts = NP.mode === 'product' && NP.parts ? Object.values(NP.parts).reduce((a, b) => a + b, 0) : 0;
   el.innerHTML = [`<b>${esc(picked.name || picked.customer || picked.title || '')}</b>${nParts ? ` · ${nParts} parça` : NP.mode !== 'order' ? ` ×${qty}` : ''}`, NP.printer ? esc(NP.printer) : '<span class="warn-text">makine seçilmedi</span>', !NP.finished && min >= 1 ? `${fmtClock(nowS() + min * 60)}'te biter` : ''].filter(Boolean).join(' · ');
 }
@@ -2951,6 +3046,14 @@ function npEnds0() {
   const el = $('#np-ends span');
   const picked = NP.mode === 'order' ? S.orders.find((o) => o.id === NP.oid) : NP.mode === 'comp' || NP.mode === 'misc' ? compById(NP.cid) : productById(NP.pid);
   if (!picked) { el.innerHTML = NP.mode === 'order' ? 'Listeden bir sipariş seçin.' : NP.mode === 'comp' ? 'Listeden bir ortak parça seçin.' : NP.mode === 'misc' ? 'Listeden seçin ya da yeni bir ad yazıp ekleyin.' : 'Listeden bir ürün seçin.'; $('#np-start').disabled = true; return; }
+  if (NP.multi) {
+    const zero = NP.items.find((it) => !npItemN(it));
+    $('#np-start').disabled = !!zero || (!NP.finished && min < 1);
+    if (NP.finished) npResSync();
+    el.innerHTML = zero ? `<b>${esc(productById(zero.pid)?.name || '')}</b> için en az bir parça gir ya da tabladan çıkar.` : NP.finished ? 'Baskı <b>bitmiş</b>. Kaydedince her ürün için kaç tane sağlam çıktığını soracağım.'
+      : min < 1 ? 'Baskı süresini girin.' : `<b>${fmtClock(nowS() + min * 60)}</b> civarı biter (${NP.live ? 'yazıcıdaki kalan süre ' : ''}${fmtDur(min)}) · ${NP.items.length} ürün birlikte. Bitince hepsinin sonucunu tek pencerede soracağım.`;
+    return;
+  }
   if (NP.finished) {   // yazıcı çoktan bitirmiş: süre gerekmez, kaydedince sonuç (sağlam / sorunlu) sorulur ve stoğa işlenir
     const sel = NP.mode === 'product' && NP.parts ? Object.values(NP.parts).reduce((a, b) => a + b, 0) : 1;
     $('#np-start').disabled = !sel;
@@ -2993,6 +3096,7 @@ async function openFromBambu(ev) {
   npSetPrinter(ev.printer); npRememberUI();
   if (NP.finished) { $('#np-time-field')?.classList.add('hidden'); const st = $('#np-start'); if (st) st.innerHTML = `${icon('check')} Kaydet, sonucu gir`; npResBar(); npEnds(); }
   if (ev.remaining_min) { NP.timeTouched = true; $('#np-h').value = Math.floor(ev.remaining_min / 60); $('#np-m').value = ev.remaining_min % 60; npEnds(); }
+  if (!ord && NP.mode === 'product' && ev.items?.length) npMultiFrom(ev.items);
   const box = $('.np-c1') || $('.modal-b');
   const file = `<span class="np-ev-f" title="${esc(ev.file || '')}">${esc(ev.file || 'bir dosya')}</span>`;
   const head = `${printerThumb(ev.printer, 'xs')}<div><div class="np-ev-h"><b>${esc(ev.printer)}</b> ${ev.done ? 'bitirdi' : `basıyor${ev.percent ? ` · %${ev.percent}` : ''}`}${ev.objects ? ` · tablada ${ev.objects} nesne` : ''}</div>${file}`;
@@ -3004,7 +3108,7 @@ async function openFromBambu(ev) {
     return;
   }
   if (ev.reason === 'confirm') {
-    if (ev.guess_qty && NP.mode === 'product' && !NP.parts) { $('#np-qty').value = ev.guess_qty; npAutoTime(); npEnds(); }
+    if (ev.guess_qty && NP.mode === 'product' && !NP.parts && !NP.multi) { $('#np-qty').value = ev.guess_qty; npAutoTime(); npEnds(); }
     const st = $('#np-start'); if (st) st.innerHTML = `${icon('check')} ${ev.done ? 'Onayla, sonucu gir' : 'Onayla, baskıyı aç'}`;
     if (ev.done) npResSync();
     box?.insertAdjacentHTML('afterbegin', `<div class="notice confirm np-ev">${head}<small>Tahmin: <b>${esc(ev.guess || '')}${ev.guess_qty ? ` ×${ev.guess_qty}` : ''}</b> · doğruysa onaylayın, değilse doğru ürünü seçin</small></div></div>`);
@@ -3029,7 +3133,7 @@ function npResBar() {
   npResSync();
 }
 function npResSimple() {
-  if (!NP?.finished) return false;
+  if (!NP?.finished || NP.multi) return false;
   if (NP.mode === 'product' && NP.parts) return false;
   if (NP.mode === 'order' && ((S.orders || []).find((o) => o.id === NP.oid)?.items || []).length) return false;
   return true;
@@ -3054,7 +3158,39 @@ async function npResult(ok) {
   await startPrint({ result: ok, good });
   if (NP) { NP.resBusy = false; npResSync(); }
 }
+// yazıcı tabladaki nesnelerden birden çok ürün tanıdıysa hepsi işaretli gelir
+function npMultiFrom(items) {
+  NP.pid = null; npMultiSet(true, true);
+  NP.items = items.map((x) => { const p = productById(x.product_id); return p ? npMultiItem(p, x.quantity) : null; }).filter(Boolean);
+  npMultiSync();
+}
+async function startMulti() {
+  const its = NP.items, one = its.length === 1;
+  const body = { printer: NP.printer, duration_minutes: NP.finished ? 0 : npMinutes(), finished: !!NP.finished, items: its.map((it) => ({
+    product_id: it.pid, quantity: it.parts ? 0 : it.qty, parts: it.parts ? Object.entries(it.parts).filter(([, q]) => q > 0).map(([id, q]) => ({ part_id: +id, quantity: q })) : undefined,
+    // ortak makaranın gramı ürünlere paylarına göre bölünür
+    spools: (NP.slots || []).filter((s) => s.spool_id && it.pid in s.by).map((s) => { const t = Object.values(s.by).reduce((a, b) => a + b, 0); return { spool_id: s.spool_id, grams: Math.round(s.grams * (t ? s.by[it.pid] / t : 1 / Object.keys(s.by).length) * 10) / 10 }; }) })) };
+  if (NP.bambuEvent) body.bambu_event = NP.bambuEvent;
+  const stb = $('#np-start'); if (stb) stb.disabled = true;
+  try {
+    const { jobs } = await api('POST', '/api/jobs/multi', body);
+    if (NP.printer) localStorage.setItem('lastPrinter', NP.printer);
+    S.pqStarted = true;
+    if (NP.bambuEvent && S.bambu?.events) { S.bambu.events = S.bambu.events.filter((e) => e.id !== NP.bambuEvent); renderBambuEvents(); }
+    if (body.finished) {
+      jobs.forEach((j) => markNotified(j.id)); S.promptOpen = true; await loadJobs();
+      S.lastJobsSig = S.jobs.map((x) => `${x.id}:${x.status}:${x.bambu_state || ''}:${Math.round(x.ends_at / 300)}`).join(',');
+      openResult(jobs[0].id);
+      if (route() === '' || route() === 'baskilar') render();
+      return;
+    }
+    closeModal(); toast(one ? `${jobs[0].product_name} ×${jobs[0].quantity} üretime alındı` : `${jobs.length} ürün aynı tablada üretime alındı`);
+    askNotifyOnce(); await loadJobs(); render();
+    if (S.printQueue?.length) setTimeout(printQueueNext, 350);
+  } catch (e) { if (stb) stb.disabled = false; fail(e); }
+}
 async function startPrint(res) {
+  if (NP.multi) return startMulti();
   if (res instanceof Event || (res && res.nodeType)) res = null;   // düğmeden çağrılınca ilk argüman olay / öğe olabilir
   const qty = parseInt($('#np-qty').value) || 0;
   const minutes = npMinutes();
@@ -3126,7 +3262,7 @@ PAGES.baskilar = {
         <div class="toolbar" style="margin-bottom:12px"><h2 style="margin:0;font:700 24px/1 var(--display)">Devam eden</h2><span class="spacer"></span><button class="btn btn-primary" data-act="new-print">${icon('plus')} Yeni baskı</button></div>
         ${act.length ? `<div class="joblist">${act.map((j) => `<div class="jobrow" data-job="${j.id}" style="view-transition-name:job-${j.id}">
           <div class="job-visual">${stackHTML(j)}${printerThumb(j.printer, 'badge')}</div>
-          <div style="min-width:0"><div class="t">${j.is_order ? '<span class="tag tag-order">Özel</span> ' : ''}${esc(j.product_name)} <span class="muted" style="font-weight:500">×${j.quantity}${j.parts?.length ? ' parça' : ''}</span></div>
+          <div style="min-width:0"><div class="t">${j.is_order ? '<span class="tag tag-order">Özel</span> ' : ''}${esc(j.product_name)} <span class="muted" style="font-weight:500">×${j.quantity}${j.parts?.length ? ' parça' : ''}</span>${plateMates(j).length > 1 ? ` <span class="tag" title="${esc(plateNames(plateMates(j)))}">tablada ${plateMates(j).length} ürün</span>` : ''}</div>
             ${bambuLine(j)}<div class="s">${j.printer ? `<span class="pr-inline">${printerThumb(j.printer, 'xs')}${esc(j.printer)}</span> · ` : ''}başladı ${fmtClock(j.started_at)} · bitiş ${fmtClock(j.ends_at)}</div>
             ${partsLine(j)}${spoolsLine(j)}
             <div class="prog ${j.print_type}"><i data-prog="${j.id}"></i></div></div>
@@ -3220,6 +3356,10 @@ async function tlAdopt(name) {
   }
   openFromBambu(ev);
 }
+// Aynı tabladaki ürünler (batch ya da yazıcının aynı görevi) çizelgede tek çubuk: ilk kayıt + m = hepsi
+const plateKey = (j) => j.batch || (j.bambu_task ? `${j.printer}|${j.bambu_task}|${j.started_at}` : `j${j.id}`);
+const tlPlates = (list) => { const g = new Map(); list.forEach((j) => { const k = plateKey(j); g.has(k) ? g.get(k).push(j) : g.set(k, [j]); }); return [...g.values()].map((m) => (m.length < 2 ? m[0] : { ...m[0], mates: m, status: m.every((x) => x.status === m[0].status) ? m[0].status : 'partial' })); };
+const plateNames = (m) => m.map((x) => `${x.product_name} ×${x.quantity}`).join(', ');
 // Her makine bir satır: geçmiş birkaç saat (soluk), şu anki baskı, bitiş ve sonrasındaki boş zaman.
 function timelineHTML() {
   const printers = (S.settings?.printers || []).map((p) => p.name).filter(Boolean);
@@ -3252,21 +3392,22 @@ function timelineHTML() {
       if (en <= w0) return '';
       const due = kind === 'act' && j.ends_at <= t;
       const cls = kind === 'past' ? `past ${j.status}` : due ? 'due' : 'run';
-      const tip = `${j.product_name} ×${j.quantity} · ${fmtClock(st)}–${fmtClock(en)}${kind === 'past' ? ` · ${({ success: 'başarılı', partial: 'kısmen', failed: 'başarısız' })[j.status] || ''}` : due ? ' · sonuç bekliyor' : ` · ${fmtDur((en - t) / 60)} kaldı`}`;
+      const nm = j.mates ? `${j.mates.length} ürün: ${plateNames(j.mates)}` : j.product_name;
+      const tip = `${nm}${j.mates ? '' : ` ×${j.quantity}`} · ${fmtClock(st)}–${fmtClock(en)}${kind === 'past' ? ` · ${({ success: 'başarılı', partial: 'kısmen', failed: 'başarısız' })[j.status] || ''}` : due ? ' · sonuç bekliyor' : ` · ${fmtDur((en - t) / 60)} kaldı`}`;
       const wpct = X(en) - X(st);
       return `<button type="button" class="tl-bar ${cls}${wpct < 13 ? ' narrow' : ''}${wpct < 6 ? ' tiny' : ''}" style="left:${X(st)}%;width:calc(${X(en)}% - ${X(st)}%)" aria-label="${esc(tip)}" data-tj="${kind === 'past' ? 'h' : 'a'}${j.id}" ${kind === 'act' ? `data-act="tl-job" data-id="${j.id}"` : 'tabindex="-1"'}>
-        ${miniThumb(j.thumbnail)}<span>${esc(j.product_name)}${j.quantity > 1 ? ` ×${j.quantity}` : ''}</span>${kind === 'act' ? `<small>${due ? 'sonuç bekliyor' : fmtClock(en)}</small>` : ''}</button>`;
+        ${miniThumb(j.thumbnail)}<span>${esc(nm)}${!j.mates && j.quantity > 1 ? ` ×${j.quantity}` : ''}</span>${kind === 'act' ? `<small>${due ? 'sonuç bekliyor' : fmtClock(en)}</small>` : ''}</button>`;
     };
     return `<div class="tl-row">
       <div class="tl-name">${name ? printerThumb(name, 'xs') : ''}<span>${name ? esc(name) : '<span class="muted">Makinesiz</span>'}</span>${dot(name)}</div>
       <div class="tl-track">
         ${free < w1 ? `<div class="tl-free" style="left:${X(free)}%;width:calc(100% - ${X(free)}%)">${freeMin >= 45 ? `<span>${run.length || unk ? `${fmtClock(free)} sonrası boş` : 'şu an boş'}</span>` : ''}</div>` : ''}
-        ${past.map((j) => bar(j, 'past')).join('')}${mine.filter((j) => j.ends_at > w0).map((j) => bar(j, 'act')).join('')}
+        ${tlPlates(past).map((j) => bar(j, 'past')).join('')}${tlPlates(mine.filter((j) => j.ends_at > w0)).map((j) => bar(j, 'act')).join('')}
         ${unk ? (() => { const st = Math.max(w0, unk.start), wp = X(unk.end) - X(st);
           return `<button type="button" class="tl-bar tl-unk${wp < 13 ? ' narrow' : ''}${wp < 6 ? ' tiny' : ''}" style="left:${X(st)}%;width:calc(${X(unk.end)}% - ${X(st)}%)" data-act="tl-unk" data-pr="${esc(name)}"
             aria-label="${esc(`Basıyor ama ne olduğu belirtilmedi${unk.file ? ` · ${unk.file}` : ''}${unk.pct != null ? ` · %${unk.pct}` : ''} · tıkla ya da sağ tık: ne olduğunu seç`)}">
             <i class="tl-q">?</i><span>Belirtilmedi${unk.file ? `<em> · ${esc(unk.file)}</em>` : ''}</span><small>${unk.prep ? 'hazırlanıyor' : unk.rem ? fmtClock(unk.end) : '…'}</small></button>`; })() : ''}
-        ${waiting.length ? `<button type="button" class="tl-wait" data-act="tl-job" data-id="${waiting[0].id}" title="${esc(waiting.map((j) => `${j.product_name} ×${j.quantity}`).join(', '))}">${waiting.length} baskı sonuç bekliyor</button>` : ''}
+        ${waiting.length ? `<button type="button" class="tl-wait" data-act="tl-job" data-id="${waiting[0].id}" title="${esc(waiting.map((j) => `${j.product_name} ×${j.quantity}`).join(', '))}">${tlPlates(waiting).length} baskı sonuç bekliyor</button>` : ''}
       </div></div>`;
   };
   const idle = names.filter((n) => n && !act.some((j) => j.printer === n && j.ends_at > t) && !tlUnknown(n, states[n])).length;
@@ -3324,11 +3465,11 @@ function checkDue() {
   const seen = notifiedSet();
   due.forEach((j) => {
     if (seen.has(j.id)) return;
-    markNotified(j.id);
+    const mt = plateMates(j); mt.forEach((x) => { markNotified(x.id); seen.add(x.id); });
     if (U('nf.sound')) beep();
     if ('Notification' in window && Notification.permission === 'granted') {
       try {
-        const n = new Notification('Baskı bitti: ' + j.product_name, { body: `${j.quantity} adet${j.printer ? ' · ' + j.printer : ''}. Başarılı mı?`, tag: 'job-' + j.id, requireInteraction: true, icon: '/static/icon.svg' });
+        const n = new Notification('Baskı bitti: ' + (mt.length > 1 ? `${mt.length} ürün` : j.product_name), { body: `${mt.length > 1 ? mt.map((x) => `${x.product_name} ×${x.quantity}`).join(', ') : `${j.quantity} adet`}${j.printer ? ' · ' + j.printer : ''}. Başarılı mı?`, tag: 'job-' + j.id, requireInteraction: true, icon: '/static/icon.svg' });
         DUE_NOTES[j.id] = n;
         n.onclick = () => { window.focus(); n.close(); openResult(j.id); };
       } catch { /* bazı mobil tarayıcılar yalnızca service worker bildirimine izin verir */ }
@@ -3502,6 +3643,8 @@ function openResult(id, again) {
   const j = S.jobs.find((x) => x.id === id);
   if (!j) return;
   if (j.is_order && !again && !(S.orders || []).some((o) => o.id === j.order_id)) { loadOrders().catch(() => {}).then(() => openResult(id, true)); return; }
+  const mates = plateMates(j);   // tabla bir bütün biter: kardeşlerin saniye farkına bakılmaz
+  if (mates.length > 1 && !mates.some((x) => x.is_order)) return openResultMulti(mates);
   S.promptOpen = true;
   hideDueBanner();
   const p = productById(j.product_id);
@@ -3571,6 +3714,77 @@ function openResult(id, again) {
     </div>`, 'narrow result-modal', () => { S.promptOpen = false; S.dismissed[id] = Date.now(); });
   resNextFill(j);
   tick();
+}
+// Aynı tabladaki açık baskılar (birlikte açılmış ya da yazıcının aynı görevi)
+const plateMates = (j) => S.jobs.filter((x) => x.status === 'printing' && (x.id === j.id || (j.batch && x.batch === j.batch) || (j.bambu_task && x.bambu_task === j.bambu_task && x.printer === j.printer))).sort((a, b) => a.id - b.id);
+// Tek tablada birden çok ürün: hepsinin sağlam adedi tek pencerede
+function openResultMulti(js) {
+  S.promptOpen = true; hideDueBanner();
+  const j = js[0], ids = js.map((x) => x.id), due = dueJobs(), rest = due.filter((x) => !ids.includes(x.id)).length;
+  js.forEach((x) => markNotified(x.id));
+  const step = (attr, v) => `<div class="stepper sm"><button type="button" data-rm-d="-1" aria-label="Azalt">${icon('minus')}</button><input type="number" inputmode="numeric" min="0" max="999" value="${v}" ${attr} aria-label="Sağlam çıkan"><button type="button" data-rm-d="1" aria-label="Arttır">${icon('plus')}</button></div>`;
+  const row = (x) => {
+    const p = productById(x.product_id), planned = Object.fromEntries((x.parts || []).map((q) => [q.part_id, q.quantity]));
+    const parts = x.parts?.length ? (p?.parts?.length ? p.parts.map((q) => ({ id: q.id, name: q.name, q: planned[q.id] ?? 0 })) : x.parts.map((q) => ({ id: q.part_id, name: q.name, q: q.quantity }))) : null;
+    return `<div class="rm-it" data-rm="${x.id}"><div class="rm-r">${miniThumb(x.thumbnail)}<span class="nm-t"><b>${esc(x.product_name)}</b><small>${x.quantity} ${parts ? 'parça' : p?.set_size > 1 ? 'set' : 'adet'} basıldı${x.is_component ? ' · havuza' : x.is_misc ? ' · stoğa eklenmez' : ''}</small></span>${parts ? '' : step('data-rm-q', x.quantity)}</div>
+      ${parts ? `<div class="nm-parts">${parts.map((q) => `<div><span>${p ? partDot(p, q.id) : ''}${esc(q.name)}<small>${planned[q.id] ? `${planned[q.id]} planlandı` : 'planda yoktu'}</small></span>${step(`data-rm-part="${q.id}"`, q.q)}</div>`).join('')}</div>` : ''}</div>`; };
+  const failed = j.bambu_state === 'FAILED', ratio = failed && j.bambu_percent != null ? j.bambu_percent / 100 : 1, sp = {};
+  js.forEach((x) => (x.spools || []).forEach((q) => { (sp[q.id] ||= { ...q, grams: 0 }).grams += q.grams || 0; }));
+  openModal(`
+    <div class="done-head"><span class="done-pulse"></span>
+      <div><b>Baskı bitti</b><span>${js.length} ürün aynı tablada${j.printer ? ` · ${esc(j.printer)}` : ''} · ${fmtClock(j.started_at)}'de başladı, ${fmtDur(Math.max(0, Math.round((j.ends_at - j.started_at) / 60)))} sürdü</span>${rest ? `<button type="button" class="linkish on-dark rh-bulk" data-act="bulk-open">Bekleyen ${rest} baskıyla birlikte gir →</button>` : ''}</div>
+      <button class="icon-btn" data-act="res-later" data-id="${j.id}" data-ids="${ids.join()}" data-res-job="${j.id}" aria-label="Sonra sor">${icon('x')}</button></div>
+    <div class="modal-b"><div class="result rm">
+      <div class="rm-h"><span>Her üründen kaç tane sağlam çıktı?</span><button type="button" class="linkish" data-rm-all></button></div>
+      <div class="rm-list">${js.map(row).join('')}</div>
+      ${Object.keys(sp).length ? `<div class="res-spools"><span class="muted" style="font-size:13px">Harcanan filament, tablanın toplamı (sorunlu baskıda da düşer)</span>${Object.values(sp).map((x) => `<div class="np-slot">${spoolChip(x)}<span class="muted" style="font-size:12.5px">${esc([x.brand, x.material].filter(Boolean).join(' · '))}</span>
+        <div class="input-group np-slot-g"><input class="input" type="number" min="0" data-res-spool="${x.id}" value="${Math.round(x.grams * ratio)}"><span class="suffix">g</span></div></div>`).join('')}</div>` : ''}
+      ${failed ? `<div class="notice" style="background:var(--bad-wash);width:100%">${icon('bell')}<div><b>${esc(j.printer)}</b> baskının yarıda kaldığını ya da başarısız olduğunu bildirdi.</div></div>` : ''}
+      <label class="res-next hidden" id="res-next"></label>
+      <div class="choices ${j.bambu_task ? 'two' : 'three'}">
+        <button class="choice ok" data-rm-go="1">${icon('check')}<b>Sağlam</b><span id="rm-okl"></span></button>
+        <button class="choice bad" data-rm-go="0">${icon('x')}<b>Sorunlu</b><span>Hiçbiri eklenmez</span></button>
+        ${j.bambu_task ? '' : `<button class="choice wait" data-act="res-wait" data-id="${j.id}">${icon('clock')}<b>Henüz bitmedi</b><span>Süre ekle</span></button>`}</div>
+      <div class="wait-opts hidden" id="wait-opts">${[[15, '+15 dk'], [30, '+30 dk'], [60, '+1 sa'], [120, '+2 sa']].map(([m, l]) => `<button class="chip" data-act="res-snooze" data-id="${j.id}" data-ids="${ids.join()}" data-m="${m}">${l}</button>`).join('')}</div>
+      <button type="button" class="linkish res-ign" data-rm-ign>${icon('x')} Yoksay: bu tabla hiç basılmamış gibi sil</button>
+    </div></div>`, 'narrow result-modal result-multi', () => { S.promptOpen = false; ids.forEach((i) => { S.dismissed[i] = Date.now(); }); });
+  const box = $('.result.rm'), ins = () => $$('.rm-list input', box), sum = () => {
+    const n = ins().reduce((a, i) => a + (parseInt(i.value) || 0), 0), all = ins().every((i) => +i.value === +i.defaultValue);
+    $('#rm-okl').textContent = `${n} tanesini ekle`; $('[data-rm-go="1"]', box).disabled = !n;
+    $$('.rm-it', box).forEach((el) => el.classList.toggle('zero', !$$('input', el).some((i) => +i.value > 0)));
+    const b = $('[data-rm-all]', box); b.hidden = all; b.textContent = 'Hepsi sağlam'; };
+  box.addEventListener('input', sum);
+  box.addEventListener('click', async (e) => {
+    const d = e.target.closest('[data-rm-d]'), go = e.target.closest('[data-rm-go]');
+    if (d) { const i = d.parentElement.querySelector('input'); i.value = clamp((parseInt(i.value) || 0) + +d.dataset.rmD, 0, 999); sum(); }
+    else if (e.target.closest('[data-rm-all]')) { ins().forEach((i) => { i.value = i.defaultValue; }); sum(); }
+    else if (go) finishPlate(js, go.dataset.rmGo === '1');
+    else if (e.target.closest('[data-rm-ign]')) {
+      if (!confirm(`Bu tabladaki ${js.length} ürünün kaydı silinsin mi? Stok ve makaralar değişmez.`)) return;
+      try { await api('POST', `/api/jobs/${j.id}/ignore`, { plate: true }); S.resBusy = true; closeModal(true); S.promptOpen = false; await loadJobs(); render(); toast('Tabla yoksayıldı'); } catch (err) { fail(err); } finally { S.resBusy = false; }
+    }
+  });
+  sum(); resNextFill(j); tick();
+}
+async function finishPlate(js, success) {
+  const nextQ = await resNextGo(), T = {}, used = {};
+  js.forEach((x) => (x.spools || []).forEach((q) => { (T[q.id] ||= { g: 0, n: 0 }).g += q.grams || 0; T[q.id].n++; }));
+  $$('[data-res-spool]').forEach((i) => { used[i.dataset.resSpool] = Math.max(0, parseFloat(i.value) || 0); });
+  const jobs = js.map((x) => { const el = $(`[data-rm="${x.id}"]`), q = $('[data-rm-q]', el), pg = $$('[data-rm-part]', el).map((i) => ({ part_id: +i.dataset.rmPart, good: Math.max(0, parseInt(i.value) || 0) }));
+    const good = q ? Math.max(0, parseInt(q.value) || 0) : pg.reduce((a, y) => a + y.good, 0);
+    return { x, body: { success: success && good > 0, good_quantity: q ? good : undefined, parts_good: pg.length ? pg : undefined,
+      spool_used: x.spools?.length ? x.spools.map((s) => ({ spool_id: s.id, grams: Math.round((used[s.id] ?? 0) * (T[s.id].g ? (s.grams || 0) / T[s.id].g : 1 / T[s.id].n) * 10) / 10 })) : undefined } }; });
+  $$('.result .choice').forEach((b) => { b.disabled = true; });
+  S.resBusy = true; const done = [], errs = [];
+  try {
+    for (const { x, body } of jobs) { try { const r = await api('POST', `/api/jobs/${x.id}/complete`, body); done.push(r); accToast(r); } catch (e) { errs.push(`${x.product_name}: ${e.message}`); } }
+    const ok = done.filter((r) => r.good_quantity), n = ok.reduce((a, r) => a + (r.parts?.length ? r.assembled || 0 : r.good_quantity), 0);
+    if (ok.length && !errs.length) await celebrate({ product_name: `${ok.length} ürün`, good_quantity: n || ok.reduce((a, r) => a + r.good_quantity, 0) }, { ...js[0], product_name: `${ok.length} ürün` });
+    closeModal(true); S.promptOpen = false;
+    toast(errs.length ? `Kaydedilemeyen var: ${errs.join(' · ')}` : ok.length ? `Eklendi: ${ok.map((r) => `${r.product_name} ×${r.good_quantity}${r.parts?.length ? ' parça' : ''}`).join(', ')}` : `${js.length} ürün başarısız olarak kaydedildi`, errs.length ? { bad: true, ms: 8000 } : { ms: 5000 });
+    if (nextQ) { try { await api('POST', `/api/pq/${nextQ}/send`, { empty: true }); toast('Sıradaki baskı yazıcıya gönderiliyor'); } catch (e) { fail(e); } }
+    await Promise.all([loadJobs(), loadComponents()]); S.titleFlash = dueJobs().length > 0; render();
+  } finally { S.resBusy = false; }
 }
 // "Tabla temiz, sıradaki baskıyı başlat": yalnız bu yazıcıda kuyrukta bekleyen tabla varsa ve yazıcı başka iş basmıyorsa görünür
 async function resNextFill(j) {
@@ -4302,7 +4516,7 @@ function openOrderEditor(id) {
         <div class="row"><label class="field"><span>Geldi</span><input class="input" id="o-odate" type="date" value="${esc(o.order_date || '')}"></label>
           <label class="field"><span>Termin</span><input class="input" id="o-due" type="date" value="${esc(o.due_date || '')}"></label></div>
         <div class="termin-quick">${[[3, '3 gün'], [5, '5 gün'], [7, '1 hafta'], [14, '2 hafta']].map(([n, l]) => `<button type="button" class="chip" data-act="o-due-quick" data-n="${n}">+${l}</button>`).join('')}<span class="termin-hint" id="o-due-hint"></span></div>
-        <div class="row"><label class="field"><span>Toplam fiyat</span><div class="input-group"><input class="input" id="o-price" type="number" inputmode="decimal" min="0" step="0.01" value="${o.price ?? ''}" ${OE.item_opts.priced && hasItems ? 'readonly' : ''}><span class="suffix">₺</span></div></label>
+        <div class="row"><label class="field"><span>Toplam fiyat</span><div class="input-group"><input class="input" id="o-price" type="number" inputmode="decimal" min="0" step="0.01" value="${o.price ?? ''}"><span class="suffix">₺</span></div><small id="o-price-h" class="oe-ph" hidden></small></label>
           <label class="field"><span>Alınan ödeme</span><div class="input-group"><input class="input" id="o-paid" type="number" inputmode="decimal" min="0" step="0.01" value="${o.paid ?? ''}"><span class="suffix">₺</span></div></label></div>
         <label class="field"><span>Not</span><textarea class="input" id="o-details" rows="3" placeholder="Ölçü, boya, referans linki…">${esc(o.details || '')}</textarea></label>
         <div class="field"><span>Aşama</span><div class="st-pick" id="o-stage">${[...stList(), ST_CANCEL].map((st) => `<button type="button" data-v="${st.key}" style="--c:${stColor(st)}" class="${OE.stage === st.key ? 'on' : ''}">${st.icon} ${esc(st.name)}</button>`).join('')}</div>
@@ -4368,6 +4582,8 @@ function openOrderEditor(id) {
   dueHint();
   $('#o-type').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; OE.print_type = b.dataset.v; $$('#o-type button').forEach((x) => x.classList.toggle('on', x === b)); oeRender(); };
   ['#o-grams', '#o-qty', '#o-price'].forEach((x) => $(x).addEventListener('input', orderCostHint));
+  $('#o-price').addEventListener('input', oePriceTyped); $('#o-price').addEventListener('change', () => { oePriceSync(); orderCostHint(); });
+  $('#o-price-h').addEventListener('click', (e) => { if (!e.target.closest('[data-oe-auto]')) return; e.preventDefault(); OE.item_opts.mtotal = false; oePriceSync(); orderCostHint(); });
   ['parts', 'priced', 'color', 'steps'].forEach((k) => $(`#oe-o-${k}`).addEventListener('change', (e) => { oeSync(); OE.item_opts[k] = e.target.checked; if (k === 'parts' && e.target.checked) OE.items.forEach((it) => { OE.open.add(it.id); }); oeRender(); }));
   oeBind(); oeRender();
   $('#oe-print-sel').onclick = oePrintSelected;
@@ -4581,8 +4797,7 @@ function oeRender() {
   $('.oe-qty-f').style.display = hasItems ? 'none' : '';
   $('#o-grams-l').textContent = hasItems ? 'Toplam malzeme' : 'Malzeme (1 adet)';
   $('.oe-tg-f').style.display = hasItems && priced ? 'none' : '';
-  const pr = $('#o-price'); pr.readOnly = hasItems && priced;
-  if (hasItems && priced) pr.value = Math.round(OE.items.reduce((a, k) => a + (+k.price || 0) * k.qty, 0) * 100) / 100 || '';
+  oePriceSync();
   const done = lv.reduce((a, x) => a + Math.min(x.need, x.t.printed || 0), 0);
   const byT = lv.reduce((m, x) => { const t = x.k.ptype || OE.print_type; m[t] = (m[t] || 0) + x.need; return m; }, {});
   $('#oe-sum').innerHTML = hasItems ? `${OE.items.length} kalem · ${Object.entries(byT).map(([t, n]) => `<b class="oe-tsum t-${t}">${t} ${n}</b>`).join(' ')} · basılan ${done}/${units}` : '';
@@ -4739,7 +4954,7 @@ async function oeSelGo(a) {
     const v = (x) => ($(x)?.value || '').trim();
     try {
       const r = await api('POST', '/api/orders', { first_name: v('#o-fn'), last_name: v('#o-ln'), phone: v('#o-phone'), title: `${v('#o-title') || 'Özel sipariş'} (ayrılan)`.slice(0, 120),
-        details: v('#o-details'), quantity: 1, due_date: v('#o-due'), resin: v('#o-resin'), print_type: OE.print_type || 'SLA', tags: OE.tags, image: OE.image, items: moved, item_opts: { ...op } });
+        details: v('#o-details'), quantity: 1, due_date: v('#o-due'), resin: v('#o-resin'), print_type: OE.print_type || 'SLA', tags: OE.tags, image: OE.image, items: moved, item_opts: { ...op, mtotal: false } });
       OE.items = OE.items.map((k) => (op.parts && k.parts?.length ? { ...k, parts: k.parts.filter((p) => !ids.has(p.id)) } : k)).filter((k) => !(op.parts && k.parts?.length === 0 && moved.some((m) => m.id === k.id)) && !(!(op.parts && k.parts?.length) && ids.has(k.id)));
       OE.sel.clear(); OE.selAct = null; OE.undo = null;
       await saveOrder({ keepOpen: true }); oeRender();
@@ -4830,6 +5045,22 @@ function oeMarkPrinted(done) {
 function oeSelSet(ids, on) { ids.forEach((x) => (on ? OE.sel.add(x) : OE.sel.delete(x))); }
 const oeKIds = (k) => (OE.item_opts.parts && k.parts?.length ? k.parts.map((p) => p.id) : [k.id]);
 function oeAt(path) { const [i, j] = String(path).split('.').map(Number); const k = OE.items[i]; return j == null || Number.isNaN(j) ? k : k.parts[j]; }
+// Toplam fiyat hep yazılabilir. "Ayrı fiyat" açıkken kalemlerden hesaplanır; elle yazılırsa (item_opts.mtotal) yazılan geçerli olur
+const oePriceSum = () => (OE.items.length && OE.item_opts.priced ? Math.round(OE.items.reduce((a, k) => a + (+k.price || 0) * k.qty, 0) * 100) / 100 : 0);
+function oePriceSync() {
+  const pr = $('#o-price'), h = $('#o-price-h'); if (!pr || !h) return;
+  const sum = oePriceSum(), man = !!OE.item_opts.mtotal;
+  if (sum && !man) pr.value = sum;
+  else if (!sum && !man && OE.autoP && +pr.value === OE.autoP && OE.item_opts.priced) pr.value = '';   // kalem fiyatları silindi: hesaplanan toplam da gitsin
+  OE.autoP = sum && !man ? sum : 0;
+  h.hidden = !sum;
+  h.innerHTML = !sum ? '' : man ? `Elle yazıldı · kalemler ${sum.toLocaleString('tr-TR')} ₺ <button type="button" class="linkish" data-oe-auto>kalemleri kullan</button>` : 'Kalem fiyatlarından hesaplandı, istersen üstüne yaz';
+}
+function oePriceTyped() {
+  const v = $('#o-price').value.trim(), sum = oePriceSum();
+  OE.item_opts.mtotal = !!(sum && v !== '' && numIn(v) !== sum);
+  if (v !== '' || !sum) oePriceSync(); else { OE.autoP = 0; $('#o-price-h').innerHTML = 'Boş bırakırsan kalemlerin toplamı yazılır'; }
+}
 function oeSync() { /* girişler anında OE'ye yazılıyor; bu yalnızca yer tutucu */ }
 // kalem adı yazılırken ürün listesinden öneri (küçük resimle); seçilince ad, baskı türü ve gram üründen gelir
 const oePName = (p) => (p ? `${p.name}${p.variant_label ? ` · ${p.variant_label}` : ''}` : '');
@@ -5254,7 +5485,7 @@ function tplApply(t) {
   if (empty) OE.items = [];
   const fresh = (t.items || []).map((k) => ({ ...structuredClone(k), id: oeId(), printed: 0, step: 0, fire: 0, parts: (k.parts || []).map((p) => ({ ...p, id: oeId(), printed: 0, step: 0, fire: 0 })) }));
   OE.items.push(...fresh);
-  for (const [k, v] of Object.entries(t.item_opts || {})) if (v) { OE.item_opts[k] = true; const sw = $(`#oe-o-${k}`); if (sw) sw.checked = true; }
+  for (const [k, v] of Object.entries(t.item_opts || {})) if (v && k !== 'mtotal') { OE.item_opts[k] = true; const sw = $(`#oe-o-${k}`); if (sw) sw.checked = true; }
   if (t.item_opts?.parts) fresh.forEach((k) => OE.open.add(k.id));
   if (empty && t.print_type) { OE.print_type = t.print_type; $$('#o-type button, [data-oe-type]').forEach((x) => x.classList.toggle('on', x.dataset.v === t.print_type)); }
   if (!$('#o-title')?.value.trim() && $('#o-title')) $('#o-title').value = t.name;
@@ -5446,7 +5677,7 @@ function oeBind() {
     else if (a === 'd-material') { it.material = t.value.trim() || null; oeDetBtn(+t.dataset.path); }
     else if (a === 'd-note') { it.note = t.value.trim() || null; oeDetBtn(+t.dataset.path); }
     else if (a === 'pe-v') { oeSetPrinted(t.dataset.path, t.value); const pr = t.closest('.oe-prog'), b = pr.querySelector('.oe-pbtn'), [i, j] = t.dataset.path.split('.').map(Number); const k = OE.items[i], need = Number.isNaN(j) || j == null ? k.qty : k.qty * k.parts[j].qty, d = oeAt(t.dataset.path).printed; b.querySelector('.d').style.width = d / need * 100 + '%'; b.querySelector('small').firstChild.textContent = `${d}/${need} `; }
-    else if (a === 'price') { it.price = num(t.value, 0); const pr = $('#o-price'); pr.value = Math.round(OE.items.reduce((s2, k) => s2 + (+k.price || 0) * k.qty, 0) * 100) / 100 || ''; orderCostHint(); }
+    else if (a === 'price') { it.price = num(t.value, 0); oePriceSync(); orderCostHint(); }
   });
   box.addEventListener('change', (e) => {
     const t = e.target, a = t.dataset.oe; if (!a) return;
@@ -11011,12 +11242,12 @@ const ACTIONS = {
   'job-menu': (el) => openJobMenu(+el.dataset.id),
   'job-snooze': async (el) => { try { await api('POST', `/api/jobs/${el.dataset.id}/snooze`, { minutes: +el.dataset.m + Math.max(0, Math.round(((S.jobs.find((j) => j.id === +el.dataset.id)?.ends_at || 0) - nowS()) / 60)) }); closeModal(); await loadJobs(); render(); } catch (e) { fail(e); } },
   'job-finish-now': async (el) => { try { await api('POST', `/api/jobs/${el.dataset.id}/finish-now`); await loadJobs(); closeModal(true); openResult(+el.dataset.id); } catch (e) { fail(e); } },
-  'job-cancel': async (el) => { if (!confirm('Baskı iptal edilsin mi? Stoğa bir şey eklenmez.')) return; try { await api('POST', `/api/jobs/${el.dataset.id}/cancel`); closeModal(); toast('Baskı iptal edildi'); await loadJobs(); render(); } catch (e) { fail(e); } },
+  'job-cancel': async (el) => { const j = S.jobs.find((x) => x.id === +el.dataset.id), n = j ? plateMates(j).length : 1; if (!confirm(n > 1 ? `Bu tabladaki ${n} ürünün baskısı birlikte iptal edilsin mi? Stoğa bir şey eklenmez.` : 'Baskı iptal edilsin mi? Stoğa bir şey eklenmez.')) return; try { await api('POST', `/api/jobs/${el.dataset.id}/cancel`, { plate: n > 1 }); closeModal(); toast('Baskı iptal edildi'); await loadJobs(); render(); } catch (e) { fail(e); } },
   'res-part': (el) => { const i = $(`[data-res-part="${el.dataset.id}"]`); i.value = clamp((parseInt(i.value) || 0) + +el.dataset.d, 0, +i.max); },
   'res-qty': (el) => stepInput('#res-qty', +el.dataset.d, 0, +$('#res-qty').max),
   'res-ok': (el) => finishJob(+el.dataset.id, true),
   'res-fail': (el) => finishJob(+el.dataset.id, false),
-  'res-snooze': async (el) => { try { await api('POST', `/api/jobs/${el.dataset.id}/snooze`, { minutes: +el.dataset.m }); localStorage.setItem('notified', JSON.stringify([...notifiedSet()].filter((x) => x !== +el.dataset.id))); closeModal(true); S.promptOpen = false; toast(`${fmtDur(+el.dataset.m)} sonra tekrar soracağım`); await loadJobs(); render(); } catch (e) { fail(e); } },
+  'res-snooze': async (el) => { try { await api('POST', `/api/jobs/${el.dataset.id}/snooze`, { minutes: +el.dataset.m }); localStorage.setItem('notified', JSON.stringify([...notifiedSet()].filter((x) => !(el.dataset.ids || el.dataset.id).split(',').includes(String(x))))); closeModal(true); S.promptOpen = false; toast(`${fmtDur(+el.dataset.m)} sonra tekrar soracağım`); await loadJobs(); render(); } catch (e) { fail(e); } },
   'bambu-ev': (el) => { const ev = S.bambu?.events?.find((x) => x.id === el.dataset.id); if (ev) openFromBambu(ev); },
   'bambu-ev-x': async (el) => { (S.bambuHidden ||= {})[el.dataset.id] = 1; renderBambuEvents(); try { await api('POST', `/api/bambu/events/${encodeURIComponent(el.dataset.id)}/dismiss`); } catch { /* */ } },
   'bambu-save': async (el) => {
@@ -11078,7 +11309,7 @@ const ACTIONS = {
   },
   'res-wait': () => { $('#wait-opts').classList.toggle('hidden'); $('.choice.wait').classList.toggle('on'); },
   'banner-open': (el) => { hideDueBanner(); closeModal(true); openResult(+el.dataset.id); },
-  'res-later': (el) => { S.dismissed[+el.dataset.id] = Date.now(); closeModal(true); S.promptOpen = false; },
+  'res-later': (el) => { (el.dataset.ids || el.dataset.id).split(',').forEach((i) => { S.dismissed[+i] = Date.now(); }); closeModal(true); S.promptOpen = false; },
   'new-order': () => openOrderEditor(),
   'edit-order': (el) => openOrderEditor(+el.dataset.id),
   'co-view': (el) => { S.coView = el.dataset.v; try { localStorage.setItem('coView', S.coView); } catch { /* */ } render(); },
@@ -11882,7 +12113,7 @@ function cmBind(root) {
 // Adet tutmuyorsa dosyası olan adetler önerilir; birden çok tabla gerekiyorsa "Bas" penceresine geçilir.
 async function npSendUI() {
   const box = $('#np-send'); if (!box || !NP) return;
-  const p = NP.mode === 'product' && NP.pid ? productById(NP.pid) : null;
+  const p = NP.mode === 'product' && NP.pid && !NP.multi ? productById(NP.pid) : null;
   const pr = NP.printer ? printerInfo(NP.printer) : null, model = bambuModel(pr);
   // seçilen yazıcı şu an basıyorsa bu pencere o baskıyı kaydeder: gönderilecek bir şey yok
   const live = NP.printer ? bambuLive(NP.printer) : null;
@@ -13642,10 +13873,10 @@ function tjBody(b) {
     prog = `<div class="tj-pg${due ? ' due' : ''}"><i style="width:${pct}%"></i></div>
       <div class="tj-pl"><span><b>%${pct}</b>${lay ? ` · katman ${esc(lay)}` : j.bambu_percent == null ? ' <em>tahmini</em>' : ''}</span><span>${due ? '<b class="tj-due">sonuç bekliyor</b>' : `kalan <b>${fmtDur((en - t) / 60)}</b>`}</span></div>`;
   }
-  const mat = tjMat(j);
+  const mat = tjMat(j), pm = ((past ? S.history : S.jobs) || []).filter((x) => x.id !== j.id && (past || x.status === 'printing') && plateKey(x) === plateKey(j));
   return `<div class="tj-h"><div class="tj-im${j.thumbnail ? '' : ' none'}" style="${thumbStyle(j.thumbnail)}"></div><div><b>${esc(j.product_name || 'Baskı')}</b><small>×${j.quantity} ${unit}${j.printer ? ` · ${esc(j.printer)}` : ''}</small></div></div>
     ${prog}
-    <div class="tj-kv"><span>Başladı</span><b>${fmtClock(st)} · ${tjDay(st)}</b><span>${past ? 'Bitti' : 'Biter'}</span><b>${fmtClock(en)} · ${tjDay(en)}</b>
+    <div class="tj-kv">${pm.length ? `<span>Aynı tablada</span><b class="tj-w">${esc(plateNames(pm))}</b>` : ''}<span>Başladı</span><b>${fmtClock(st)} · ${tjDay(st)}</b><span>${past ? 'Bitti' : 'Biter'}</span><b>${fmtClock(en)} · ${tjDay(en)}</b>
       ${mat ? `<span>Malzeme</span><b>${mat}</b>` : ''}${past ? '' : `<span>Kimin için</span><b>${esc(tjFor(j))}</b>`}${j.note && !j.is_order ? `<span>Not</span><b class="tj-f">${esc(j.note)}</b>` : ''}</div>`;
 }
 function tjShow(b) {
@@ -14064,21 +14295,26 @@ const glassOn = () => document.documentElement.dataset.glass === '1';
 const GDROP_LAST = {};
 function glassDrop(box, sel) {
   if (!box) return;
+  const key = box.id || 'rail';
   let d = box.querySelector(':scope > .g-drop');
   const a = box.querySelector(sel), row = getComputedStyle(box).flexDirection === 'row' || box.classList.contains('tabbar');
   if (!glassOn() || !a || !a.offsetWidth || !row) { d?.classList.remove('on'); return; }
-  const x = a.offsetLeft, y = a.offsetTop, w = a.offsetWidth, h = a.offsetHeight, last = GDROP_LAST[box.id];
+  // sekme iç menüdeyse (#nav) onun konumu da eklenir
+  const op = a.offsetParent !== box && box.contains(a.offsetParent) ? a.offsetParent : null;
+  const x = a.offsetLeft + (op ? op.offsetLeft - op.scrollLeft : 0), y = a.offsetTop + (op ? op.offsetTop : 0), w = a.offsetWidth, h = a.offsetHeight, last = GDROP_LAST[key];
   if (!d) { d = document.createElement('span'); d.className = 'g-drop'; box.prepend(d); }   // menü yeniden çizilince damla da yeniden doğar
   else if (last && last.x === x && last.y === y && last.w === w && last.h === h && d.classList.contains('on')) return;
   // yeni yerine hemen oturur, eski yerinden kayması yalnız transform ile oynar (her karede yerleşim hesabı yok)
   const from = last && !REDUCED() && (last.x !== x || last.y !== y) ? d.classList.contains('on') && d._an?.playState === 'running' ? dropNow(d, box) : last : null;
   Object.assign(d.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
-  d._an?.cancel(); d.classList.add('on'); GDROP_LAST[box.id] = { x, y, w, h };
+  d._an?.cancel(); d.classList.add('on'); GDROP_LAST[key] = { x, y, w, h };
+  // yaylanma mesafeyle büyür: menünün ucuna yaklaşınca damla dışarı taşmasın diye yaysız oturur
+  const over = from ? Math.abs(from.x - x) * .2 : 0, edge = from && (from.x < x ? x + w + over > box.clientWidth : x - over < 0);
   if (from) d._an = d.animate([{ transform: `translate(${from.x - x}px, ${from.y - y}px) scale(${from.w / w}, ${from.h / h})` }, { transform: 'none' }],
-    { duration: 500, easing: getComputedStyle(document.documentElement).getPropertyValue('--g-spring').trim() || 'cubic-bezier(.3,1.3,.5,1)' });
+    { duration: 500, easing: edge ? 'cubic-bezier(.22,1,.36,1)' : getComputedStyle(document.documentElement).getPropertyValue('--g-spring').trim() || 'cubic-bezier(.3,1.3,.5,1)' });
 }
 const dropNow = (d, box) => { const r = d.getBoundingClientRect(), b = box.getBoundingClientRect(); return { x: r.left - b.left + box.scrollLeft - box.clientLeft, y: r.top - b.top - box.clientTop, w: r.width, h: r.height }; };
-function glassDrops() { glassDrop($('#nav'), '.nav-g.active'); glassDrop($('#tabbar'), 'a.active'); }
+function glassDrops() { glassDrop($('.rail'), '.nav-g.active, .settings-link.active'); glassDrop($('#tabbar'), 'a.active'); }
 {
   const mo = new MutationObserver((ms) => { if (ms.some((m) => !m.target.classList?.contains('g-drop'))) requestAnimationFrame(glassDrops); });
   const go = () => { ['nav', 'tabbar'].forEach((id) => { const el = document.getElementById(id); if (el) mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] }); }); glassDrops(); };
