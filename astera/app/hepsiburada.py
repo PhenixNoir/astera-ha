@@ -50,6 +50,8 @@ def migrate(c):
         c.execute("ALTER TABLE ty_lines ADD COLUMN channel TEXT DEFAULT 'ty'")
     if "hb_pkg" not in cols:   # Hepsiburada paket numarası (etiket ve paket bozma için)
         c.execute("ALTER TABLE ty_lines ADD COLUMN hb_pkg TEXT")
+    if "hb_pack_at" not in cols:   # panelden paketlenme anı: Hepsiburada listeleri gecikince sipariş Yeni'ye geri düşmesin
+        c.execute("ALTER TABLE ty_lines ADD COLUMN hb_pack_at INTEGER")
     c.execute("CREATE INDEX IF NOT EXISTS idx_tyl_channel ON ty_lines(channel)")
 
 
@@ -362,6 +364,7 @@ def _build():
             continue
         ln, st = _line(it, "Created")
         o = orders.setdefault(str(no), {"src": it, "lines": [], "st": []})
+        o.setdefault("open", set()).add(ln["id"])
         o["lines"].append(ln)
         o["st"].append(st)
     for pk in fetch_packages():
@@ -372,7 +375,11 @@ def _build():
             if not no:
                 continue
             ln, _ = _line({**it, "status": _g(it, "status") or _g(pk, "status") or "Packaged"}, "Picking")
-            st = map_status(_g(it, "status") or _g(pk, "status") or "Packaged", "Picking")
+            raw = str(_g(it, "status") or _g(pk, "status") or "Packaged")
+            st = map_status(raw, "Picking")
+            # paket listesindeki kalem paketlenmiştir: "Open" / "New" burada paketin açık olduğunu anlatır, siparişin yeni olduğunu değil
+            if st == "Created" and raw.lower() != "unpacked":
+                st = "Picking"
             o = orders.setdefault(str(no), {"src": {**pk, **{k: v for k, v in it.items() if k in ("orderDate", "customerName", "dueDate")}}, "lines": [], "st": []})
             # paketteki kalem açık siparişlerde de görünebilir: aynı kalemi ikinci kez ekleme, durumunu ilerlet
             ex = next((x for x in o["lines"] if ln["id"] and x["id"] == ln["id"]), None)
@@ -391,10 +398,28 @@ def _rank(st):
     return {"Created": 0, "Picking": 1, "Shipped": 2, "Delivered": 3, "UnDelivered": 3, "Returned": 4, "Cancelled": 5}.get(st, 0)
 
 
+PACK_GRACE = 30 * 60   # panelden paketlenen sipariş bu süre boyunca Hepsiburada'nın açık listesinde görünebilir
+
+
+def _keep_packed(o, t0):
+    """Hazırlanan sipariş yanlışlıkla Yeni'ye dönmesin. Hazırlanıyor / Kargoda satır yalnız Hepsiburada onu yeniden açık listede
+    gösterirse (paket bozulmuş) ve panelden yeni paketlenmediyse geri döner; durumu okunamayan satır olduğu gibi kalır."""
+    for i, ln in enumerate(o["lines"]):
+        if o["st"][i] != "Created" or not ln["id"]:
+            continue
+        r = _db().execute("SELECT ty_status, hb_pack_at FROM ty_lines WHERE line_key=?", (ln["id"],)).fetchone()
+        if not r or r["ty_status"] not in ("Picking", "Shipped"):
+            continue
+        fresh = r["hb_pack_at"] and t0 - r["hb_pack_at"] < PACK_GRACE
+        if r["ty_status"] == "Shipped" or fresh or ln["id"] not in o.get("open", ()):
+            o["st"][i] = r["ty_status"]
+
+
 def sync(manual=False):
     if not _sync_lock.acquire(blocking=False):
         return {"busy": True}
     try:
+        t0 = _now()
         with _lock:
             since = int(_get("hb_since", "0") or 0) or int(time.time() * 1000)
             restock = _get("ty_restock_cancel", "1") == "1"
@@ -467,6 +492,7 @@ def sync(manual=False):
                 for no, o in orders.items():
                     if not o["lines"]:
                         continue
+                    _keep_packed(o, t0)
                     live = [s for s in o["st"] if s != "Cancelled"]
                     pst = min(live, key=_rank) if live else "Cancelled"
                     for ln, st in zip(o["lines"], o["st"]):
@@ -582,8 +608,8 @@ def _mark_packed(rows, pno, bc, stats=None):
             if (r["ty_status"] or "") not in ("Created", "Awaiting") and r["hb_pkg"]:
                 continue
             _db().execute("""UPDATE ty_lines SET ty_status=CASE WHEN ty_status IN ('Created','Awaiting') OR ty_status IS NULL THEN 'Picking' ELSE ty_status END,
-                             packed_at=COALESCE(packed_at, ?), updated_at=?, hb_pkg=COALESCE(?, hb_pkg), cargo_no=COALESCE(?, cargo_no) WHERE line_key=?""",
-                          (t, t, str(pno) if pno else None, str(bc) if bc else None, r["line_key"]))
+                             packed_at=COALESCE(packed_at, ?), updated_at=?, hb_pack_at=?, hb_pkg=COALESCE(?, hb_pkg), cargo_no=COALESCE(?, cargo_no) WHERE line_key=?""",
+                          (t, t, t, str(pno) if pno else None, str(bc) if bc else None, r["line_key"]))
             row = _db().execute("SELECT * FROM ty_lines WHERE line_key=?", (r["line_key"],)).fetchone()
             eff = row["product_id"] or codes.get((row["barcode"] or "").strip().lower())
             trendyol._advance(row, "Picking", eff, restock, stats, since, row["order_number"], row["product_name"])
@@ -658,7 +684,7 @@ def unpack(package_id):
     _request(f"/packages/merchantid/{{mid}}/packagenumber/{urllib.parse.quote(str(r['p']))}/unpack", method="POST", body={})
     with _lock:
         cs = sorted(trendyol.CANCEL_STATES)
-        _db().execute(f"""UPDATE ty_lines SET ty_status='Created', hb_pkg=NULL, cargo_no=NULL, label_at=NULL, updated_at=? WHERE package_id=? AND channel='hb'
+        _db().execute(f"""UPDATE ty_lines SET ty_status='Created', hb_pkg=NULL, hb_pack_at=NULL, cargo_no=NULL, label_at=NULL, updated_at=? WHERE package_id=? AND channel='hb'
                           AND COALESCE(ty_status,'') NOT IN ({','.join('?' * len(cs))})""", (_now(), str(package_id), *cs))
         _db().commit()
     return {"ok": True, "order_number": r["o"]}

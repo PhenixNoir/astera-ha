@@ -1,5 +1,10 @@
 # Sürüm notları
 
+## 1.17.34
+
+- Hepsiburada / HepsiJet: hazırlanan sipariş sonraki eşitlemede yeniden Yeni listesine düşmüyor, Hazırlanıyor'da kalıyor ve paket numarası silinmiyor
+- Bu yüzden listede takılı kalmış paketlenmiş siparişler ilk eşitlemede kendiliğinden Hazırlanıyor'a geçer
+
 ## 1.17.33
 
 - Kuyruk: "Kuyruğu temizle" düğmesi, sırada bekleyen tablaların hepsini çıkarır; yazıcı kartındaki "Temizle" yalnız o yazıcınınkileri. Önce sorar, sonra 10 saniye "Geri al" çıkar. Basan ve sonuç bekleyen tablalara dokunmaz
