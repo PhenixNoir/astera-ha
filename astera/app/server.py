@@ -2708,6 +2708,23 @@ def api_pq_cancel(req, qid):
     return _kq(kuyruk.cancel, int(qid))
 
 
+def _pq_ids(req):
+    ids = req.json().get("ids")
+    if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
+        raise ApiError("Tabla seçilmedi")
+    return ids[:500]
+
+
+@route("POST", "/api/pq/clear")
+def api_pq_clear(req):
+    return _kq(kuyruk.clear, _pq_ids(req))
+
+
+@route("POST", "/api/pq/restore")
+def api_pq_restore(req):
+    return _kq(kuyruk.restore, _pq_ids(req))
+
+
 @route("POST", "/api/pq/{qid}/retry")
 def api_pq_retry(req, qid):
     return _kq(kuyruk.retry, int(qid))

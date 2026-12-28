@@ -1091,6 +1091,24 @@ def cancel(qid):
     return {"ok": True}
 
 
+def clear(ids):
+    """Kuyruğu temizle: yalnız ekranda gösterilen ve hâlâ bekleyen tablalar çıkar; basan, bitmiş ya da o arada gönderilen kalır."""
+    out = []
+    for i in ids:
+        if _db().execute("UPDATE print_queue SET status='cancelled', finished_at=? WHERE id=? AND status='waiting'", (_now(), i)).rowcount:
+            out.append(i)
+    return {"ids": out}
+
+
+def restore(ids):
+    """Temizlemeyi geri al: tablalar eski sırasına döner (pos değişmemişti). Dosyası silinmiş tabla dönmez."""
+    n = 0
+    for i in ids:
+        n += _db().execute("""UPDATE print_queue SET status='waiting', finished_at=NULL WHERE id=? AND status='cancelled' AND sent_at IS NULL
+                              AND finished_at>? AND plate_id IN (SELECT id FROM product_plates)""", (i, _now() - 3600)).rowcount
+    return {"restored": n}
+
+
 def retry(qid):
     """Başarısız tablayı aynı yazıcının kuyruğunun başına "bekliyor" olarak koyar (gönderim yine onayla)."""
     q = _db().execute("SELECT * FROM print_queue WHERE id=?", (qid,)).fetchone()

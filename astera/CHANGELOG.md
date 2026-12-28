@@ -1,5 +1,9 @@
 # Sürüm notları
 
+## 1.17.33
+
+- Kuyruk: "Kuyruğu temizle" düğmesi, sırada bekleyen tablaların hepsini çıkarır; yazıcı kartındaki "Temizle" yalnız o yazıcınınkileri. Önce sorar, sonra 10 saniye "Geri al" çıkar. Basan ve sonuç bekleyen tablalara dokunmaz
+
 ## 1.17.32
 
 - Gerekenler: rafta olmayan adet baskıdaysa sipariş satırında yazar ("rafta yok ama 4 tane baskıda"); bir kısmı baskıdaysa kaç tane daha basılması gerektiği de görünür

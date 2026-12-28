@@ -10895,6 +10895,7 @@ const ACTIONS = {
   'pl-up': (el) => { const i = $('#pl-file'); i.onchange = () => { const f = i.files[0]; i.value = ''; if (f) plUpload(el.dataset.m, +el.dataset.q, f); }; i.click(); },
   'pl-del': async (el) => { if (!el.dataset.arm) { el.dataset.arm = '1'; el.classList.add('arm'); el.title = 'Silmek için tekrar basın'; toast('Silmek için tekrar basın'); return; } try { await api('DELETE', `/api/plates/${el.dataset.id}`); const pid = S.pd.product.id; await loadPlates(pid); const p = productById(pid); if (p) p.plates = S.pdPlates.map((x) => [x.model, x.qty]); fillPlates(); toast('Dosya silindi'); } catch (e) { fail(e); } },
   'pq-next': (el) => pqConfirm(+el.dataset.id),
+  'pq-clear': (el) => pqClearAsk(el.dataset.n),
   'yz-print': (el) => openNewPrint({ printer: el.dataset.n }),
   'yz-cam': (el) => yzCamera(el.dataset.n, +el.dataset.i),
   'yz-cmd': (el) => yzCmd(el.dataset.n, el.dataset.c, el.dataset.c === 'light' ? !!el.dataset.v : undefined),
@@ -12379,7 +12380,7 @@ function pqCardHTML(pr) {
       : `<div class="pq-cur st-idle"><span class="muted">${pr.online ? (live ? `Yazıcıda Panel dışından bir baskı var${pr.file ? `: ${esc(pr.file)}` : ''}` : 'Boşta') : 'Bağlantı yok'}</span>${live ? `<span class="al-slot" data-alarm-slot="${esc(pr.name)}">${alarmBtnHTML(pr.name)}</span>` : ''}</div>`}
     ${pr.pending.map((x) => `<div class="pq-pend">${icon('check')}<span class="grow">${esc(x.product_name)} · ${x.qty} adet bitti</span><button class="btn btn-sm btn-ok" data-act="job-result" data-id="${x.job_id}">Stoğa ekle</button></div>`).join('')}
     ${startBtn}
-    ${w.length ? `<div class="pq-wl"><div class="pq-lbl">Sırada · ${w.length} tabla · ${fmtDur(w.reduce((a, x) => a + (x.minutes || 0), 0))}</div><ol>${w.map((x, k) => `<li>
+    ${w.length ? `<div class="pq-wl"><div class="pq-lbl"><span>Sırada · ${w.length} tabla · ${fmtDur(w.reduce((a, x) => a + (x.minutes || 0), 0))}</span>${w.length > 1 ? `<button type="button" class="linkish pq-clr" data-act="pq-clear" data-n="${esc(pr.name)}">Temizle</button>` : ''}</div><ol>${w.map((x, k) => `<li>
         <span class="n">${k + 1}</span><span class="grow"><b>${esc(x.product_name)}</b><small>${x.qty} adet · ${minTxt(x.minutes)}</small></span>${filDots(x.filaments)}
         <span class="pq-ord"><button class="icon-btn pq-dup" data-act="pq-dup" data-id="${x.id}" title="Kopyasını sıranın sonuna ekle" aria-label="Çoğalt">${icon('copy')}</button><button class="icon-btn" data-act="pq-mv" data-id="${x.id}" data-d="-1" ${k ? '' : 'disabled'} aria-label="Yukarı">${icon('chevron-down')}</button><button class="icon-btn" data-act="pq-mv" data-id="${x.id}" data-d="1" ${k < w.length - 1 ? '' : 'disabled'} aria-label="Aşağı">${icon('chevron-down')}</button><button class="icon-btn" data-act="pq-cancel" data-id="${x.id}" aria-label="İptal">${icon('x')}</button></span></li>`).join('')}</ol></div>` : ''}
   </article>`;
@@ -12389,12 +12390,29 @@ function pqHTML() {
   if (!d) return '<div class="pick-item skel" style="height:240px"></div>';
   if (!d.printers.length) return `<div class="empty"><p>Bambu bağlantısı olan yazıcı yok.</p><a class="btn" href="#/makineler">${icon('gear')} Yazıcı bağla</a></div>`;
   const RS = { done: ['Tamamlandı', 'ok'], failed: ['Başarısız', 'bad'], cancelled: ['İptal', 'mute'] };
-  return `<div class="pq-grid">${d.printers.map(pqCardHTML).join('')}</div>
+  const nw = d.printers.reduce((a, p) => a + p.waiting.length, 0);
+  return `${nw ? `<div class="pq-top"><span class="muted">Sırada <b>${nw}</b> tabla var</span><button type="button" class="btn btn-sm" data-act="pq-clear">${icon('trash')} Kuyruğu temizle</button></div>` : ''}<div class="pq-grid">${d.printers.map(pqCardHTML).join('')}</div>
     ${d.history.length ? `<section class="panel pq-hist"><div class="panel-h"><h2>Kayıt</h2><span class="muted" style="font-size:13px">son ${d.history.length} tabla</span></div><div class="panel-b"><ul class="lst">${d.history.map((h) => `<li>${miniThumb(h.thumbnail || h.plate_thumb)}<div class="grow"><div class="t">${esc(h.product_name)} · ${h.qty} adet${h.status === 'done' && h.good != null && h.good !== h.qty ? ` → ${h.good} sağlam` : ''}</div>
       <div class="s">${esc(h.printer)}${h.sent_at ? ` · ${fmtWhen(h.sent_at)}` : ''}${h.sent_at && h.finished_at && h.finished_at > h.sent_at ? ` → ${fmtClock(h.finished_at)}` : ''}${h.error ? ` · ${esc(h.error)}` : ''}</div></div>
       <span class="tag tag-${RS[h.status]?.[1] || 'mute'}">${RS[h.status]?.[0] || h.status}</span><button class="btn btn-sm btn-ghost pq-dup" data-act="pq-dup" data-id="${h.id}" title="Aynı tablayı ${esc(h.printer)} kuyruğuna ekle">${icon('copy')} Tekrar</button></li>`).join('')}</ul></div></section>` : ''}`;
 }
 async function pqRefresh() { try { await pqLoad(); const el = $('#pq-root'); if (el) el.innerHTML = pqHTML(); } catch { /* sessiz */ } }
+// Kuyruğu temizle (n: yalnız o yazıcı). Sadece bekleyenler; pencerede görülen tablalar gönderilir, sonradan eklenen silinmez
+function pqClearAsk(n) {
+  const ps = (S.pq?.printers || []).filter((p) => p.waiting.length && (!n || p.name === n)), ids = ps.flatMap((p) => p.waiting.map((w) => w.id)); if (!ids.length) return;
+  openModal(`<div class="modal-b pq-ask"><div class="pq-ask-ic">${icon('trash')}</div><h2>${n ? `${esc(n)} kuyruğu` : 'Kuyruk'} temizlensin mi?</h2>
+      <p>${n ? '' : `${ps.map((p) => `<b>${esc(p.name)}</b> ${p.waiting.length}`).join(' · ')}<br>`}Sırada bekleyen <b>${ids.length} tabla</b> çıkarılacak.</p><p class="muted">Basan ve bitip sonuç bekleyen tablalara dokunulmaz.</p>
+      <button class="btn btn-danger btn-xl" data-pq-clr>${icon('trash')} Evet, temizle</button>
+      <button class="btn btn-ghost btn-xl" data-act="close-modal">Vazgeç</button></div>`, 'narrow');
+  $('[data-pq-clr]').onclick = async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      const r = await api('POST', '/api/pq/clear', { ids }); closeModal(true); await pqRefresh(); loadProducts(); loadNotifs();
+      if (!r.ids.length) return toast('Bekleyen tabla kalmamış');
+      toast(`${r.ids.length} tabla kuyruktan çıkarıldı`, { action: 'Geri al', ms: 10000, onAction: async () => { try { const b = await api('POST', '/api/pq/restore', { ids: r.ids }); await pqRefresh(); loadProducts(); toast(`${b.restored} tabla kuyruğa geri döndü`); } catch (x) { fail(x); } } });
+    } catch (x) { const b = $('[data-pq-clr]'); if (b) b.disabled = false; fail(x); }
+  };
+}
 function pqConfirm(qid) {
   const x = S.pq?.printers.flatMap((p) => p.waiting.map((w) => ({ ...w, printer: p.name }))).find((w) => w.id === qid); if (!x) return;
   openModal(`<div class="modal-b pq-ask"><div class="pq-ask-ic">${icon('alert')}</div><h2>Tabla boş mu?</h2>
