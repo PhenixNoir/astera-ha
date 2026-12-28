@@ -8701,11 +8701,12 @@ function analyzePick(d) {
   const eod = new Date(); eod.setHours(23, 59, 59, 999); const eodS = Math.floor(eod.getTime() / 1000);
   const items = d.items.map((i) => {
     const p = i.product_id ? productById(i.product_id) : null;
-    let shelf = i.on_shelf ?? 0, missingSoFar = 0;
+    const ip = inPrintInfo(p); let shelf = i.on_shelf ?? 0, missingSoFar = 0, prn = ip && !ip.partsOnly ? ip.qty : 0;   // baskıdakiler de son teslim sırasıyla dağıtılır
     const orders = [...i.orders].map((o) => ({ ...o, dl: effDeadline(o.deadline) })).sort((a, b) => (a.dl || 9e12) - (b.dl || 9e12));
     for (const o of orders) {
       const use = i.product_id ? Math.min(shelf, o.quantity) : 0;
       shelf -= use; o.missing = o.quantity - use; missingSoFar += o.missing;
+      o.printing = Math.min(prn, o.missing); prn -= o.printing;
       o.need = o.missing ? printNeedSec(p, missingSoFar) : 0;
       o.urg = urgency(o.dl, o.need);
       o.today = o.dl != null && o.dl <= eodS;
@@ -8768,6 +8769,14 @@ function pickBar(i) {
   return `<span class="pick-bar" title="Rafta ${shelf} · baskıda ${prn} · eksik ${miss}"><span class="pb-track2">${seg(shelf, 'sh')}${seg(prn, 'pr')}${seg(miss, 'ms')}</span>
     <span class="pb-leg">${shelf ? `<span class="lg lg-sh">${shelf} raftan</span>` : ''}${prn ? `<span class="lg lg-pr">${prn} baskıda</span>` : ''}${miss ? `<span class="lg lg-ms">${miss} eksik</span>` : ''}${extra ? `<span class="lg lg-x faint">+${extra} fazla rafta</span>` : ''}</span></span>`;
 }
+// Siparişin raftan karşılanmayan kısmı: ne kadarı baskıda, daha kaç tane basılması gerekiyor
+function poMissing(o) {
+  const shelf = o.quantity - o.missing, left = o.missing - o.printing, tag = (c, t) => ` <span class="tag tag-${c}">${t}</span>`;
+  const head = shelf ? tag('ok', `${shelf} rafta`) : '';
+  if (!o.printing) return head + tag('bad', `${o.missing} rafta yok`);
+  return head + (left ? tag('warn', `${o.printing} tane baskıda`) + tag('bad', `${left} tane daha basılması gerekiyor`)
+    : tag('warn', `${shelf ? '' : 'rafta yok ama '}${o.printing} tane baskıda`));
+}
 function pickListHTML() {
   const d = S.pick;
   if (!d.items.length) return `<div class="empty panel"><h3>Gereken ürün yok</h3><p>Trendyol'da Yeni durumunda sipariş görünmüyor. Panelde Yeni siparişiniz varsa Tanılama'yı çalıştırın.</p><button class="btn" data-act="ty-diag">Tanılama</button></div>${packedTodayHTML()}`;
@@ -8802,7 +8811,7 @@ function pickListHTML() {
         </div>
       </summary>
       <div class="pick-orders">
-        ${i.orders.map((o) => `<div class="po urg-row-${o.urg}"><span>${chBadge({ channel: o.channel }, true)} <button type="button" class="po-link" data-act="po-open" data-no="${esc(o.order_number)}" title="Siparişler sayfasında aç">${esc(o.order_number)} ${icon('chevron-right')}</button>${!i.product_id ? '' : !o.missing ? ` <span class="tag tag-ok">${o.quantity > 1 ? `${o.quantity} ` : ''}stokta var</span>` : `${o.missing < o.quantity ? ` <span class="tag tag-ok">${o.quantity - o.missing} rafta</span>` : ''} <span class="tag tag-bad">${o.missing} rafta yok</span>`}</span>
+        ${i.orders.map((o) => `<div class="po urg-row-${o.urg}"><span>${chBadge({ channel: o.channel }, true)} <button type="button" class="po-link" data-act="po-open" data-no="${esc(o.order_number)}" title="Siparişler sayfasında aç">${esc(o.order_number)} ${icon('chevron-right')}</button>${!i.product_id ? '' : !o.missing ? ` <span class="tag tag-ok">${o.quantity > 1 ? `${o.quantity} ` : ''}stokta var</span>` : `${poMissing(o)}`}</span>
           <span class="faint">${o.dl ? `son ${fmtDl(o.dl)}` : fmtWhen(Math.floor(o.order_date / 1000))}</span>${dlChip(o.dl, o.need)}<b>×${o.quantity}</b></div>`).join('')}
         ${i.orders.some((o) => o.urg === 'nofit') ? `<p class="nofit-note">${icon('clock')} Eksik adetleri basmak yaklaşık ${fmtDur(Math.round(Math.max(...i.orders.map((o) => o.need)) / 60))} sürer; son teslime yetişmiyor.</p>` : ''}
         ${i.product_id ? '' : `<div class="pick-actions">${i.barcode ? `<div class="pick-match"><span class="muted">Bu, hangi ürününüz?</span>

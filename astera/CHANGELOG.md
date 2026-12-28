@@ -1,5 +1,10 @@
 # Sürüm notları
 
+## 1.17.32
+
+- Gerekenler: rafta olmayan adet baskıdaysa sipariş satırında yazar ("rafta yok ama 4 tane baskıda"); bir kısmı baskıdaysa kaç tane daha basılması gerektiği de görünür
+- Baskıdaki adetler siparişlere son teslim sırasıyla dağıtılır
+
 ## 1.17.31
 
 - Yeni baskı: "Tablada birden fazla ürün var" tiki. Pencere genişler, birden çok ürün işaretlenir, her birinin adedi ayrı girilir; aynı renkler tek satırda toplanır
