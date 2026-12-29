@@ -449,7 +449,8 @@ function renderNav() {
     const go = tabs.find((t) => t.spec === last[g.k]) || tabs[0];
     return { g, tabs, href: navTabHref(go), badge: { n, cls } };
   }).filter(Boolean);
-  $('#nav').innerHTML = groups.map(({ g, href, badge }) => `<a class="nav-g${cur === g ? ' active' : ''}" href="${href}" data-g="${g.k}" title="${g.label}">${icon(g.icon)}<span>${g.label}</span>${navCount(badge, g.k === 'siparis' && popTy)}</a>`).join('');
+  $('#nav').innerHTML = groups.map(({ g, href, badge }) => `<a class="nav-g${cur === g ? ' active' : ''}" href="${href}" data-g="${g.k}"${groups.find((x) => x.g === g).tabs.length > 1 ? ' aria-haspopup="true"' : ` title="${g.label}"`}>${icon(g.icon)}<span>${g.label}</span>${navCount(badge, g.k === 'siparis' && popTy)}</a>`).join('');
+  navPopDraw();
   // alt sekmeler: grubun birden fazla sayfası varsa içeriğin üstünde
   const sub = $('#subnav'), grp = groups.find((x) => x.g === cur);
   if (sub) {
@@ -475,9 +476,9 @@ function renderNav() {
 // "Anladım" ya da özelliği kullanmak noktayı kalıcı kapatır (görülenler sunucuda saklanır, tüm cihazlarda geçerli)
 const HINTS = [
   { id: 'cmdk', sel: '#cmdk-btn', t: 'Hızlı arama', x: 'Ctrl+K ile ürün, sipariş, müşteri ya da sayfa ara; "yeni baskı", "yedek al" gibi komutları buradan çalıştır.' },
-  { id: 'plan', sel: '#subnav a[href="#/plan"], #nav a[data-g="uretim"]', t: 'Plan', x: 'Satış hızına ve stoğa bakıp hangi üründen kaç tane basman gerektiğini sıralar.' },
+  { id: 'plan', sel: '#subnav a[href="#/plan"]', t: 'Plan', x: 'Satış hızına ve stoğa bakıp hangi üründen kaç tane basman gerektiğini sıralar.' },
   { id: 'hazirla', sel: '#subnav a[href="#/hazirla"]', t: 'Gerekenler', x: 'Bugün çıkacak siparişlerin ürünlerini tek listede toplar; rafta olmayanları gösterir.' },
-  { id: 'kar', sel: '#subnav a[href="#/kar"], #nav a[data-g="para"]', t: 'Kâr', x: 'Komisyon, kargo, malzeme ve elektrik düşülmüş gerçek kârını ürün ürün gösterir.' },
+  { id: 'kar', sel: '#subnav a[href="#/kar"]', t: 'Kâr', x: 'Komisyon, kargo, malzeme ve elektrik düşülmüş gerçek kârını ürün ürün gösterir.' },
   { id: 'pbar', sel: '#pbar .pb', t: 'Makine durumu', x: 'Bağlı makinelerin üzerine gelince kalan süre, nozul ve tabla sıcaklığı görünür.' },
   { id: 'rclick-ord', sel: '.tyo-row', route: 'siparisler', t: 'Sağ tık', x: 'Sipariş satırına sağ tıkla: hazırla, barkod bas, sipariş numarasını kopyala. Tıklayınca ayrıntı sağdan açılır; ↑ ↓ ile gezersin.' },
   { id: 'rclick-pc', sel: '.pcard[data-pid]', route: 'urunler', t: 'Ürün kartı', x: 'Görsele tıklayınca ürün düzenlenir; sağ tıkla baskı başlat, ürün sayfası, istatistik.' },
@@ -14339,6 +14340,59 @@ function glassDrop(box, sel) {
   const over = from ? Math.abs(from.x - x) * .2 : 0, edge = from && (from.x < x ? x + w + over > box.clientWidth : x - over < 0);
   if (from) d._an = d.animate([{ transform: `translate(${from.x - x}px, ${from.y - y}px) scale(${from.w / w}, ${from.h / h})` }, { transform: 'none' }],
     { duration: 500, easing: edge ? 'cubic-bezier(.22,1,.36,1)' : getComputedStyle(document.documentElement).getPropertyValue('--g-spring').trim() || 'cubic-bezier(.3,1.3,.5,1)' });
+}
+// ---------- ana menüde açılır panel: fareyle üzerine gelince grubun alt sayfaları (Ayarlar'da ayar grupları)
+var NPOP = { k: null, el: null, t: 0, off: null, x: 0, y: 0, to: false };   // var: renderNav açılışta bu satırdan önce de çalışır
+function navPopItems(k) {
+  if (k === 'ayarlar') { const on = route() === 'ayarlar' ? setGroup() : null; return SET_GROUPS.map(([g, l, ic]) => ({ href: '#/ayarlar', sg: g, l, ic, on: on === g })); }
+  const g = NAV_GROUPS.find((x) => x.k === k), r = route() === 'urun' ? 'urunler' : route(); if (!g) return [];
+  return navTabs(g).map((t) => { const p = NAV.find((n) => n.r === t.r), sl = t.src ? NAV_SRC[t.src] : null;
+    return { href: navTabHref(t), l: sl ? navSrcLabel(t.src) : p?.label || 'Pano', ic: sl ? sl[1] : p?.icon || 'home', on: navTabOn(t, r), b: navBadge(t.r, t.src) }; });
+}
+const navPopLink = (k) => (k === 'ayarlar' ? $('.rail .settings-link') : $(`#nav .nav-g[data-g="${k}"]`));
+function navPopDraw() {   // menü yeniden çizilince (rozet değişti, sayfa değişti) açık panel de tazelenir
+  const el = NPOP?.el, k = NPOP?.k; if (!el || !k) return;
+  const a = navPopLink(k), it = navPopItems(k); if (!a?.offsetWidth || it.length < 2) return navPopClose();
+  const h = it.map((x) => `<a href="${x.href}" class="${x.on ? 'active' : ''}"${x.sg ? ` data-nv-sg="${x.sg}"` : ''}>${icon(x.ic)}<span>${esc(x.l)}</span>${x.b ? navCount(x.b) : ''}</a>`).join('');
+  if (el._h !== h) { el.innerHTML = h; el._h = h; }
+  $$('.rail .nv-open').forEach((x) => x !== a && x.classList.remove('nv-open')); a.classList.add('nv-open');
+  const b = a.getBoundingClientRect(), rail = $('.rail').getBoundingClientRect(), top = document.documentElement.dataset.navl === 'top', w = el.offsetWidth, hh = el.offsetHeight;
+  el.classList.toggle('side', !top);
+  el.style.left = `${Math.round(top ? clamp(b.left + b.width / 2 - w / 2, 10, innerWidth - w - 10) : rail.right + 6)}px`;
+  el.style.top = `${Math.round(top ? rail.bottom + 8 : clamp(b.top - 4, 10, Math.max(10, innerHeight - hh - 10)))}px`;
+}
+function navPopOpen(k) {
+  clearTimeout(NPOP.t); if (NPOP.k === k) return;
+  if (navPopItems(k).length < 2) return navPopClose();
+  if (!NPOP.el) { NPOP.el = document.createElement('div'); NPOP.el.className = 'nv-pop'; NPOP.el.setAttribute('aria-label', 'Alt sayfalar'); document.body.append(NPOP.el);
+    NPOP.el.addEventListener('pointerenter', () => clearTimeout(NPOP.t)); NPOP.el.addEventListener('pointerleave', () => navPopLater());
+    NPOP.el.addEventListener('click', (e) => { const l = e.target.closest('a'); if (!l) return;
+      if (l.dataset.nvSg) { try { localStorage.setItem('setGrp', l.dataset.nvSg); } catch { /* */ } if (route() === 'ayarlar') { e.preventDefault(); $(`[data-sg-go="${l.dataset.nvSg}"]`)?.click(); } }
+      navPopClose(); }); }
+  NPOP.k = k; navPopDraw(); NPOP.el?.classList.add('on');
+}
+function navPopClose() { clearTimeout(NPOP.t); NPOP.k = null; $$('.rail .nv-open').forEach((x) => x.classList.remove('nv-open')); NPOP.el?.classList.remove('on'); }
+function navPopLater() { clearTimeout(NPOP.t); NPOP.t = setTimeout(navPopClose, 220); }
+{
+  const rail = $('.rail'), key = (e) => { const a = e.target.closest?.('.nav-g, .settings-link'); return a ? a.dataset.g || 'ayarlar' : null; };
+  rail?.addEventListener('pointerover', (e) => { if (e.pointerType !== 'mouse') return; const k = key(e);
+    if (!k) { NPOP.off = null; if (NPOP.k) navPopLater(); else clearTimeout(NPOP.t); return; }
+    if (k === NPOP.off) return;   // az önce tıklandı: fare ayrılana kadar yeniden açılmaz
+    NPOP.off = null; if (k === NPOP.k) return clearTimeout(NPOP.t);
+    clearTimeout(NPOP.t); NPOP.t = setTimeout(() => navPopOpen(k), NPOP.k ? (NPOP.to ? 280 : 60) : 110); });
+  // açık panele doğru çapraz inerken araya giren başlık paneli hemen değiştirmesin
+  rail?.addEventListener('pointermove', (e) => { const dx = e.clientX - NPOP.x, dy = e.clientY - NPOP.y; NPOP.x = e.clientX; NPOP.y = e.clientY;
+    if (dx || dy) NPOP.to = document.documentElement.dataset.navl === 'top' ? dy > Math.abs(dx) * .25 : dx > Math.abs(dy) * .25; }, { capture: true, passive: true });
+  rail?.addEventListener('pointerleave', () => { NPOP.off = null; if (NPOP.k) navPopLater(); else clearTimeout(NPOP.t); });
+  rail?.addEventListener('click', (e) => { const k = key(e); if (k) { NPOP.off = k; navPopClose(); } });
+  // klavye: menüdeyken ↓ açar, ↑↓ gezer, Esc kapatır
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && NPOP.k) { const a = navPopLink(NPOP.k), inside = NPOP.el.contains(document.activeElement); navPopClose(); if (inside) a?.focus(); e.stopPropagation(); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const k = key(e); if (k && e.key === 'ArrowDown') { navPopOpen(k); if (NPOP.k) { e.preventDefault(); NPOP.el.querySelector('a')?.focus(); } return; }
+    if (NPOP.k && NPOP.el.contains(e.target)) { e.preventDefault(); const l = $$('a', NPOP.el), i = l.indexOf(e.target); l[(i + (e.key === 'ArrowDown' ? 1 : l.length - 1)) % l.length].focus(); } }, true);
+  document.addEventListener('focusin', (e) => { if (NPOP.k && NPOP.el.contains(document.activeElement) === false && !rail.contains(e.target)) navPopClose(); });
+  window.addEventListener('resize', navPopClose); window.addEventListener('blur', navPopClose);
 }
 const dropNow = (d, box) => { const r = d.getBoundingClientRect(), b = box.getBoundingClientRect(); return { x: r.left - b.left + box.scrollLeft - box.clientLeft, y: r.top - b.top - box.clientTop, w: r.width, h: r.height }; };
 function glassDrops() { glassDrop($('.rail'), '.nav-g.active, .settings-link.active'); glassDrop($('#tabbar'), 'a.active'); }

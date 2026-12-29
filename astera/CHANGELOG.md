@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.17.35
+
+- Ana menü: fareyle bir başlığın üzerine gelince alt sayfaları açılan panelde görünür, tek tıkla gidilir; bekleyen sayılar da yanında yazar
+- Ayarlar'ın üzerine gelince ayar bölümleri açılır
+- Klavyeyle de çalışır: başlıktayken ↓ açar, Esc kapatır
+
 ## 1.17.34
 
 - Hepsiburada / HepsiJet: hazırlanan sipariş sonraki eşitlemede yeniden Yeni listesine düşmüyor, Hazırlanıyor'da kalıyor ve paket numarası silinmiyor
