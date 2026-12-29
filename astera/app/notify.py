@@ -161,6 +161,12 @@ def _printers():
                 al = None
             gc = bool(al and al.get("kind") == "gcode")
             what = (al or {}).get("text") or "Yazıcı baskıyı duraklattı"
+            sw = (al or {}).get("swap")
+            if sw and sw.get("items"):      # renk değişimi: hangi renk, hangi yuva
+                it = sw["items"]
+                wanted[f"ppz:{name}:{p.get('file') or ''}"] = ("printer", "warn", f"{name}: {it[0]['in']['name']} tak",
+                                                              " · ".join(f"{x['in']['name']} → {x['label']}" for x in it), {"t": "go", "href": "#/baskilar"})
+                continue
             wanted[f"ppz:{name}:{p.get('file') or ''}"] = ("printer", "warn", f"{name}: baskı duraklatıldı" + (" (dosyadaki duraklatma)" if gc else ""),
                                                       what + (f" · %{p['percent']}" if p.get("percent") is not None else "") + (f" · {p['file']}" if p.get("file") else ""),
                                                       {"t": "go", "href": "#/baskilar"})

@@ -1,5 +1,13 @@
 # Sürüm notları
 
+## 1.17.36
+
+- **Yeni "Bas" penceresi:** adet tekerlekten seçilir (sürükle, çevir ya da yaz), plan ve bitiş saati anında görünür.
+- Birden fazla yazıcı seçince her birinin renk → yuva yerleşimi ayrı ayarlanır; istersen tek dokunuşla hepsine uygulanır.
+- "Geçen seferki gibi" düğmesi ürünün son baskısındaki adet, yazıcı, yuva ve seçenekleri getirir.
+- **Renk değişimi penceresi:** panelden verilen baskı renk değişimi için durunca hangi yuvadan hangi rengin çıkıp hangisinin takılacağı gösterilir; bildirimde de renk ve yuva yazar.
+- **Üç kısayol kutucuğu:** sol üstte, her profilin kendi seçtiği sayfa ya da işlem, canlı bilgisiyle.
+
 ## 1.17.35
 
 - Ana menü: fareyle bir başlığın üzerine gelince alt sayfaları açılan panelde görünür, tek tıkla gidilir; bekleyen sayılar da yanında yazar

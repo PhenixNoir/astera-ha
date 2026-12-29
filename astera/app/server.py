@@ -50,6 +50,7 @@ import profil
 import wa
 import kuyruk
 import hata
+import renk
 import notify
 import yedek
 import etiket
@@ -2666,6 +2667,16 @@ def api_plate_delete(req, plid):
     return _kq(kuyruk.delete_plate, int(plid))
 
 
+@route("PUT", "/api/plates/{plid}/pause")
+def api_plate_pause(req, plid):
+    b = req.json()
+    try:
+        z, sid = float(b.get("z")), int(b.get("spool_id") or 0)
+    except (TypeError, ValueError):
+        raise ApiError("Duraklatma geçersiz")
+    return _kq(kuyruk.set_pause_pick, int(plid), z, sid or None, bool(b.get("part")))
+
+
 @route("GET", "/api/pq/printers")
 def api_pq_printers(req):
     return {"printers": kuyruk.printers()}
@@ -2822,6 +2833,12 @@ def api_alarm_off(req):
 @route("POST", "/api/alarms/snooze")
 def api_alarm_snooze(req):
     return alarm.snooze(req.json().get("printer"))
+
+
+@route("GET", "/api/pq/last")
+def api_pq_last(req):
+    pid = req.query.get("product") or ""
+    return kuyruk.last_product(int(pid) if pid.isdigit() else 0)
 
 
 @route("GET", "/api/pq/again")
@@ -4306,6 +4323,102 @@ def api_dashboard(req):
     }
 
 
+# --- kısayol kutucukları: sayfanın güncel durumu (yalnız istenen anahtarlar hesaplanır)
+
+_quick_pick = {"t": 0, "v": None}
+
+
+def _quick_short():
+    """Gerekenler: raftan ve süren baskılardan karşılanmayan adet. Trendyol'dan okunduğu için 2 dk saklanır."""
+    if time.time() - _quick_pick["t"] > 120:
+        _quick_pick["t"] = time.time()
+        try:
+            run = {r[0]: r[1] for r in db().execute("""SELECT product_id, SUM(quantity) FROM print_jobs j WHERE status='printing' AND product_id IS NOT NULL
+                                                      AND NOT EXISTS(SELECT 1 FROM job_parts x WHERE x.job_id=j.id) GROUP BY product_id""")}
+            _quick_pick["v"] = sum(max(0, (g["shortage"] or 0) - run.get(g["product_id"], 0)) for g in trendyol.pick_list()["items"])
+        except Exception as e:  # noqa — Trendyol'a ulaşılamadı: sayı gösterilmez
+            print("Kısayol (Gerekenler):", e)
+            _quick_pick["v"] = None
+    return _quick_pick["v"]
+
+
+def quick_text(k):
+    """(yazı, dikkat mi)"""
+    def one(q, *a):
+        return db().execute(q, a).fetchone()[0] or 0
+
+    def nf(*pre):
+        return sum(one("SELECT COUNT(*) FROM notifications WHERE resolved_at IS NULL AND key LIKE ?", x + "%") for x in pre)
+
+    def say(n, some, none="", hot=False):
+        return (f"{n:,} {some}".replace(",", ".") if n else none, bool(hot and n))
+    lt = time.localtime()
+    day0 = int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1)))
+    if k in ("bugun", ""):
+        return say(one("SELECT COUNT(DISTINCT COALESCE(package_id, order_number)) FROM ty_lines WHERE order_date>=?", day0 * 1000), "sipariş bugün", "bugün sipariş yok")
+    if k == "siparisler?ty":
+        return say(one("SELECT COUNT(DISTINCT COALESCE(package_id, order_number)) FROM ty_lines WHERE ty_status IN ('Created','Awaiting')"), "yeni", "yeni yok", True)
+    if k == "siparisler?custom":
+        return say(one("SELECT COUNT(*) FROM custom_orders WHERE status IN ('new','printing','ready')"), "açık", "açık yok")
+    if k == "hazirla":
+        n = _quick_short()
+        return ("", False) if n is None else say(n, "eksik", "eksik yok", True)
+    if k == "profil":
+        return say(one("SELECT COUNT(DISTINCT order_number) FROM ty_lines WHERE packed_at>=? AND state NOT IN ('cancelled','restocked')", day0), "bugün", "bugün yok")
+    if k == "iadeler":
+        return say(nf("claim:"), "bekliyor", "bekleyen yok", True)
+    if k == "gelen":
+        return say(nf("claim:", "qna:"), "bekliyor", "bekleyen yok", True)
+    if k == "sorular":
+        return say(nf("qna:"), "yeni", "yeni yok", True)
+    if k == "yorumlar":
+        return say(nf("rev:"), "yeni", "yeni yok")
+    if k == "buybox":
+        return say(nf("bb:"), "uyarı", "uyarı yok", True)
+    if k == "ambalaj":
+        return say(nf("pack:"), "azaldı", "yeterli", True)
+    if k in ("baskilar", "a:toplu"):
+        due = one("""SELECT COUNT(DISTINCT COALESCE(batch, 'j' || id)) FROM print_jobs WHERE status='printing' AND ends_at<=?
+                     AND COALESCE(bambu_state,'') NOT IN ('RUNNING','PREPARE','PAUSE','SLICING')""", now())
+        if due or k != "baskilar":
+            return say(due, "sonuç bekliyor", "bekleyen yok", True)
+        return say(one("SELECT COUNT(DISTINCT COALESCE(batch, 'j' || id)) FROM print_jobs WHERE status='printing'"), "baskıda", "baskı yok")
+    if k == "uretim":
+        return say(one("SELECT SUM(quantity) FROM print_jobs WHERE status='printing'"), "adet baskıda", "baskı yok")
+    if k == "yazicilar":
+        ps = [p.get("state") for p in bambu.snapshot()["printers"] if p.get("online")]
+        stop = sum(s in ("PAUSE", "FAILED") for s in ps)
+        return say(stop, "duraklatıldı", hot=True) if stop else say(sum(s in ("RUNNING", "PREPARE", "SLICING") for s in ps), "basıyor", "hepsi boşta")
+    if k == "kuyruk":
+        return say(one("SELECT COUNT(*) FROM print_queue WHERE status='waiting'"), "tabla sırada", "sıra boş")
+    if k == "hazir":
+        return say(one("SELECT COUNT(*) FROM product_plates"), "dosya", "dosya yok")
+    if k == "plan":
+        return say(one("SELECT COUNT(*) FROM products WHERE archived=0 AND stock<=min_stock AND min_stock>0"), "ürün azaldı", "stok yeterli")
+    if k == "urunler":
+        return say(one("SELECT COUNT(*) FROM products WHERE archived=0"), "ürün", "ürün yok")
+    if k == "satis":
+        return say(-one("SELECT COALESCE(SUM(delta - COALESCE(shortfall,0)),0) FROM stock_log WHERE (delta<0 OR shortfall>0) AND reason IN ('trendyol','sale','scan') AND created_at>=?", now() - 86400), "adet, 24 saat", "24 saatte yok")
+    if k == "filament":
+        return say(one("SELECT COUNT(*) FROM spools WHERE archived=0 AND remaining>0 AND remaining<150"), "azaldı", "yeterli")
+    if k == "musteriler":
+        return "", False
+    return "", False
+
+
+@route("GET", "/api/quick", lock=False)
+def api_quick(req):
+    out = {}
+    for k in unquote(req.query.get("k") or "").split(",")[:6]:
+        try:
+            t, hot = quick_text(k)
+        except Exception as e:  # noqa — bir sayı hesaplanamazsa kutucuk yine çalışır
+            print("Kısayol sayısı:", k, e)
+            t, hot = "", False
+        out[k] = {"t": t, "hot": hot}
+    return out
+
+
 # --- settings & trendyol
 
 @route("GET", "/api/categories")
@@ -5212,17 +5325,30 @@ def api_bambu_camera(req):
 @route("POST", "/api/bambu/resume", lock=False)
 def api_bambu_resume(req):
     """Duraklatılan baskıyı yazıcıda devam ettirir (MQTT "resume")."""
-    name = str(req.json().get("printer") or "")
+    b = req.json()
+    name = str(b.get("printer") or "")
     w = bambu._threads.get(name)
     if not w or not hasattr(w, "command"):
         raise ApiError("Yazıcının Bambu bağlantısı yok")
     if (bambu._status.get(name) or {}).get("state") != "PAUSE":
         raise ApiError("Yazıcı duraklatılmış değil")
+    sw = None
+    if b.get("swapped"):      # "taktım, devam et": takılan makara yuva kaydına işlenir (yazıcı kabul edince)
+        st = next((p for p in bambu.snapshot()["printers"] if p.get("name") == name), None)
+        try:
+            sw = st and (hata.describe(st, next((c.get("model") or "" for c in bambu.configs() if c["name"] == name), "")) or {}).get("swap")
+        except Exception as e:  # noqa
+            print("Renk değişimi:", e)
     r = w.command({"print": {"command": "resume", "param": ""}}, timeout=12)
     if r is None:
         raise ApiError("Yazıcı yanıt vermedi; ekranından devam ettirin")
     if str(r.get("result", "success")).lower() not in ("success", "ok"):
         raise ApiError(f"Yazıcı devam komutunu reddetti: {r.get('reason') or r.get('result')}")
+    if sw and sw.get("items"):
+        rep = {u["id"] * 4 + t["id"]: t.get("color") for u in st.get("ams") or [] for t in u.get("trays") or [] if isinstance(u.get("id"), int) and isinstance(t.get("id"), int)}
+        for x in sw["items"]:
+            if isinstance(x["tray"], int):
+                kuyruk.set_loaded(name, x["tray"], x["in"], rep)
     return {"ok": True}
 
 
@@ -6736,6 +6862,8 @@ def main():
     with DB_LOCK:
         kuyruk.init(db, DB_LOCK, get_setting, set_setting, now, DATA_DIR, UPLOAD_DIR)
     kuyruk.after_create = auto_assign_spools
+    renk.init(db, get_setting)
+    hata.swap_of = lambda st, model: renk.swap(st, model, next((bool(c.get("ams", True)) for c in bambu.configs() if c["name"] == st.get("name")), True))
     kuyruk.on_failed = _queue_job_failed
     threading.Thread(target=kuyruk.pauses_backfill, name="pauses", daemon=True).start()
 

@@ -11,6 +11,8 @@ Metinler Bambu'nun hata kodları sayfasından (wiki.bambulab.com/en/hms/error-co
 import re
 import time
 
+import renk
+
 dismissed = {}     # uyarı kimliği -> zaman: bir cihazda "Gördüm" denince her yerde kapanır
 
 # sahne: mode (empty/back/tangle/jam) · at (cut/clog/stuck/cover/door) · bed (spag/layer/hot/none)
@@ -148,6 +150,9 @@ def _unit(module, model, tray_now):
     return ("lite" if model in LITE_MODELS else "box"), None
 
 
+swap_of = None      # (st, model) → renk değişimi bilgisi; server.py bağlar (renk.swap)
+
+
 def describe(st, model=""):
     """st: yazıcı durumu (bambu._status satırı). Duraklama / hata yoksa None."""
     state = (st.get("state") or "").upper()
@@ -226,7 +231,15 @@ def describe(st, model=""):
     out["layer"] = st.get("layer")
     out["total_layers"] = st.get("total_layers")
     out["colors"] = slot_colors(st)
-    key = "|".join(str(x) for x in (st.get("name"), st.get("task"), state, pe or "", ",".join(hms), stg if out["kind"] != "err" else ""))
+    plain = out["kind"] != "err"
+    if state == "PAUSE" and plain and swap_of:   # panelden verilen baskıda renk değişimi: hangi makara, hangi yuva
+        try:
+            out["swap"] = swap_of({**st, "gcode_pause": out["kind"] == "gcode"}, model)
+            renk.apply(st, out)
+        except Exception as e:  # noqa — bilgi çıkarılamazsa bilinen pencere açılır
+            print("Renk değişimi:", e)
+    # aynı baskıdaki ikinci duraklatma ayrı uyarıdır: katman da anahtara girer
+    key = "|".join(str(x) for x in (st.get("name"), st.get("task"), state, pe or "", ",".join(hms), stg if plain else "", st.get("layer") or "" if plain else ""))
     out["id"] = key
     out["seen"] = key in dismissed       # "Gördüm" denmiş: pencere açılmaz, kuyruk kartında yine görünür
     return out

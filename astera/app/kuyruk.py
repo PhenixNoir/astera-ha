@@ -25,6 +25,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 
 import bambu
+import renk
 
 _db = _lock = _get = _set = _now = None
 PLATE_DIR = UPLOAD_DIR = None
@@ -97,6 +98,9 @@ def init(db, lock, get_setting, set_setting, now, data_dir, upload_dir):
         c.execute("ALTER TABLE product_plates ADD COLUMN bed_type TEXT")
     if "pauses" not in pcols:    # dosyadaki duraklatmalar [{z, layer, kind}] (custom_gcode_per_layer.xml'den)
         c.execute("ALTER TABLE product_plates ADD COLUMN pauses TEXT")
+    if "fil_seq" not in pcols:   # G-code'daki renk sırası [[z, filament no]]; yalnız duraklatmalı dosyalarda okunur
+        c.execute("ALTER TABLE product_plates ADD COLUMN fil_seq TEXT")
+        c.execute("ALTER TABLE product_plates ADD COLUMN pause_pick TEXT")   # dosyadan okunamayan duraklatmada kullanıcının seçtiği makara
     if "opts" not in cols:      # baskı seçenekleri: tabla seviyeleme, akış / titreşim kalibrasyonu, timelapse, ilk katman denetimi
         c.execute("ALTER TABLE print_queue ADD COLUMN opts TEXT")
     c.commit()
@@ -186,7 +190,16 @@ def parse(data):
     if th:
         info["thumb"] = z.read(th)
     info["pauses"] = _pauses(z, names, plate, ps)
+    info["fil_seq"] = _seq(z, names, plate) if info["pauses"] else None
     return info
+
+
+def _seq(z, names, plate):
+    try:
+        return renk.scan(z, names[f"metadata/plate_{plate}.gcode"])
+    except Exception as e:  # noqa — sıra okunamazsa kullanıcıya sorulur
+        print("Renk sırası okunamadı:", e)
+        return []
 
 
 # Bambu Studio / OrcaSlicer katman komutları (Metadata/custom_gcode_per_layer.xml); type sırası CustomGCode::Type'tan
@@ -272,15 +285,65 @@ def pauses_backfill():
         with _lock:
             _db().execute("UPDATE product_plates SET pauses=? WHERE id=?", (json.dumps(pz), r["id"]))
             _db().commit()
+    # duraklatmalı eski dosyaların renk sırası (bir kez)
+    with _lock:
+        rows = _db().execute("SELECT id, path, plate FROM product_plates WHERE fil_seq IS NULL AND COALESCE(pauses,'[]') <> '[]'").fetchall()
+    for r in rows:
+        try:
+            with open(os.path.join(PLATE_DIR, os.path.basename(r["path"])), "rb") as f:
+                z = zipfile.ZipFile(f)
+                sq = _seq(z, {n.lower(): n for n in z.namelist()}, r["plate"] or 1)
+        except (OSError, zipfile.BadZipFile):
+            sq = []
+        with _lock:
+            _db().execute("UPDATE product_plates SET fil_seq=? WHERE id=?", (json.dumps(sq), r["id"]))
+            _db().commit()
+
+
+def set_pause_pick(plate_id, z, spool_id=None, part=False):
+    """Dosyadan rengi okunamayan duraklatma: takılacak makara (ya da "parça yerleştirilecek"). Dosya başına hatırlanır."""
+    r = _db().execute("SELECT * FROM product_plates WHERE id=?", (plate_id,)).fetchone()
+    if not r:
+        raise ValueError("Dosya bulunamadı")
+    z = next((p["z"] for p in json.loads(r["pauses"] or "[]") if abs(p["z"] - float(z)) < 0.005), None)
+    if z is None:
+        raise ValueError("Duraklatma bulunamadı")
+    if spool_id and not _db().execute("SELECT 1 FROM spools WHERE id=?", (int(spool_id),)).fetchone():
+        raise ValueError("Makara bulunamadı")
+    m = json.loads(r["pause_pick"] or "{}")
+    m[str(z)] = {"spool_id": int(spool_id)} if spool_id else {"part": True}
+    if not spool_id and not part:
+        m.pop(str(z))
+    _db().execute("UPDATE product_plates SET pause_pick=? WHERE id=?", (json.dumps(m), plate_id))
+    return _clean_plate(_db().execute("SELECT * FROM product_plates WHERE id=?", (plate_id,)).fetchone())
+
+
+def set_loaded(printer, tray, fil, reported):
+    """Duraklamada takılan makara: yuva kaydı ve "en son takılı renk" yenilenir, sonraki baskı doğru yuvayı bilir."""
+    with _lock:
+        try:
+            a = json.loads(_get("ams_slots", "{}") or "{}") or {}
+        except ValueError:
+            a = {}
+        m = a.setdefault(printer, {})
+        m.pop(str(tray), None)
+        if fil.get("spool_id"):
+            for k in [k for k, v in m.items() if v == fil["spool_id"]]:
+                m.pop(k)
+            m[str(tray)] = fil["spool_id"]
+        _set("ams_slots", json.dumps(a))
+    remember_trays(printer, {tray: (fil["color"], fil.get("type") or "PLA")}, reported)
 
 
 def _clean_plate(r):
     d = dict(r)
     d["bed"] = bed_info(d.get("bed_type") or "")
     try:
-        d["pauses"] = json.loads(d.get("pauses") or "[]")
-    except ValueError:
+        d["pauses"] = renk.pause_view(d)
+    except (ValueError, KeyError, TypeError):
         d["pauses"] = []
+    d.pop("fil_seq", None)
+    d.pop("pause_pick", None)
     try:
         d["filaments"] = json.loads(d.get("filaments") or "[]")
     except ValueError:
@@ -337,11 +400,12 @@ def save_plate(product_id, model, qty, data, orig_name):
             _db().execute("DELETE FROM product_plates WHERE id=?", (old["id"],))
             _rm(old)
         cur = _db().execute(
-            """INSERT INTO product_plates(product_id,model,qty,path,orig_name,plate,minutes,grams,filaments,n_filaments,objects,thumb,size,md5,created_at,bed_type,pauses)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO product_plates(product_id,model,qty,path,orig_name,plate,minutes,grams,filaments,n_filaments,objects,thumb,size,md5,created_at,bed_type,pauses,fil_seq,pause_pick)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (product_id, model, qty, name, (orig_name or "")[:160], info["plate"], info["minutes"], info["grams"],
              json.dumps(info["filaments"]), info["n_filaments"], info["objects"], thumb, len(data), hashlib.md5(data).hexdigest(), _now(),
-             (info.get("bed") or {}).get("raw"), json.dumps(info.get("pauses") or [])))
+             (info.get("bed") or {}).get("raw"), json.dumps(info.get("pauses") or []),
+             json.dumps(info["fil_seq"]) if info.get("fil_seq") is not None else None, old["pause_pick"] if old else None))
         _db().commit()
         row = _db().execute("SELECT * FROM product_plates WHERE id=?", (cur.lastrowid,)).fetchone()
     d = _clean_plate(row)
@@ -630,8 +694,7 @@ def _assign_mapped_spools(jid, q, pl):
             a = {}
         a[q["printer"]] = slots
         _set("ams_slots", json.dumps(a))
-    if not slots:
-        return
+    first = tray_plan(q, pl)
     per = {}
     for f in fil:
         try:
@@ -642,6 +705,9 @@ def _assign_mapped_spools(jid, q, pl):
             continue
         tray = int(amap[str(i)]) if str(i) in amap else i - 1
         sid = slots.get(str(tray))
+        if tray in first and f.get("color") and col_dist(first[tray][0], f["color"]) > 18:   # yuvayı paylaşan sonraki renk: kendi makarasından düşer
+            sp = renk.best_spool(f["color"][:7], f.get("type"))
+            sid = sp["id"] if sp else None
         if not sid or not _db().execute("SELECT 1 FROM spools WHERE id=? AND archived=0", (int(sid),)).fetchone():
             continue
         per[int(sid)] = per.get(int(sid), 0) + g
@@ -1150,6 +1216,26 @@ def next_for(printer):
                          FROM print_queue q LEFT JOIN products p ON p.id=q.product_id
                          WHERE q.printer=? AND q.status='waiting' ORDER BY q.pos, q.id LIMIT 1""", (printer,)).fetchone()
     return (r["name"], r["qty"]) if r else None
+
+
+def last_product(pid):
+    """Bas penceresindeki "Geçen seferki gibi": bu ürünün gönderilmiş son partisi (toplam adet, yazıcı başına renk → yuva, seçenekler)."""
+    q = _db().execute("SELECT * FROM print_queue WHERE product_id=? AND sent_at IS NOT NULL ORDER BY sent_at DESC LIMIT 1", (pid,)).fetchone()
+    if not q:
+        return {"qty": 0, "printers": []}
+    rows = [q]
+    if q["batch"]:
+        rows = _db().execute("SELECT * FROM print_queue WHERE batch=? AND product_id=? AND status<>'cancelled' ORDER BY id", (q["batch"], pid)).fetchall() or [q]
+
+    def js(v):
+        try:
+            return json.loads(v or "{}") or {}
+        except (ValueError, TypeError):
+            return {}
+    pr = {}
+    for r in rows:
+        pr[r["printer"]] = js(r["ams_map"])
+    return {"qty": sum(r["qty"] for r in rows), "printers": [{"name": n, "ams_map": m} for n, m in pr.items()], "opts": js(q["opts"]), "at": q["sent_at"]}
 
 
 def last_settings(printer=None, qid=None):

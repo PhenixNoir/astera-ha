@@ -61,7 +61,7 @@ function liveApply(kinds) {
 // Panel seçimleri her zaman localStorage'dan okunur; profil seçiliyken aşağıdaki anahtarlardaki her değişiklik ayrıca sunucudaki profile gider.
 const PROF = { list: null, dirty: {}, t: 0, raw: { set: Storage.prototype.setItem, del: Storage.prototype.removeItem } };
 const PROF_KEYS = new Set(['theme', 'tone', 'ltone', 'accent', 'palette', 'skin', 'density', 'uisize', 'navl', 'motion', 'glass', 'sade', 'fps', 'ordOld', 'uiPrefs', 'dashLayout', 'dashMode', 'wkMode',
-  'edSecs', 'tyoDet', 'tyoCompact', 'tyoSort', 'tyoPf', 'tyBarem', 'coView', 'coSort', 'pview', 'pSort', 'pSec', 'pSecClosed', 'tsort', 'histSize', 'deadDays', 'shelfDpi', 'sdOpts', 'nfFold', 'mFold', 'gmOff', 'oSrc', 'lastPrinter']);
+  'edSecs', 'tyoDet', 'tyoCompact', 'tyoSort', 'tyoPf', 'tyBarem', 'coView', 'coSort', 'pview', 'pSort', 'pSec', 'pSecClosed', 'tsort', 'histSize', 'deadDays', 'shelfDpi', 'sdOpts', 'nfFold', 'mFold', 'gmOff', 'oSrc', 'lastPrinter', 'quick3']);
 const profLs = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const profId = () => +(profLs('prof') || 0) || 0;
 const profDev = () => (matchMedia('(max-width: 760px)').matches ? 'mob' : 'desk');
@@ -468,6 +468,7 @@ function renderNav() {
   // telefonda alt çubuk: gruplar
   $('#tabbar').innerHTML = groups.map(({ g, href, badge }) => `<a class="${cur === g ? 'active' : ''}" href="${href}">${icon(g.icon)}<span>${g.label}</span>${navCount(badge)}</a>`).join('');
   $('.settings-link').classList.toggle('active', r === 'ayarlar');
+  qkDraw(); qkLoad();
   if (S.notif?.orders_new) S.mpPrev = on;
   renderDemoBar();
   setTimeout(placeHints, 400);
@@ -10889,8 +10890,8 @@ const ACTIONS = {
   'new-print': () => openNewPrint(),
   'print-product': (el) => (hasPlates(productById(+el.dataset.id)) ? openSend(+el.dataset.id) : openNewPrint(+el.dataset.id)),
   'pq-open': (el) => openSend(+el.dataset.id, el.dataset.q ? { qty: +el.dataset.q } : {}),
-  'sd-pr': (el) => { const n = el.dataset.n; SD.sel.has(n) ? SD.sel.delete(n) : SD.sel.add(n); SD.plan = null; sdRedraw(); },
-  'sd-q': (el) => { SD.qty = clamp(SD.qty + +el.dataset.d, 1, 999); const i = $('#sd-qty'); if (i) i.value = SD.qty; SD.plan = null; sdPlanBusy(); sdBtn(); sdPlan(); },
+  'sd-pr': (el) => sdTogglePr(el),
+  'sd-q': (el) => sdSetQty(SD.qty + +el.dataset.d),
   'sd-go': () => sdGo(),
   'sd-manual': () => { const pid = SD?.pid, q = SD?.qty; closeModal(true); SD = null; openNewPrint(pid).then(() => { const i = $('#np-qty'); if (i && q) { i.value = q; i.dispatchEvent(new Event('input', { bubbles: true })); } }); },
   'pl-up': (el) => { const i = $('#pl-file'); i.onchange = () => { const f = i.files[0]; i.value = ''; if (f) plUpload(el.dataset.m, +el.dataset.q, f); }; i.click(); },
@@ -10904,7 +10905,8 @@ const ACTIONS = {
   'yz-speed': (el) => { const r = el.getBoundingClientRect(); ctxMenu(r.left, r.bottom, Object.entries(YZ_SPEED).map(([k, v]) => ({ label: v, run: () => yzCmd(el.dataset.n, 'speed', +k) })), `<b>${esc(el.dataset.n)}</b> · baskı hızı`); },
   'yz-stop': (el) => { const r = el.getBoundingClientRect(); ctxMenu(r.left, r.bottom, [{ icon: '■', label: 'Evet, baskıyı iptal et', run: () => yzCmd(el.dataset.n, 'stop', undefined, { confirm: true }) }, { label: 'Vazgeç', run: () => {} }], `<b>${esc(el.dataset.n)}</b> · baskı iptal edilsin mi?`); },
   'pa-seen': async (el) => { const id = el.dataset.id; S.paMine = true; (S.paSeen ||= new Set()).add(id); closeModal(true); S.paOpen = null; try { await api('POST', '/api/bambu/alert/dismiss', { id }); } catch (e) { fail(e); } },
-  'pa-resume': async (el) => { el.disabled = true; try { await api('POST', '/api/bambu/resume', { printer: el.dataset.n }); S.paMine = true; (S.paSeen ||= new Set()).add(el.dataset.id); closeModal(true); toast(`${el.dataset.n}: devam ettiriliyor`); setTimeout(loadBambu, 1500); } catch (e) { el.disabled = false; fail(e); } },
+  'pa-resume': async (el) => { el.disabled = true; try { await api('POST', '/api/bambu/resume', { printer: el.dataset.n, swapped: !!el.dataset.sw }); S.paMine = true; if (el.dataset.sw) cmLoad(); (S.paSeen ||= new Set()).add(el.dataset.id); closeModal(true); toast(`${el.dataset.n}: devam ettiriliyor`); setTimeout(loadBambu, 1500); } catch (e) { el.disabled = false; fail(e); } },
+  'pz-pick': (el) => pzPick(el),
   'pa-open': (el) => { const x = paAlerts().find((y) => y.name === el.dataset.n); if (x) paOpen(x.name, x.a); else toast('Uyarı artık yok'); },
   'pq-go': async (el) => { el.disabled = true; try { await api('POST', `/api/pq/${el.dataset.id}/send`, { empty: true }); closeModal(true); toast('Gönderiliyor'); await pqRefresh(); loadJobs(); } catch (e) { el.disabled = false; fail(e); } },
   'pq-mv': async (el) => { try { await api('POST', `/api/pq/${el.dataset.id}/move`, { d: +el.dataset.d }); await pqRefresh(); } catch (e) { fail(e); } },
@@ -10919,7 +10921,7 @@ const ACTIONS = {
     const k = el.dataset.k, o = k === 'sd' ? SD : NP; if (!o) return;
     o.rep = Math.max(1, Math.min(20, (o.rep || 1) + +el.dataset.d));
     const n = $(`#${k}-rep-n`); if (n) { n.textContent = `${o.rep}×`; n.classList.remove('bump'); void n.offsetWidth; n.classList.add('bump'); }
-    k === 'sd' ? sdBtn() : npSendBtn();
+    if (k === 'sd') { sdBtn(); kkFoot(); } else npSendBtn();
   },
   'health-open': () => healthOpen(),
   'health-again': async () => { await healthLoad(); },
@@ -12006,6 +12008,23 @@ function cmAuto(printer) {
 // Dosyadaki duraklatmalar (dilimleyicinin katman listesinden): kısa metin ve küçük etiket
 // başlatırken: dosyada duraklatma varsa yazıcının başında biri olmalı
 const pzNeed = (pz) => (pz?.length ? `<p class="pz-need">${icon('alert')}<span><b>Başında biri olmalı:</b> bu baskıda ${pz.length > 1 ? `${pz.length} duraklatma` : 'duraklatma'} var (${esc(pzTxt(pz))}). Yazıcı durunca telefona bildirim gelir; filamenti ya da parçayı değiştirip devam ettirmen gerekir.</span></p>` : '');
+// Dosyadan rengi okunamayan duraklatma: hangi makara takılacak? Dosya başına bir kez sorulur, sunucuda saklanır
+function pzAsk(plates) {
+  const l = (plates || []).filter((x) => x?.pauses?.some((p) => p.auto === false)); if (!l.length) return '';
+  return l.map((x) => { const q = x.pauses.filter((p) => p.auto === false), need = q.some((p) => !p.pick);
+    return `<div class="pz-ask${need ? ' need' : ''}" data-pzp="${x.id}"><b>${need ? 'Yazıcı durunca hangi renk takılacak?' : 'Duraklatmada takılacak renk'}</b><small>${need ? 'Bu dosyada renk sırası yazmıyor. Bir kez seç, sonraki baskılarda hatırlarım.' : 'Bu dosya için kayıtlı. Değiştirmek için dokun.'}</small>
+      <div>${q.map((p) => { const s = p.pick?.spool_id ? (S.spools || []).find((y) => y.id === p.pick.spool_id) : null;
+        return `<button type="button" class="${p.pick ? 'ok' : ''}" data-act="pz-pick" data-id="${x.id}" data-z="${p.z}"><span>${p.layer ? `Katman ${p.layer}` : `${String(p.z).replace('.', ',')} mm`}</span>${s ? `<i class="cdot" style="--c:${esc(s.color_hex || '#888')}"></i><b>${esc(s.color_name || s.code)}</b>` : `<b>${p.pick?.part ? 'Renk değişmiyor' : 'Seç'}</b>`}</button>`; }).join('')}</div></div>`; }).join('');
+}
+function pzPick(el) {
+  const id = +el.dataset.id, z = +el.dataset.z, b = el.getBoundingClientRect();
+  const save = async (body) => { try { const r = await api('PUT', `/api/plates/${id}/pause`, { z, ...body });
+    [NP?.send?.plate, ...(SD?.plates || [])].forEach((x) => { if (x?.id === id) x.pauses = r.pauses; });
+    $$(`[data-pzp="${id}"]`).forEach((n) => { n.outerHTML = pzAsk([r]); }); } catch (e) { fail(e); } };
+  const list = (S.spools || []).filter((s) => !s.archived && s.material !== 'Reçine' && s.material !== 'Resin').sort((x, y) => (x.color_name || '').localeCompare(y.color_name || '', 'tr'));
+  ctxMenu(b.left, b.bottom + 4, [...list.map((s) => ({ icon: `<span class="cdot" style="--c:${esc(s.color_hex || '#888')}"></span>`, label: `${s.color_name || s.code} · ${[s.brand, s.material].filter(Boolean).join(' ')}`, hint: s.remaining != null ? `${Math.round(s.remaining)} g` : '', run: () => save({ spool_id: s.id }) })),
+    '-', { icon: icon('x'), label: 'Renk değişmiyor (parça yerleştirme)', run: () => save({ part: true }) }], 'Bu duraklatmada takılacak makara');
+}
 const pzTxt = (pz) => (pz || []).map((x) => `${x.layer ? `${x.layer}. katman` : ''} (${String(x.z).replace('.', ',')} mm)`).join(', ');
 const pzChip = (pz) => (pz?.length ? `<em class="pl-pz" title="Dosyada duraklatma: ${esc(pzTxt(pz))}">⏸ ${pz.length > 1 ? pz.length + ' duraklatma' : `${pz[0].layer ? pz[0].layer + '. katman' : 'duraklatma'}`}</em>` : '');
 function cmInit(printer, pid, filaments, pauses) {
@@ -12057,7 +12076,7 @@ function cmHTML(printer) {
         : miss.length ? `<p class="cm-warn">${miss.map((f) => esc(f.name)).join(', ')} takılı değil: makaraya sürükleyin ya da takıp seçin. Eşlenmezse dosyadaki sırayla basılır.</p>` : '<p class="cm-ok">Tüm renkler eşlendi</p>'}
     </div></div>`;
 }
-function cmRedraw(printer) { const el = $(`[data-cm="${CSS.escape(printer)}"]`); if (el) el.outerHTML = cmHTML(printer); cmChanged(printer); }
+function cmRedraw(printer) { const el = $(`[data-cm="${CSS.escape(printer)}"]`); if (el) el.outerHTML = cmHTML(printer); if (SD && $('#kk-renk')) kkMapped(printer); cmChanged(printer); }
 function cmChanged(printer) { if (typeof sdBtn === 'function' && SD) sdBtn(); if (NP?.send) npSendBtn(); }
 // Bir yuvaya birden çok renk verilebilir (katman bazlı renk değişiminde makara baskı sırasında elle değiştirilir)
 function cmAssign(printer, fslot, tray) {
@@ -12162,7 +12181,7 @@ async function npSendUI() {
     box.innerHTML = `<label class="switch np-send-sw"><input type="checkbox" id="np-send-on"${NP.send.on ? ' checked' : ''}><span><b>Yazıcıya gönder</b> <small>${esc(model)} · ${x.qty} adet · ${minTxt(x.minutes)}${x.grams ? ` · ${fmtGram(x.grams)}` : ''}</small></span></label>${filDots(x.filaments)}
       ${NP.send.on ? `<small class="np-send-f">${esc((x.orig_name || '').replace(/\.gcode\.3mf$/i, ''))}${busy ? ' · <b>yazıcı meşgul: tabla kuyruğa girer, bitince tabla onayı sorulur</b>' : ''}</small>
         ${busy ? '' : `<label class="switch np-send-empty"><input type="checkbox" id="np-send-empty"${NP.send.empty ? ' checked' : ''}><span>Tabla boş <small class="muted">işaretlemezsen kuyruğa girer</small></span></label>`}
-        ${pzNeed(x.pauses)}
+        ${pzNeed(x.pauses)}${pzAsk([x])}
         <div class="np-opts">${sdOptsHTML()}</div>` : ''}`;
     if (NP.send.on) {
       if (!S.amsSlots) { await cmLoad(); if (!NP?.send) return; }
@@ -12203,7 +12222,7 @@ let SD = null;
 async function openSend(pid, opts = {}) {
   const p = productById(pid); if (!p) return;
   try {
-    const [pr, pl] = await Promise.all([api('GET', '/api/pq/printers'), api('GET', `/api/products/${pid}/plates`),
+    const [pr, pl, last] = await Promise.all([api('GET', '/api/pq/printers'), api('GET', `/api/products/${pid}/plates`), api('GET', `/api/pq/last?product=${pid}`).catch(() => null),
       api('GET', '/api/bambu/onprinter').then((r) => { S.onPr = r.printers || {}; }).catch(() => { S.onPr = {}; })]);
     const models = new Set(pl.plates.map((x) => x.model));
     const can = pr.printers.filter((x) => models.has(x.model));
@@ -12211,7 +12230,7 @@ async function openSend(pid, opts = {}) {
     const short = Math.max(0, (p.min_stock || 0) - Math.max(0, p.stock) - (p.in_production || 0) - (p.queued || 0));
     const big = Math.max(...pl.plates.map((x) => x.qty));
     const sel = opts.printer && can.some((x) => x.name === opts.printer) ? [opts.printer] : can.filter((x) => x.free).map((x) => x.name);
-    SD = { pid, qty: opts.qty || short || big, printers: pr.printers, can: new Set(can.map((x) => x.name)), sel: new Set(sel.length ? sel : [can[0].name]), plates: pl.plates, plan: null, empty: false };
+    SD = { pid, qty: opts.qty || short || big, printers: pr.printers, can: new Set(can.map((x) => x.name)), sel: new Set(sel.length ? sel : [can[0].name]), plates: pl.plates, plan: null, empty: false, short, last: last?.qty ? last : null };
     await cmLoad();
     can.forEach((x) => { const fp = pl.plates.filter((y) => y.model === x.model).sort((a, b) => (b.filaments?.length || 0) - (a.filaments?.length || 0) || b.qty - a.qty)[0]; if (fp) cmInit(x.name, pid, fp.filaments, fp.pauses); });
     // Tekrar bas: son baskının renk → yuva eşlemesi ve seçenekleri yüklenir (pencerede değiştirilebilir)
@@ -12222,60 +12241,201 @@ async function openSend(pid, opts = {}) {
       if (opts.again.opts && Object.keys(opts.again.opts).length) { try { localStorage.setItem('sdOpts', JSON.stringify(opts.again.opts)); } catch { /* */ } }
     }
   } catch (e) { return fail(e); }
-  openModal(`<div class="modal-h"><h2>${icon('send')} Bas</h2><button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
-    <div class="modal-b sd" id="sd-body">${sdBody()}</div>
-    <div class="modal-f sd-f"><label class="switch sd-empty"><input type="checkbox" id="sd-empty"> <span>Tablalar boş</span></label><span class="spacer"></span>
-      <button class="btn btn-ghost" data-act="sd-manual">Elle kayıt</button><span class="rep" id="sd-rep" title="Aynı tablalar art arda kaç kez kuyruğa girsin"><button type="button" class="icon-btn" data-act="rep-step" data-k="sd" data-d="-1" aria-label="Azalt">−</button><b id="sd-rep-n">1×</b><button type="button" class="icon-btn" data-act="rep-step" data-k="sd" data-d="1" aria-label="Artır">+</button></span><button class="btn btn-primary btn-lg" id="sd-go" data-act="sd-go" disabled>${icon('send')} Başlat</button></div>`, 'sd-modal');
-  $('#sd-empty').addEventListener('change', (e) => { SD.empty = e.target.checked; sdBtn(); });
-  sdBindQty(); sdPlan(); cmBind($('#sd-body'));
+  if (SD.again) SD.last = null;   // zaten son baskıyla açıldı
+  SD.need = opts.qty && !opts.again ? opts.qty : SD.short; SD.cur = [...SD.sel][0]; SD.base = Math.max(2, ...SD.plates.map((x) => x.qty));
+  openModal(kkHTML(), 'sd-modal kk-modal', () => { cancelAnimationFrame(KK.raf); KK.raf = 0; KK.dg = null; $$('.kk-fly').forEach((x) => x.remove()); });
+  $('#sd-empty').addEventListener('change', (e) => { SD.empty = e.target.checked; sdBtn(); kkFoot(); });
+  KK.a = 0; KK.v = 0; KK.pull = null; kkBind($('#sd-body')); kkScale(true); kkPrs(); kkTabs(); kkRenk(0); kkOpts(); sdBtn(); sdPlan();
 }
-function sdBody() {
-  const p = productById(SD.pid);
-  const prs = SD.printers.map((x) => {
-    const has = SD.can.has(x.name), on = SD.sel.has(x.name);
-    const st = !x.online ? ['çevrimdışı', 'off'] : ['RUNNING', 'PREPARE', 'SLICING'].includes(x.state) ? [`basıyor${x.percent != null ? ` %${x.percent}` : ''}${x.remaining_min ? ` · ${fmtDur(x.remaining_min)}` : ''}`, 'run']
-      : x.state === 'PAUSE' ? ['duraklatıldı', 'run'] : x.free ? ['boşta', 'ok'] : x.bed_full ? ['tablada baskı var', 'run'] : ['meşgul', 'run'];
-    return `<button type="button" class="sd-pr${on ? ' on' : ''}${has ? '' : ' no'}" data-act="sd-pr" data-n="${esc(x.name)}" ${has ? '' : 'disabled'} aria-pressed="${on}">
-      ${printerThumb(x.name)}<span class="t"><b>${esc(x.name)}</b><small>${esc(x.model || '?')}${has ? '' : ' · dosya yok'}</small></span><span class="st st-${st[1]}">${st[0]}</span><i class="ck">${icon('check')}</i></button>`;
-  }).join('');
-  return `${SD.again ? `<p class="sd-again">${icon('refresh')}<span><b>Son baskının ayarları yüklendi:</b> ${esc(SD.again.printer)} · ${SD.again.qty} adet${Object.keys(SD.again.ams_map || {}).length ? ' · aynı renk → yuva eşlemesi' : ''}. Gerekirse aşağıdan değiştir; tablayı temizlemeyi unutma.</span></p>` : ''}<div class="sd-prod">${miniThumb(p.thumbnail)}<div><b>${esc(p.name)}</b><div class="muted">rafta ${p.stock}${p.min_stock ? ` · en az ${p.min_stock}` : ''}${p.in_production ? ` · ${p.in_production} baskıda` : ''}${p.queued ? ` · ${p.queued} kuyrukta` : ''}</div></div></div>
-    <div class="sd-qty"><span>Adet</span><div class="stepper big"><button type="button" data-act="sd-q" data-d="-1" aria-label="Azalt">${icon('minus')}</button><input id="sd-qty" type="number" inputmode="numeric" min="1" max="999" value="${SD.qty}"><button type="button" data-act="sd-q" data-d="1" aria-label="Artır">${icon('plus')}</button></div></div>
-    <div class="sd-lbl">Yazıcı</div><div class="sd-prs">${prs}</div>
-    <div class="sd-lbl">Baskı seçenekleri <small>son seçimin hatırlanır</small></div>${sdOptsHTML()}
-    <div class="sd-lbl">Plan</div><div id="sd-plan">${sdPlanHTML()}</div>`;
+// ---------- Bas penceresi, "Kokpit": adet halkası · yazıcılar ve plan · her yazıcının kendi renk → yuva yerleşimi
+const KK = { a: 0, v: 0, raf: 0, pull: null, dg: null, skip: false, wh: 0, max: 12 };
+const kkLastTxt = (l) => `${l.qty} adet · ${l.printers.map((x) => x.name).join(' ve ')}`;
+function kkHTML() {
+  const p = productById(SD.pid), l = SD.last;
+  return `<div class="modal-h kk-h">${miniThumb(p.thumbnail)}<div class="kk-p"><b>${esc(p.name)}</b><small>rafta ${p.stock}${p.min_stock ? ` · en az ${p.min_stock}` : ''}${p.in_production ? ` · ${p.in_production} baskıda` : ''}${p.queued ? ` · ${p.queued} kuyrukta` : ''}</small></div>
+      ${l ? `<button type="button" class="kk-last" data-kk="last" title="Bu ürünün son baskısındaki adet, yazıcı, yuva ve seçenekler">${icon('refresh')}<span>Geçen seferki gibi<small>${esc(kkLastTxt(l))}</small></span></button>` : ''}
+      <button class="icon-btn" data-act="close" aria-label="Kapat">${icon('x')}</button></div>
+    <div class="modal-b sd kk" id="sd-body">
+      ${SD.again ? `<p class="sd-again kk-ag">${icon('refresh')}<span><b>Son baskının ayarları yüklendi:</b> ${esc(SD.again.printer)} · ${SD.again.qty} adet${Object.keys(SD.again.ams_map || {}).length ? ' · aynı renk → yuva eşlemesi' : ''}. Tablayı temizlemeyi unutma.</span></p>` : ''}
+      <section class="kk-c1"><div class="kk-dial" id="kk-dial" role="slider" tabindex="0" aria-label="Adet" aria-valuemin="1" aria-valuemax="999"><svg viewBox="0 0 240 240" aria-hidden="true"><path d="${kkArc(300)}" class="kk-tr"/>${Array.from({ length: 12 }, (_, k) => { const [a, b] = kkPt((k + 1) * 25, 76), [c, d] = kkPt((k + 1) * 25, 83); return `<line class="kk-tk" x1="${a}" y1="${b}" x2="${c}" y2="${d}"/>`; }).join('')}<path id="kk-arc"/><circle id="kk-halo" r="13"/><circle id="kk-knob" r="13"/></svg>
+          <button type="button" class="kk-n" data-kk="type" title="Yazarak değiştir"><span class="kk-od" id="kk-q"></span><small>adet</small></button></div>
+        <div class="kk-stp"><button type="button" data-act="sd-q" data-d="-1" aria-label="Azalt">${icon('minus')}</button>${SD.need ? `<button type="button" class="kk-need" data-kk="need">Eksik kadar: ${SD.need}</button>` : ''}<button type="button" data-act="sd-q" data-d="1" aria-label="Artır">${icon('plus')}</button></div>
+        <p class="kk-note" id="kk-note"></p></section>
+      <section class="kk-c2"><h3>Yazıcılar</h3><div class="kk-prs" id="kk-prs">${SD.printers.map(kkPrHTML).join('')}</div><h3>Plan</h3><div id="kk-warn"></div><div id="sd-plan" class="kk-plan"></div></section>
+      <section class="kk-c3"><h3>Renkler ve yuvalar</h3><div class="kk-tabs" id="kk-tabs" role="tablist"></div><div id="kk-renk"></div></section>
+      <div class="kk-opt"><button type="button" class="kk-ob" data-kk="opt" aria-expanded="false">${icon('chevron-down')}<span>Baskı seçenekleri</span><small id="kk-os"></small></button><div class="kk-ow"><div>${sdOptsHTML()}</div></div></div>
+    </div>
+    <div class="modal-f sd-f kk-f"><label class="switch sd-empty"><input type="checkbox" id="sd-empty"> <span>Tablalar boş</span></label>
+      <div class="kk-b"><small id="kk-tl">Hepsi biter</small><span class="kk-od" id="kk-t"></span></div><div class="kk-b"><small id="kk-nl"></small><span><span class="kk-od" id="kk-g"></span> g</span></div>
+      <div class="kk-go"><button class="btn btn-ghost" data-act="sd-manual">Elle kayıt</button><span class="rep" id="sd-rep" title="Aynı tablalar art arda kaç kez kuyruğa girsin"><button type="button" class="icon-btn" data-act="rep-step" data-k="sd" data-d="-1" aria-label="Azalt">−</button><b id="sd-rep-n">1×</b><button type="button" class="icon-btn" data-act="rep-step" data-k="sd" data-d="1" aria-label="Artır">+</button></span><button class="btn btn-primary btn-lg" id="sd-go" data-act="sd-go" disabled>${icon('send')} Başlat</button></div></div>`;
 }
-function sdPlanHTML() {
-  const pl = SD.plan;
-  if (!pl) return '<div class="pick-item skel" style="height:80px"></div>';
-  if (!pl.ok) return `<p class="bad-text">${esc(pl.error)}</p>`;
-  const n = pl.plates.length;
-  return `<div class="sd-sum"><b>${pl.target} adet → ${pl.split.join(' + ')}</b> = ${n} tabla · ~${fmtDur(pl.makespan)}${pl.printers.length > 1 ? ' (paralel)' : ''} · ${fmtGram(pl.grams)}${pl.extra ? ` <span class="tag tag-warn">+${pl.extra} fazla basılacak</span>` : ''}</div>
-    ${(() => { const ids = new Set(pl.printers.flatMap((b) => b.plates.map((x) => x.plate_id))), seen = new Set(); return pzNeed((SD.plates || []).filter((y) => ids.has(y.id)).flatMap((y) => y.pauses || []).filter((z) => !seen.has(z.z) && seen.add(z.z))); })()}
-    ${pl.printers.map((b) => { const pr = SD.printers.find((x) => x.name === b.name); return `<div class="sd-pp"><div class="sd-pp-h"><b>${esc(b.name)}</b><span class="muted">${b.plates.length} tabla · ${fmtDur(b.minutes)}${b.queued_before ? ` · önce ${fmtDur(b.queued_before)} iş var` : ''}</span></div>
-      <ol>${b.plates.map((x, k) => `<li><span class="q">${x.qty} adet</span><span class="muted">${minTxt(x.minutes)} · ${x.grams ? fmtGram(x.grams) : '–'}</span>${filDots(x.filaments)}${(() => { const bd = (SD.plates || []).find((y) => y.id === x.plate_id)?.bed; const pp = (SD.plates || []).find((y) => y.id === x.plate_id); return (bd?.label ? `<em class="pl-bed ${bd.temp === 'soğuk' ? 'cold' : 'hot'}">${esc(bd.label)}</em>` : '') + pzChip(pp?.pauses); })()}${(S.onPr?.[b.name] || []).includes(x.plate_id) ? `<span class="tag tag-mute sd-onpr" title="Bu dosya yazıcının hafıza kartında var; yeniden yüklenmez">${icon('check')} yazıcıda</span>` : ''}<span class="tag ${k === 0 && pr?.free && !b.queued_before ? 'tag-ok' : 'tag-mute'}">${k === 0 && pr?.free && !b.queued_before ? 'hemen başlar' : 'sırada'}</span></li>`).join('')}</ol>${cmHTML(b.name)}</div>`; }).join('')}`;
+function kkPrHTML(x) {
+  const has = SD.can.has(x.name), run = ['RUNNING', 'PREPARE', 'SLICING'].includes(x.state), pc = run ? x.percent ?? 0 : 100;
+  const st = !x.online ? ['çevrimdışı', 'off'] : run ? [x.remaining_min ? `${fmtDur(x.remaining_min)} sonra boşalır` : 'basıyor', 'run'] : x.state === 'PAUSE' ? ['duraklatıldı', 'run'] : x.free ? ['boşta', 'ok'] : x.bed_full ? ['tablada baskı var', 'run'] : ['meşgul', 'run'];
+  return `<button type="button" class="kk-pr" data-act="sd-pr" data-n="${esc(x.name)}" ${has ? '' : 'disabled'}><span class="kk-ring s-${st[1]}"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20"/><circle class="v" cx="24" cy="24" r="20" stroke-dasharray="126" stroke-dashoffset="${(126 - 1.26 * pc).toFixed(1)}" transform="rotate(-90 24 24)"/></svg>${run ? `<em>%${pc}</em>` : printerThumb(x.name)}</span><span class="t"><b>${esc(x.name)}</b><small class="st-${has ? st[1] : 'off'}">${has ? st[0] : `${esc(x.model || '?')} dosyası yok`}</small></span><i class="kk-ck">${icon('check')}</i></button>`;
 }
-// plan yeniden çizilirken renk panosu (AMS) değişmediyse olduğu gibi kalır; adet değişince pano baştan çizilmez
-function sdPlanBusy() { const el = $('#sd-plan'); if (!el) return; el.style.minHeight = el.offsetHeight + 'px'; if (el.querySelector('.sd-sum, .sd-pp')) el.classList.add('busy'); else el.innerHTML = sdPlanHTML(); }
-function sdPlanPaint() {
-  const el = $('#sd-plan'); if (!el) return;
-  const keep = new Map($$('#sd-plan .cm[data-cm]').map((n) => [n.dataset.cm, n]));
-  el.innerHTML = sdPlanHTML(); el.classList.remove('busy'); el.style.minHeight = '';
-  $$('#sd-plan .cm[data-cm]').forEach((n) => { const o = keep.get(n.dataset.cm); if (o && o.dataset.sig === n.dataset.sig) n.replaceWith(o); });
+// sayaç: her rakam kendi sütununda kayar
+function kkOdo(el, t) {
+  if (!el || el.dataset.v === t) return; const old = el.dataset.v || '', sh = (s) => s.replace(/\d/g, '0');
+  if (sh(old) !== sh(t)) el.innerHTML = [...t].map((c) => (/\d/.test(c) ? `<i>${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => `<b>${d}</b>`).join('')}</i>` : `<em>${esc(c)}</em>`)).join('');
+  [...t].forEach((c, k) => { if (!/\d/.test(c)) return; const n = el.children[k]; if (sh(old) !== sh(t)) void n.offsetWidth; n.style.transform = `translateY(${-c}em)`; });
+  el.dataset.v = t; el.setAttribute('role', 'img'); el.setAttribute('aria-label', t);
+}
+// ---- halka
+function kkPt(d, r) { const t = (d - 240) * Math.PI / 180; return [120 + r * Math.cos(t), 120 + r * Math.sin(t)].map((x) => +x.toFixed(2)); }
+function kkArc(y) { const [a, b] = kkPt(0, 98), [c, d] = kkPt(Math.max(.1, y), 98); return `M${a} ${b}A98 98 0 ${y > 180 ? 1 : 0} 1 ${c} ${d}`; }
+function kkDraw() {
+  const a = clamp(KK.a, 0, 300), [x, y] = kkPt(a, 98); if (!$('#kk-arc')) return;
+  $('#kk-arc').setAttribute('d', kkArc(a)); ['#kk-knob', '#kk-halo'].forEach((s) => { $(s).setAttribute('cx', x); $(s).setAttribute('cy', y); });
+  $$('.kk-tk').forEach((t, k) => t.classList.toggle('on', (k + 1) * 25 <= a + 3));
+}
+function kkSpin() {   // yay: hedefe hızlanıp yumuşakça oturur; sürüklerken parmağı izler
+  if (!SD || !$('#kk-arc')) { KK.raf = 0; return; }
+  const h = KK.pull ?? SD.qty / KK.max * 300, dragging = KK.pull != null;
+  if (REDUCED()) { KK.a = h; KK.v = 0; kkDraw(); KK.raf = 0; return; }
+  KK.v = (KK.v + (h - KK.a) * (dragging ? .3 : .11)) * (dragging ? .5 : .74); KK.a += KK.v; kkDraw();
+  if (Math.abs(h - KK.a) + Math.abs(KK.v) > .05 || dragging) KK.raf = requestAnimationFrame(kkSpin); else { KK.a = h; kkDraw(); KK.raf = 0; }
+}
+const kkGo = () => { if (!KK.raf) KK.raf = requestAnimationFrame(kkSpin); };
+// halkanın ucu: 12 adetle başlar, büyük adette genişler
+function kkScale(first) { const n = Math.max(SD.qty, first ? SD.need || 0 : 0, first ? SD.base : 0); KK.max = [12, 24, 36, 60, 120, 240, 480, 999].find((m) => m >= n && (first || m >= KK.max || n <= m / 2.5)) || 999; kkQ(); kkGo(); }
+function kkQ() { kkOdo($('#kk-q'), String(SD.qty)); $('#kk-dial')?.setAttribute('aria-valuenow', SD.qty); }
+function sdSetQty(n) {
+  n = clamp(Math.round(n) || 1, 1, 999); if (!SD || n === SD.qty) return kkGo();
+  SD.qty = n; if (KK.pull == null) kkScale(); else kkQ(); kkGo();
+  if (!REDUCED()) $('#kk-halo')?.animate([{ r: '13px', opacity: .9 }, { r: '30px', opacity: 0 }], { duration: 520, easing: 'ease-out' });
+  try { navigator.vibrate?.(6); } catch { /* */ }
+  sdPlan();
+}
+function kkType() {
+  const b = $('.kk-n'); if (!b || $('#sd-qty')) return;
+  const i = document.createElement('input'); Object.assign(i, { id: 'sd-qty', type: 'number', min: 1, max: 999, value: SD.qty, inputMode: 'numeric' }); i.setAttribute('aria-label', 'Adet'); i.className = 'kk-in'; b.after(i); b.style.visibility = 'hidden'; i.focus(); i.select();
+  let bitti = false; const end = (ok) => { if (bitti) return; bitti = true; const v = +i.value; i.remove(); b.style.visibility = ''; if (ok && v) sdSetQty(v); };
+  i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); end(true); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(false); } }); i.addEventListener('blur', () => end(true));
+}
+// ---- yazıcılar
+function kkPrs() { $$('.kk-pr').forEach((b) => { const on = SD.sel.has(b.dataset.n); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); }
+function sdTogglePr(el) {
+  const n = el.dataset.n;
+  if (SD.sel.has(n)) {
+    if (SD.sel.size < 2) { if (!REDUCED()) el.animate([{ transform: 'none' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], { duration: 240 }); return toast('En az bir yazıcı seçili kalmalı'); }
+    SD.sel.delete(n); if (SD.cur === n) SD.cur = kkSel()[0];
+  } else { SD.sel.add(n); SD.cur = n; }
+  kkPrs(); kkTabs(); kkRenk(1); sdBtn(); sdPlan();
+}
+const kkSel = () => SD.printers.map((x) => x.name).filter((n) => SD.sel.has(n));
+// ---- plan: duran tabla yerinde kalır, yeni gelen düşer
+const sdPlanBusy = () => $('#sd-plan')?.classList.add('busy');
+function kkPlan() {
+  const box = $('#sd-plan'), pl = SD?.plan; if (!box) return; box.classList.remove('busy');
+  if (!pl?.ok) { box.innerHTML = pl ? `<p class="bad-text">${esc(pl.error)}</p>` : '<div class="pick-item skel" style="height:96px"></div>'; $('#kk-warn').innerHTML = ''; $('#kk-note').textContent = ''; return; }
+  const ids = new Set(pl.plates.map((x) => x.plate_id)), used = (SD.plates || []).filter((y) => ids.has(y.id)), seen = new Set();
+  const w = pzNeed(used.flatMap((y) => y.pauses || []).filter((z) => !seen.has(z.z) && seen.add(z.z))) + pzAsk(used), wb = $('#kk-warn'); if (wb._h !== w) { wb.innerHTML = w; wb._h = w; }
+  $('#kk-note').innerHTML = `${pl.split.length > 1 ? `${pl.split.join(' + ')} = ${pl.plates.length} tabla` : `tek tabla, ${pl.split[0]} adet`}${pl.extra ? `<br><b class="warn-text">${pl.extra} fazla basılacak</b>` : ''}`;
+  const names = pl.printers.map((b) => b.name); [...box.children].forEach((e) => { if (!names.includes(e.dataset.pp)) e.remove(); });
+  pl.printers.forEach((b, bi) => {
+    let e = [...box.children].find((x) => x.dataset.pp === b.name); const pr = SD.printers.find((x) => x.name === b.name);
+    if (!e) { e = document.createElement('div'); e.className = 'kk-pp'; e.dataset.pp = b.name; e.innerHTML = `<div class="u"><b>${esc(b.name)}</b><span class="kk-y"></span><small></small></div><div class="kk-tb"></div><div class="kk-tg"></div>`; box.insertBefore(e, box.children[bi] || null); }
+    const t = $('.kk-tb', e), beds = [...new Map(b.plates.map((x) => SD.plates.find((y) => y.id === x.plate_id)?.bed).filter((x) => x?.label).map((x) => [x.label, x])).values()], onp = b.plates.filter((x) => (S.onPr?.[b.name] || []).includes(x.plate_id)).length, pz = b.plates.map((x) => SD.plates.find((y) => y.id === x.plate_id)?.pauses).find((x) => x?.length);
+    b.plates.forEach((x, k) => {
+      const key = `${x.plate_id}`, o = t.children[k]; if (o?.dataset.k === key) return;
+      const d = document.createElement('div'); d.className = 'kk-pl'; d.dataset.k = key; d.style.animationDelay = `${(k % 4) * 60}ms`; d.title = `${x.qty} adet · ${minTxt(x.minutes)}${x.grams ? ` · ${fmtGram(x.grams)}` : ''}`;
+      d.innerHTML = `<span class="im">${x.thumb ? `<img src="${esc(x.thumb)}" alt="">` : '<i></i>'.repeat(Math.min(6, x.qty))}<b>${x.qty}</b></span><small>${minTxt(x.minutes)}</small>`; o ? o.replaceWith(d) : t.append(d);
+    });
+    while (t.children.length > b.plates.length) t.lastChild.remove();
+    const now1 = pr?.free && !b.queued_before; [...t.children].forEach((x, k) => x.classList.toggle('ilk', !k && !!now1));
+    $('.kk-y', e).innerHTML = kkY(b.name); $('small', e).textContent = `${b.plates.length} tabla · ${fmtDur(b.minutes)}`;
+    $('.kk-tg', e).innerHTML = `<span class="tag ${now1 ? 'tag-ok' : 'tag-mute'}">${now1 ? 'hemen başlar' : b.queued_before ? `önce ${fmtDur(b.queued_before)} iş var` : 'sırada'}</span>${beds.map((x) => `<em class="pl-bed ${x.temp === 'soğuk' ? 'cold' : 'hot'}">${esc(x.label)}</em>`).join('')}${pzChip(pz)}${onp ? `<span class="tag tag-mute sd-onpr" title="Bu dosya yazıcının hafıza kartında var; yeniden yüklenmez">${icon('check')} dosya yazıcıda</span>` : ''}`;
+  });
+  const idle = kkSel().filter((n) => !names.includes(n)); let nn = $('#kk-idle'); if (idle.length) { if (!nn) { nn = document.createElement('p'); nn.id = 'kk-idle'; nn.className = 'kk-note l'; box.after(nn); } nn.textContent = `${idle.join(', ')}: bu adette tabla düşmüyor.`; } else nn?.remove();
+}
+function kkFoot() {
+  const pl = SD?.plan; if (!pl?.ok) return; const rp = SD.rep || 1, m = Math.max(...pl.printers.map((b) => (b.queued_before || 0) + (b.minutes || 0) * rp)), t = nowS() + m * 60;
+  const gun = Math.round((new Date(t * 1000).setHours(0, 0, 0, 0) - new Date(nowS() * 1000).setHours(0, 0, 0, 0)) / 864e5), n = pl.plates.length * rp;
+  kkOdo($('#kk-t'), fmtClock(t)); kkOdo($('#kk-g'), (Math.round(pl.grams * rp * 10) / 10).toLocaleString('tr-TR')); $('#kk-nl').textContent = `${n} tabla`;
+  $('#kk-tl').textContent = `${SD.needE && !SD.empty ? 'Şimdi başlarsa' : 'Hepsi'} ${gun > 1 ? `${gun} gün sonra ` : gun ? 'yarın ' : ''}biter`;
 }
 let sdT = 0;
 function sdPlan() {
-  clearTimeout(sdT);
+  clearTimeout(sdT); sdPlanBusy(); if (!SD.plan) kkPlan();
   sdT = setTimeout(async () => {
-    const want = JSON.stringify([SD.qty, [...SD.sel]]);
-    try { const r = await api('POST', '/api/pq/plan', { product_id: SD.pid, qty: SD.qty, printers: [...SD.sel] }); if (SD && want === JSON.stringify([SD.qty, [...SD.sel]])) {
-      SD.plan = r;
-      // renk eşlemesindeki duraklatma bilgisi: o yazıcıya planlanan tablaların dosyalarından
-      (r.by_printer || r.printers || []).forEach((b) => { if (!CM[b.name]) return; const ids = new Set((b.plates || []).map((x) => x.plate_id)), seen = new Set();
-        CM[b.name].pauses = (SD.plates || []).filter((y) => ids.has(y.id)).flatMap((y) => y.pauses || []).filter((x) => !seen.has(x.z) && seen.add(x.z)); });
-    } }
-    catch (e) { if (SD) SD.plan = { ok: false, error: e.message }; }
-    sdPlanPaint(); sdBtn();
-  }, 150);
+    if (!SD) return; const want = JSON.stringify([SD.pid, SD.qty, [...SD.sel]]); let r;
+    try { r = await api('POST', '/api/pq/plan', { product_id: SD.pid, qty: SD.qty, printers: [...SD.sel] }); } catch (e) { r = { ok: false, error: e.message }; }
+    if (!SD || want !== JSON.stringify([SD.pid, SD.qty, [...SD.sel]])) return;
+    SD.plan = r;
+    // renk eşlemesindeki duraklatma bilgisi: o yazıcıya planlanan tablaların dosyalarından
+    (r.printers || []).forEach((b) => { if (!CM[b.name]) return; const ids = new Set((b.plates || []).map((x) => x.plate_id)), seen = new Set();
+      CM[b.name].pauses = (SD.plates || []).filter((y) => ids.has(y.id)).flatMap((y) => y.pauses || []).filter((x) => !seen.has(x.z) && seen.add(x.z)); });
+    kkPlan(); sdBtn(); kkFoot(); if (kkSharedNow()) kkRenk(0);
+  }, 110);
+}
+// ---- renkler: seçili her yazıcının kendi yerleşimi
+const kkSharedNow = () => CM[SD.cur] && cmShared(SD.cur).length > 0;
+const kkLab = (t, pr) => (t == null ? '!' : `${!cmLite(pr) && t >= 4 ? `${Math.floor(t / 4) + 1}·` : ''}${t % 4 + 1}`);
+const kkY = (pr) => (CM[pr]?.fil || []).map((f) => `<span title="${esc(f.name)}"><i class="cdot" style="--c:${esc(f.color || '#888')}"></i>${kkLab(CM[pr].map[f.slot], pr)}</span>`).join('');
+const kkDisk = (c) => `<svg viewBox="-46 -46 92 92" aria-hidden="true"><circle r="44" fill="#56626b"/><circle r="37" fill="${esc(c || '#2a343b')}" stroke="#ffffff66"/><circle r="27" fill="none" stroke="#0004" stroke-width="1.6"/><circle r="17" fill="#56626b"/><path d="M0-15v8M0 7v8M-15 0h8M7 0h8" stroke="#2a343b" stroke-width="4" stroke-linecap="round"/><circle r="6" fill="#151c21"/></svg>`;
+function kkTabs() {
+  const el = $('#kk-tabs'), l = kkSel().filter((n) => CM[n]?.fil.length); if (!el) return; el.hidden = l.length < 2; const key = l.join('|');
+  if (el.dataset.k !== key) { el.dataset.k = key; el.innerHTML = l.map((n) => `<button type="button" role="tab" data-kkt="${esc(n)}"><b>${esc(n)}</b><span class="kk-y"></span></button>`).join(''); }
+  [...el.children].forEach((b) => { const on = b.dataset.kkt === SD.cur; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); $('.kk-y', b).innerHTML = kkY(b.dataset.kkt); });
+}
+function kkRenk(dir, seat) {
+  const el = $('#kk-renk'), pr = SD?.cur, c = CM[pr]; if (!el) return;
+  if (!c?.fil.length) { el.innerHTML = '<p class="kk-note l">Bu dosyada renk bilgisi yok, dosyadaki sırayla basılır.</p>'; return; }
+  const trays = cmTrays(pr), known = cmKnown(pr), miss = cmMissing(pr), shared = cmShared(pr), sel = kkSel().filter((n) => CM[n]?.fil.length), units = [...new Set(trays.map((t) => t.unit))], sig = (n) => CM[n].fil.map((f) => `${f.color}>${CM[n].map[f.slot] ?? ''}`).join();
+  const tray = (t) => { const fs = c.fil.filter((f) => c.map[f.slot] === t.tray), col = fs[0]?.color || t.color, put = fs.length && t.color && colDist(fs[0].color, t.color) > 20;
+    return `<button type="button" class="kk-sl${fs.length ? '' : ' bos'}${seat === t.tray ? ' otur' : ''}" data-kks="${t.tray}" title="${esc(t.label || 'takılı makara bilinmiyor')}"><span>${kkDisk(col)}${col ? '' : '<q>?</q>'}</span>Yuva ${t.k + 1}<small class="${put ? 'tak' : ''}">${fs.length ? (put ? 'tak: ' : '') + fs.map((f) => esc(f.name)).join(' + ') : t.color ? 'kullanılmıyor' : 'bilinmiyor'}</small></button>`; };
+  el.innerHTML = `<div class="kk-r${dir ? ' kay' : ''}" style="--y:${dir || 1}">${sel.length < 2 ? `<p class="kk-note l">${esc(pr)} yuvaları</p>` : ''}
+    ${units.map((u) => `${units.length > 1 ? `<p class="kk-note l">AMS ${u + 1}</p>` : ''}<div class="kk-sls${c.sel != null ? ' tgt' : ''}">${trays.filter((t) => t.unit === u).map(tray).join('')}</div>`).join('')}
+    <div class="kk-fs">${c.fil.map((f) => { const t = c.map[f.slot]; return `<div class="kk-fw"><button type="button" class="kk-fc${String(c.sel) === String(f.slot) ? ' sel' : ''}${t == null ? ' miss' : ''}" data-kkf="${f.slot}"><i class="cdot" style="--c:${esc(f.color || '#888')}"></i><span><b>${esc(f.name)}</b><small>${esc(f.brand)}${f.g ? ` · ${String(f.g).replace('.', ',')} g` : ''}</small></span></button><button type="button" class="kk-no${seat != null && t === seat ? ' poz' : ''}" data-kku="${f.slot}" ${t == null ? 'disabled title="Yuvası seçilmedi"' : `title="Yuvasından çıkar" aria-label="${esc(f.name)}: yuva ${kkLab(t, pr)}, çıkar"`}>${kkLab(t, pr)}</button></div>`; }).join('')}</div>
+    ${shared.map((x) => { const t = trays.find((y) => y.tray === x.tray); return `<p class="cm-share">${icon('alert')}<span><b>${kkLab(t?.tray ?? x.tray, pr)}. yuvada ${x.fils.length} renk:</b> ${x.fils.map((f) => esc(f.name)).join(' → ')}. Sıra gelince makarayı elle değiştir. ${c.pauses?.length ? `<b class="pz-ok">${icon('check')} Dosyada duraklatma var: ${esc(pzTxt(c.pauses))}</b>; yazıcı orada durup bekler.` : '<b class="pz-no">Dosyada duraklatma yok:</b> yazıcı durmadan devam eder. Bambu Studio\'da renk geçişinin olduğu katmana sağ tık → “Duraklat” ekleyip yeniden dilimle.'}</span></p>`; }).join('')}
+    ${!known ? '<p class="cm-warn">Yuvalarda ne takılı bilinmiyor: yuvaya dokunup kayıtlı makaralardan seç. Seçmezsen dosyadaki sırayla basılır.</p>' : miss.length ? `<p class="cm-warn">${miss.map((f) => esc(f.name)).join(', ')} için yuva seçilmedi: yuvaya sürükle. Seçmezsen dosyadaki sırayla basılır.</p>` : trays.some((t) => { const f = c.fil.find((x) => c.map[x.slot] === t.tray); return f && t.color && colDist(f.color, t.color) > 20; }) ? '<p class="kk-note l">Başlatınca yazıcının AMS renkleri de buna göre güncellenir.</p>' : ''}
+    ${sel.length > 1 ? (sel.some((n) => sig(n) !== sig(pr)) ? `<div class="kk-all"><span class="kk-note l">Yazıcıların yerleşimi farklı.</span><button type="button" class="btn btn-sm" data-kk="all">${esc(pr)} düzenini hepsine uygula</button></div>` : '<p class="kk-note l">Seçili yazıcıların yerleşimi aynı.</p>') : ''}</div>`;
+}
+function kkMapped(pr, seat) { const c = CM[pr]; c.sel = null; c.touched = true; if (SD.cur === pr) kkRenk(0, seat); kkTabs(); $$('#sd-plan .kk-pp').forEach((e) => { $('.kk-y', e).innerHTML = kkY(e.dataset.pp); }); sdBtn(); }
+function kkPut(slot, tray, from) {   // from: makaranın uçuşa başladığı nokta
+  const pr = SD.cur, c = CM[pr], t = $(`#kk-renk [data-kks="${tray}"] svg`), done = () => { if (!SD || CM[pr] !== c) return; c.map[slot] = tray; kkMapped(pr, tray); };
+  if (REDUCED() || !t || !from) return done();
+  const b = t.getBoundingClientRect(), X = b.left + b.width / 2, Y = b.top + b.height / 2, g = kkGhost(c.fil.find((f) => String(f.slot) === String(slot))?.color), f = (x, y, r, z) => `translate(${x - 37}px, ${y - 37}px) rotate(${r}deg) scale(${z})`;
+  g.animate([{ transform: f(from[0], from[1], 0, .5) }, { transform: f((from[0] + X) / 2, Math.min(from[1], Y) - 46, 200, 1.15), offset: .55 }, { transform: f(X, Y, 360, b.width / 74) }], { duration: 520, easing: 'cubic-bezier(.4,.1,.3,1)' }).finished.catch(() => {}).then(() => { g.remove(); done(); });
+}
+function kkGhost(c) { const g = document.createElement('div'); g.className = 'kk-fly'; g.innerHTML = kkDisk(c); document.body.append(g); return g; }
+function kkAll() {   // aynı renk aynı yuvaya; dosyaları farklı modellerde renk eşleşmesine bakılır
+  const a = CM[SD.cur], src = a.fil.filter((f) => a.map[f.slot] != null);
+  kkSel().filter((n) => n !== SD.cur && CM[n]?.fil.length).forEach((n) => { const c = CM[n], top = cmTrays(n).length;
+    c.fil.forEach((f) => { const m = src.map((x) => [colDist(x.color, f.color) + (x.slot === f.slot ? 0 : .5), x]).sort((x, y) => x[0] - y[0])[0]; if (m && m[0] < 20 && a.map[m[1].slot] < top) c.map[f.slot] = a.map[m[1].slot]; }); c.touched = true; c.sel = null; });
+  kkMapped(SD.cur); if (!REDUCED()) $$('#kk-tabs button').forEach((b, k) => b.animate([{ transform: 'none' }, { transform: 'scale(1.05)' }, { transform: 'none' }], { duration: 360, delay: k * 80 }));
+}
+function kkLast() {
+  const l = SD.last, ok = l.printers.filter((x) => SD.can.has(x.name)); if (!ok.length) return toast('Son baskının yazıcısında bu ürünün dosyası yok');
+  SD.sel = new Set(ok.map((x) => x.name)); SD.cur = kkSel()[0];
+  ok.forEach((x) => { const c = CM[x.name], m = Object.entries(x.ams_map || {}); if (!c || !m.length) return; const s = new Set(c.fil.map((f) => String(f.slot))); c.map = {}; m.forEach(([k, v]) => { if (s.has(String(k))) c.map[k] = +v; }); c.touched = true; c.sel = null; });
+  if (l.opts && Object.keys(l.opts).length) { try { localStorage.setItem('sdOpts', JSON.stringify(l.opts)); } catch { /* */ } $('.kk-ow > div').innerHTML = sdOptsHTML(); kkOpts(); }
+  kkPrs(); kkTabs(); kkRenk(1); sdBtn(); if (SD.qty === l.qty) sdPlan(); else sdSetQty(l.qty);
+  toast('Son baskının ayarları yüklendi. Tablayı temizlemeyi unutma.');
+}
+function kkOpts() { const o = sdOpts(), on = SD_OPTS.filter(([k]) => o[k]).map((x) => x[1]), b = SD_BEDS.find(([v]) => v === o.bed_type); const el = $('#kk-os'); if (el) el.textContent = [on.join(', ') || 'hepsi kapalı', o.bed_type !== 'auto' ? b?.[1] : ''].filter(Boolean).join(' · '); }
+function kkBind(root) {
+  const dial = $('#kk-dial'), ang = (e) => { const r = dial.getBoundingClientRect(), a = (Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180 / Math.PI + 240) % 360; return a < 0 ? a + 360 : a; };
+  const turn = (e) => { let a = ang(e); if (a > 300) a = a > 330 ? 0 : 300; if (Math.abs(a - (KK.pull ?? a)) > 200) return; const st = KK.max > 60 ? 5 : 1, n = Math.max(1, Math.round(a / 300 * KK.max / st) * st); KK.pull = Math.max(300 / KK.max, a); if (n !== SD.qty) sdSetQty(n); kkGo(); };
+  dial.addEventListener('pointerdown', (e) => { if (e.button || e.target.closest('.kk-n, .kk-in')) return; dial.setPointerCapture(e.pointerId); KK.dg = { dial: 1 }; KK.pull = null; turn(e); });
+  dial.addEventListener('wheel', (e) => { e.preventDefault(); if (Date.now() - KK.wh < 70) return; KK.wh = Date.now(); sdSetQty(SD.qty + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+  dial.addEventListener('keydown', (e) => { if (e.target !== dial || !/^Arrow/.test(e.key)) return; e.preventDefault(); sdSetQty(SD.qty + (/Up|Right/.test(e.key) ? 1 : -1)); });
+  root.addEventListener('pointerdown', (e) => { const f = e.target.closest('[data-kkf]'); if (f && !e.button) KK.dg = { f: f.dataset.kkf, el: f, id: e.pointerId, x: e.clientX, y: e.clientY }; });
+  root.addEventListener('pointermove', (e) => {
+    const d = KK.dg; if (!d) return; if (d.dial) return turn(e);
+    if (!d.g) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 7) return; d.el.setPointerCapture?.(e.pointerId); d.g = kkGhost(CM[SD.cur].fil.find((f) => String(f.slot) === d.f)?.color); $$('.kk-sls').forEach((x) => x.classList.add('tgt')); }
+    d.g.style.transform = `translate(${e.clientX - 37}px, ${e.clientY - 37}px) rotate(${(e.clientX - d.x) * 1.4}deg)`; const t = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-kks]'); if (t !== d.t) { d.t?.classList.remove('hit'); t?.classList.add('hit'); d.t = t; }
+  });
+  const up = (e) => { const d = KK.dg; KK.dg = null; if (!d) return; if (d.dial) { KK.pull = null; kkScale(); return; } if (!d.g) return; d.g.remove(); KK.skip = true; setTimeout(() => { KK.skip = false; }, 0); if (d.t && e.type === 'pointerup') kkPut(d.f, +d.t.dataset.kks); else kkRenk(0); };
+  root.addEventListener('pointerup', up); root.addEventListener('pointercancel', up);
+  root.addEventListener('change', (e) => { if (e.target.dataset?.sdo) setTimeout(kkOpts, 0); });
+  root.closest('.modal').addEventListener('click', (e) => {
+    if (KK.skip || !SD) return; const q = (s) => e.target.closest(s), c = CM[SD.cur]; let x;
+    if ((x = q('[data-kk]'))) { const k = x.dataset.kk; if (k === 'last') kkLast(); else if (k === 'need') sdSetQty(SD.need); else if (k === 'type') kkType(); else if (k === 'all') kkAll(); else if (k === 'opt') { const o = !x.parentElement.classList.contains('ac'); x.parentElement.classList.toggle('ac', o); x.setAttribute('aria-expanded', o); } } else if ((x = q('[data-kkt]'))) { if (x.dataset.kkt === SD.cur) return; const l = kkSel(), dir = l.indexOf(x.dataset.kkt) > l.indexOf(SD.cur) ? 1 : -1; if (c) c.sel = null; SD.cur = x.dataset.kkt; kkTabs(); kkRenk(dir); } else if ((x = q('[data-kku]'))) { delete c.map[x.dataset.kku]; kkMapped(SD.cur); } else if ((x = q('[data-kkf]'))) { const f = x.dataset.kkf; c.sel = String(c.sel) === f ? null : f; kkRenk(0); $(`#kk-renk [data-kkf="${f}"]`)?.focus({ preventScroll: true }); } else if ((x = q('[data-kks]'))) {
+      if (c.sel != null) { const r = $(`#kk-renk [data-kkf="${c.sel}"] .cdot`).getBoundingClientRect(); kkPut(c.sel, +x.dataset.kks, [r.left + r.width / 2, r.top + r.height / 2]); } else cmPickSpool(SD.cur, +x.dataset.kks, e.clientX, e.clientY);
+    }
+  });
 }
 // Baskı seçenekleri (Bambu Studio'daki "Yazdır" penceresiyle aynı): son seçim bu cihazda hatırlanır
 const SD_OPTS = [['bed_leveling', 'Tabla seviyeleme', true, 'Baskı öncesi otomatik tabla ölçümü'], ['flow_cali', 'Akış kalibrasyonu', false, 'Akış dinamiği (flow dynamics) ölçümü'],
@@ -12311,13 +12471,8 @@ function sdBtn() {
   b.title = now ? '' : 'Tablalar kuyruğa girer; yazıcı boşalınca “Tabla boş · başlat” sorulur';
   b.disabled = !(SD.plan?.ok && sel.length);
 }
-function sdRedraw() { const el = $('#sd-body'); if (!el) return; el.innerHTML = sdBody(); sdBindQty(); sdPlan(); }
-function sdBindQty() {
-  const i = $('#sd-qty'); if (!i || i.dataset.b) return; i.dataset.b = '1';
-  i.addEventListener('input', () => { SD.qty = clamp(Math.round(+i.value || 1), 1, 999); SD.plan = null; sdPlanBusy(); sdBtn(); sdPlan(); });
-}
 async function sdGo() {
-  const b = $('#sd-go'); b.disabled = true;
+  const b = $('#sd-go'); b.disabled = true; b.classList.add('gd');
   try {
     const maps = {}; [...SD.sel].forEach((n) => { const m = cmMapOut(n); if (m) maps[n] = m; });
     const r = await api('POST', '/api/pq/start', { product_id: SD.pid, qty: SD.qty, printers: [...SD.sel], empty: !!(SD.needE && SD.empty), maps, opts: sdOpts(), repeat: SD.rep || 1 });
@@ -12326,7 +12481,7 @@ async function sdGo() {
     const msg = [`${r.sent.length + r.queued.length} tabla${rep > 1 ? ` (${rep} kez)` : ''} planlandı`, r.sent.length ? `${r.sent.length} yazıcıya gönderiliyor` : 'kuyruğa eklendi, yazıcı boşalınca tabla onayı sorulacak', r.queued.length ? `${r.queued.length} tabla bekliyor` : ''].filter(Boolean).join(' · ');
     toast(r.errors.length ? `${msg}. ${r.errors.join('; ')}` : msg, { action: 'Kuyruk', onAction: () => { location.hash = '#/kuyruk'; }, bad: !!r.errors.length, ms: 8000 });
     await Promise.all([loadJobs(), loadProducts()]); render();
-  } catch (e) { b.disabled = false; fail(e); }
+  } catch (e) { b.disabled = false; b.classList.remove('gd'); fail(e); }
 }
 
 // Tekrar bas: yazıcıya en son verilen baskının Bas penceresini aynı ayarlarla açar
@@ -12538,7 +12693,21 @@ function paWhere(a) {
   if (a.kind === 'gcode' && a.layer) w.push(`Katman ${a.layer}${a.total_layers ? ' / ' + a.total_layers : ''}`);
   return w;
 }
+// Renk değişimi (panelden verilen baskı): eski makara yuvadan yuvarlanıp çıkar, yenisi gelip oturur
+const rdSpool = (c) => `<svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="55" fill="#4a545c"/><circle cx="60" cy="60" r="47" fill="${esc(c)}" stroke="#ffffff66"/><circle cx="60" cy="60" r="38" fill="none" stroke="#0003" stroke-width="2"/><circle cx="60" cy="60" r="30" fill="none" stroke="#0003" stroke-width="2"/><circle cx="60" cy="60" r="21" fill="#4a545c"/><path d="M60 41v10M60 69v10M41 60h10M69 60h10" stroke="#222a30" stroke-width="5" stroke-linecap="round"/><circle cx="60" cy="60" r="8" fill="#141a1f"/></svg>`;
+function rdHTML(pr, a) {
+  const s = a.swap, dot = (c) => `<i class="cdot" style="--c:${esc(c)}"></i>`, it = s.items || [], x = it[0], f = x ? x.in : s.ready, gr = (v) => (v == null ? '–' : `${v} g`);
+  const facts = `<div class="rd-i"><div><small>Makara</small><b>${esc([f.code, f.spool].filter(Boolean).join(' · ') || 'Kayıtlı makara yok')}</b></div><div><small>Gidecek / kalan</small><b>${gr(f.g)} / ${gr(f.left)}</b></div></div>`;
+  return `<div class="pa rd" data-alert="${esc(a.id)}"><div class="pa-h pa-info"><span class="pa-lamp"></span><div><b>${esc(pr)} · ${x ? 'Renk değiştir' : 'Renk sırası geldi'}</b><small>${esc(s.product)} ×${s.qty}${x && s.of > 1 ? ` · değişim ${s.n} / ${s.of}` : ''}${a.layer ? ` · katman ${a.layer}${a.total_layers ? ` / ${a.total_layers}` : ''}` : ''}</small></div><button class="icon-btn pa-x" data-act="pa-seen" data-id="${esc(a.id)}" aria-label="Kapat">${icon('x')}</button></div>
+    <div class="pa-b"><div class="rd-s"><div class="rd-t">${x ? `<div class="rd-o">${rdSpool(x.out.color)}</div>` : ''}<div class="${x ? 'rd-n' : ''}">${rdSpool(f.color)}</div></div><div class="rd-p">${esc(x ? x.label : f.label)}</div></div>
+      <div>${x ? `<span class="rd-out">${dot(x.out.color)} ${esc(x.out.name)} çıkar</span><div class="rd-big">${esc(f.name)} tak</div>` : `<div class="rd-big">${esc(f.name)}</div><span class="rd-out">Bu renk kendi yuvasında olmalı. Kontrol et ve devam ettir.</span>`}</div>
+      ${facts}
+      ${it.slice(1).map((y) => `<p class="rd-more">Aynı anda: ${dot(y.out.color)} ${esc(y.out.name)} çıkar, ${dot(y.in.color)} <b>${esc(y.in.name)}</b> tak · ${esc(y.label)}</p>`).join('')}
+      ${x ? `<p class="rd-nx">${s.next ? `Sonra: ${dot(s.next.color)} ${esc(s.next.name)}${s.next.layer ? `, katman ${s.next.layer}` : ''}` : 'Bu son değişim'}</p>` : ''}</div>
+    <div class="pa-f"><button class="btn btn-primary btn-xl" data-act="pa-resume" data-n="${esc(pr)}" data-id="${esc(a.id)}"${x ? ' data-sw="1"' : ''}>${icon('play')} ${x ? `${it.length > 1 ? 'Hepsini' : esc(f.name)} taktım, devam et` : 'Devam ettir'}</button><button class="btn btn-xl" data-act="pa-seen" data-id="${esc(a.id)}">Gördüm</button></div></div>`;
+}
 function paHTML(pr, a) {
+  if (a.swap && a.state === 'PAUSE') return rdHTML(pr, a);
   const can = a.state === 'PAUSE' && a.level !== 'bad';
   return `<div class="pa" data-alert="${esc(a.id)}"><div class="pa-h pa-${a.level}"><span class="pa-lamp"></span><div><b>${esc(pr)} · ${PA_HEAD[a.level] || 'Duraklatıldı'}</b><small>${esc(a.code || (a.kind === 'user' ? 'kod yok' : ''))}</small></div><button class="icon-btn pa-x" data-act="pa-seen" data-id="${esc(a.id)}" aria-label="Kapat">${icon('x')}</button></div>
     <div class="pa-b">${a.unit || a.scene?.at || a.scene?.bed ? `<div class="pa-art">${paScene(a)}</div>` : ''}
@@ -12944,6 +13113,7 @@ const CK_ACTIONS = [
   { t: 'Diğer amaçlı kayıt ekle', icon: 'plus', run: () => openCompEditor(null, 'misc') },
   { t: 'Buybox şimdi kontrol et', icon: 'crown', run: () => { location.hash = '#/buybox'; setTimeout(() => $('[data-act="bb-check"]')?.click(), 700); } },
   { t: 'Planı yenile', icon: 'plan', run: () => { location.hash = '#/plan'; } },
+  { t: 'Yedek al', icon: 'download', run: async () => { try { S.backups = await api('POST', '/api/backups'); toast(S.backups.made?.extra_error ? 'Yedek alındı; ek klasöre kopyalanamadı' : 'Yedek alındı', S.backups.made?.extra_error ? { bad: true } : undefined); } catch (e) { fail(e); } } },
   { t: 'Kısayolları göster', s: '?', icon: 'more', run: () => openShortcutHelp() },
 ];
 function ckRecent() { try { return JSON.parse(localStorage.getItem('ckRecent') || '[]'); } catch { return []; } }
@@ -14393,6 +14563,82 @@ function navPopLater() { clearTimeout(NPOP.t); NPOP.t = setTimeout(navPopClose, 
     if (NPOP.k && NPOP.el.contains(e.target)) { e.preventDefault(); const l = $$('a', NPOP.el), i = l.indexOf(e.target); l[(i + (e.key === 'ArrowDown' ? 1 : l.length - 1)) % l.length].focus(); } }, true);
   document.addEventListener('focusin', (e) => { if (NPOP.k && NPOP.el.contains(document.activeElement) === false && !rail.contains(e.target)) navPopClose(); });
   window.addEventListener('resize', navPopClose); window.addEventListener('blur', navPopClose);
+}
+// ---------- kısayollarım: sol üstte üç yuva. Yuvada sayfa ('siparisler?ty') ya da işlem ('a:yeni') durur; profil seçiliyse profile yazılır
+var QK = { v: {}, at: 0, key: '', html: '', pick: null };   // var: renderNav açılışta bu satırdan önce de çalışır
+const QK_ACT = { yeni: 'Yeni baskı', toplu: 'Toplu sonuç gir', urun: 'Yeni ürün', ozel: 'Yeni özel sipariş', yap: 'Yapılacak ekle', ambalaj: 'Ambalaj sayımı yap', buybox: 'Buybox şimdi kontrol et', yedek: 'Yedek al', rapor: 'Hata raporunu indir' };
+const qkAct = (k) => { const t = QK_ACT[k.slice(2)]; return t ? CK_ACTIONS.find((x) => x.t === t) : null; };
+const qkGet = () => { let a = []; try { a = JSON.parse(localStorage.getItem('quick3') || '[]'); } catch { /* */ } return [0, 1, 2].map((i) => (Array.isArray(a) && typeof a[i] === 'string' && qkInfo(a[i]) ? a[i] : null)); };
+function qkInfo(k) {
+  if (k.startsWith('a:')) { const a = qkAct(k); return a ? { l: a.t, ic: a.icon, sub: 'işlem', act: 1 } : null; }
+  if (k === 'ayarlar') return { l: 'Ayarlar', ic: 'gear', sub: 'Panel', href: '#/ayarlar' };
+  const g = NAV_GROUPS.find((x) => x.tabs.includes(k)); if (!g) return null;
+  const [r, src] = k.split('?'), p = NAV.find((n) => n.r === r), sl = src ? NAV_SRC[src] : null;
+  return { l: sl ? navSrcLabel(src) : p?.label || 'Pano', ic: sl ? sl[1] : p?.icon || 'home', sub: g.label, href: navTabHref({ r, src }), on: navTabOn({ r, src }, route()) };
+}
+function qkSet(i, k) { const a = qkGet(); if (k) a.forEach((x, j) => { if (x === k) a[j] = a[i]; }); a[i] = k; try { localStorage.setItem('quick3', JSON.stringify(a)); } catch { /* */ } QK.at = 0; qkDraw(); qkLoad(); }
+function qkDraw() {
+  const el = $('#qk'); if (!QK || !el) return;
+  const h = qkGet().map((k, i) => { const x = k ? qkInfo(k) : null, v = k ? QK.v[k] : null;
+    if (!x) return `<div class="qk-s"><button type="button" class="qk-a bos" data-qk="${i}" aria-haspopup="dialog" aria-label="${i + 1}. yuvaya kısayol ekle" title="Kısayol ekle">${icon('plus')}<span><b>Kısayol</b><small>seç</small></span></button></div>`;
+    const sub = v?.t || x.sub, in_ = `${icon(x.ic)}<span><b>${esc(x.l)}</b><small>${esc(sub)}</small></span>${v?.hot ? '<i class="qk-dot"></i>' : ''}`, at = `class="qk-a${x.on ? ' on' : ''}${v?.hot ? ' hot' : ''}" data-qk="${i}" title="${esc(`${x.l} · ${sub}`)}"`;
+    return `<div class="qk-s">${x.act ? `<button type="button" ${at}>${in_}</button>` : `<a href="${x.href}" ${at}>${in_}</a>`}<button type="button" class="qk-x" data-qkx="${i}" aria-label="${esc(x.l)} kısayolunu kaldır" title="Kaldır">${icon('x')}</button></div>`; }).join('');
+  if (h !== QK.html) { el.innerHTML = h; QK.html = h; }
+  qkFit();
+}
+// yer: cam menüde menünün solu, düz üst menüde Ayarlar'ın solu, sol menüde arama düğmesinin yanı. Sığmazsa yalnız simgeler; o da sığmazsa menü biraz sağa kayar
+function qkFit() {
+  const el = $('#qk'), rail = $('.rail'), root = document.documentElement; if (!el || !rail) return;
+  const top = root.dataset.navl === 'top', act = $('.topbar-actions');
+  if (!top && el.parentElement !== act) act.prepend(el); else if (top && el.parentElement === act) $('.shell').insertBefore(el, $('.main'));
+  el.classList.remove('mini', 'yok'); el.style.left = '';
+  if (innerWidth <= 760) return;
+  if (!top) { el.classList.add('mini'); return; }
+  if (glassOn()) {
+    const w = rail.offsetWidth, free = (innerWidth - w) / 2 - 32 - 16;
+    if (el.offsetWidth - free > Math.min(120, free)) el.classList.add('mini');   // az farkta menü biraz sağa kayar, yazılar kalır
+    const need = Math.max(0, el.offsetWidth - free), ok = need <= free + 32;   // sağda 16 px pay kalsın
+    el.classList.toggle('yok', !ok); el.style.left = '32px'; const sh = `${ok ? Math.round(need) : 0}px`; if (root.style.getPropertyValue('--qk-sh') !== sh) root.style.setProperty('--qk-sh', sh);
+  } else {
+    const st = $('.settings-link').getBoundingClientRect().left, last = $('#nav').lastElementChild, l = last ? last.getBoundingClientRect().right : 0, free = st - l - 32;
+    if (el.offsetWidth > free) el.classList.add('mini');
+    el.classList.toggle('yok', el.offsetWidth > free); el.style.left = `${Math.round(st - 14 - el.offsetWidth)}px`;
+  }
+}
+async function qkLoad(force) {
+  if (!QK || innerWidth <= 760) return;
+  const ks = qkGet().filter(Boolean), key = ks.join(); if (!ks.length || document.hidden) return;
+  if (!force && key === QK.key && Date.now() - QK.at < 15000) return;
+  QK.key = key; QK.at = Date.now();
+  try { Object.assign(QK.v, await api('GET', `/api/quick?k=${encodeURIComponent(key)}`)); qkDraw(); } catch { /* sayı gelmezse grup adı yazar */ }
+}
+function qkClose() { QK.pick?.remove(); QK.pick = null; $$('#qk .open').forEach((x) => x.classList.remove('open')); }
+function qkPick(i) {
+  qkClose(); const a = $(`#qk [data-qk="${i}"]`); if (!a) return; navPopClose();
+  const cur = qkGet(), it = (k) => { const x = qkInfo(k), n = cur.indexOf(k); return x ? `<button type="button" data-qkp="${esc(k)}" class="${n === i ? 'on' : ''}">${icon(x.ic)}<span>${esc(x.l)}</span>${n >= 0 && n !== i ? `<small>${n + 1}. yuvada</small>` : ''}</button>` : ''; };
+  const p = document.createElement('div'); p.className = 'qk-pick'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', `${i + 1}. kısayol`);
+  p.innerHTML = `${NAV_GROUPS.map((g) => { const t = navTabs(g); return t.length ? `<h4>${g.label}</h4><div>${t.map((x) => it(x.spec)).join('')}</div>` : ''; }).join('')}<h4>İşlemler</h4><div>${Object.keys(QK_ACT).map((k) => it('a:' + k)).join('')}</div><h4>Panel</h4><div>${it('ayarlar')}</div>${cur[i] ? `<button type="button" class="sil" data-qkp="">${icon('x')}<span>Yuvayı boşalt</span></button>` : ''}`;
+  document.body.append(p); QK.pick = p; a.classList.add('open');
+  const b = a.getBoundingClientRect(); p.style.top = `${Math.round(b.bottom + 8)}px`; p.style.maxHeight = `${Math.max(220, innerHeight - b.bottom - 24)}px`; p.style.left = `${Math.round(clamp(b.left, 10, innerWidth - p.offsetWidth - 10))}px`;
+  p.addEventListener('click', (e) => { const x = e.target.closest('[data-qkp]'); if (!x) return; qkClose(); qkSet(i, x.dataset.qkp || null); $(`#qk [data-qk="${i}"]`)?.focus({ preventScroll: true }); });
+  p.addEventListener('keydown', (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); const l = $$('button', p), n = l.indexOf(document.activeElement), d = { ArrowDown: 2, ArrowUp: -2, ArrowRight: 1, ArrowLeft: -1 }[e.key]; l[clamp(n + d, 0, l.length - 1)].focus(); });
+  (p.querySelector('.on') || p.querySelector('button')).focus({ preventScroll: true });
+}
+{
+  const el = $('#qk');
+  el?.addEventListener('click', (e) => {
+    const x = e.target.closest('[data-qkx]'), a = e.target.closest('[data-qk]');
+    if (x) { const i = +x.dataset.qkx, old = qkGet()[i]; qkSet(i, null); toast(`${qkInfo(old)?.l || 'Kısayol'} kaldırıldı`, { action: 'Geri al', onAction: () => qkSet(i, old) }); return; }
+    if (!a) return; const i = +a.dataset.qk, k = qkGet()[i];
+    if (!k) return QK.pick && a.classList.contains('open') ? qkClose() : qkPick(i);
+    if (k.startsWith('a:')) { const c = qkAct(k); if (c.when && !c.when()) toast('Sonuç bekleyen baskı yok'); else c.run(); setTimeout(() => qkLoad(true), 1500); }
+  });
+  el?.addEventListener('contextmenu', (e) => { const a = e.target.closest('[data-qk]'); if (!a) return; e.preventDefault(); e.stopPropagation(); qkPick(+a.dataset.qk); });
+  document.addEventListener('pointerdown', (e) => { if (QK.pick && !QK.pick.contains(e.target) && !e.target.closest('#qk')) qkClose(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && QK.pick) { const o = $('#qk .open'); qkClose(); o?.focus(); e.stopPropagation(); } }, true);
+  window.addEventListener('hashchange', qkClose); window.addEventListener('resize', () => { qkClose(); requestAnimationFrame(qkFit); });
+  document.fonts?.ready.then(() => qkFit());
+  new MutationObserver(() => requestAnimationFrame(qkFit)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-navl', 'data-glass', 'data-uisize', 'data-density'] });
 }
 const dropNow = (d, box) => { const r = d.getBoundingClientRect(), b = box.getBoundingClientRect(); return { x: r.left - b.left + box.scrollLeft - box.clientLeft, y: r.top - b.top - box.clientTop, w: r.width, h: r.height }; };
 function glassDrops() { glassDrop($('.rail'), '.nav-g.active, .settings-link.active'); glassDrop($('#tabbar'), 'a.active'); }
