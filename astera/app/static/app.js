@@ -9031,25 +9031,56 @@ function coCtxItems(o) {
     o.status !== 'cancelled' ? { icon: '✕', label: 'İptal et', danger: true, run: () => coMove(o, 'cancelled') } : null,
   ] };
 }
-function prodCtxItems(p) {
-  const stk = (d) => async () => { try { const r = await api('POST', `/api/products/${p.id}/stock`, { delta: d, reason: 'manual' }); p.stock = r.stock; toast(`${p.name}: stok ${r.stock}`); render(); } catch (e) { fail(e); } };
-  return { title: `<b>${esc(p.name)}</b> · stok ${p.stock ?? 0}`, items: [
-    hasPlates(p) ? { icon: icon('send'), label: 'Hemen baskı ver', hint: 'Bambu', run: () => openSend(p.id) } : null,
-    { icon: icon('edit'), label: 'Düzenle', run: () => openProductEditor(p.id) },
-    { icon: icon('print'), label: hasPlates(p) ? 'Elle baskı kaydı' : 'Yeni baskı ver', run: () => openNewPrint(p.id) },
+// Ürünün sağ tık menüsü: TEK liste. Ürün nerede görünürse görünsün aynı maddeler aynı sırada durur;
+// o ürün için geçerli olmayan madde kaybolmaz, soluk görünür. Yeni madde yalnız buraya eklenir.
+// o: {short: eksik adet, url / bc: sipariş satırındaki ilanın adresi ve barkodu, el: tıklanan öğe}
+function prodCtxItems(p, o = {}) {
+  const id = p.id, real = !!productById(id), bc = o.bc || (String(p.barcodes || p.ty_barcode || '').match(/[^\s,;"'[\]]+/) || [''])[0], url = [o.url, p.ty_url].find((u) => /^https?:\/\//.test(u || '')), st = p.stock ?? 0, pl = hasPlates(p);
+  const stk = async (d, note) => {
+    if (!d) return;
+    try {
+      const r = await api('POST', `/api/products/${id}/stock`, { delta: d, reason: 'adjust', note: note || 'Sağ tık menüsü' });
+      p.stock = r.stock;
+      (S.pick?.items || []).forEach((i) => { if (i.product_id === id) { i.on_shelf = (i.on_shelf ?? 0) + d; i.shortage = Math.max(0, i.quantity - i.on_shelf); } });
+      island('ok', `<b>${esc(p.name)}</b> · stok ${r.stock}`, { ms: 1600 });
+      if ($('#drw')) drwRefresh();
+      if (!$('#drw')?.contains(o.el)) { if (route() === 'hazirla') fillPick(id); else render(); }
+    } catch (e) { fail(e); }
+  };
+  return { title: `<b>${esc(p.name)}</b> · rafta <b>${st}</b>`, items: [
+    { icon: icon('send'), label: 'Hemen baskı ver', off: !pl, hint: !pl ? 'dosya yok' : o.short > 0 ? `${o.short} adet` : '', run: () => openSend(id, o.short > 0 ? { qty: o.short } : {}) },
+    { icon: icon('print'), label: 'Elle baskı kaydı', off: !real, run: () => openNewPrint(id) },
     platesCtx(p),
     '-',
-    { icon: '➕', label: 'Stok +1', run: stk(1) },
-    { icon: '➖', label: 'Stok −1', off: !(p.stock > 0), run: stk(-1) },
-    { input: true, icon: '🔢', label: 'Stok ekle', placeholder: 'adet', run: (v) => stk(Math.round(v))() },
+    { icon: icon('plus'), label: 'Stoğa 1 ekle', run: () => stk(1) },
+    { icon: icon('minus'), label: 'Stoktan 1 çıkar', off: st <= 0, run: () => stk(-1) },
+    { input: true, signed: true, icon: '±', label: 'Ekle / çıkar', placeholder: '+3 / -2', btn: 'Uygula', run: (v) => stk(Math.round(v)) },
+    { input: true, zero: true, icon: '=', label: 'Rafta şu kadar', placeholder: String(st), btn: 'Ayarla', run: (v) => stk(Math.round(v) - st, 'Sayım (sağ tık menüsü)') },
     '-',
-    { icon: '🎨', label: 'Renk varyantı ekle', run: () => openVariantDialog(p.id) },
-    p.barcode ? { icon: icon('copy'), label: 'Barkodu kopyala', hint: p.barcode, run: () => copyText(p.barcode, 'Barkod') } : null,
-    { icon: icon('barcode'), label: 'Raf etiketi bas', hint: prodCode(p), run: () => openShelfLabels([p.id]) },
-    p.thumbnail ? { icon: icon('expand'), label: 'Görseli büyüt', run: () => openLightbox([{ url: p.thumbnail, title: p.name }], 0) } : null,
-    { icon: icon('chart'), label: 'Satış istatistikleri', run: () => { S.statQ = p.name; location.hash = '#/istatistik'; } },
-    { icon: icon('note'), label: 'Yapılacak ekle', run: () => openTodoEdit(null, { link_kind: 'p', link_id: String(p.id), link_label: p.name, cat: 'dukkan' }) },
+    { icon: icon('edit'), label: 'Ürünü düzenle', run: () => openProductEditor(id) },
+    { icon: icon('box'), label: 'Ürün sayfası', run: () => { if ($('#drw')) drawerClose(); location.hash = `#/urun?id=${id}`; } },
+    { icon: icon('external'), label: "Trendyol'da aç", off: !url, hint: url ? '' : 'ilan bağlı değil', run: () => window.open(url, '_blank', 'noopener') },
+    { icon: icon('cart'), label: 'Bekleyen siparişleri', run: () => { if ($('#drw')) drawerClose(); S.tyo.q = p.name || ''; S.tyo.tab = 'new'; if (location.hash === '#/siparisler?ty') render(); else location.hash = '#/siparisler?ty'; } },
+    { icon: icon('chart'), label: 'Satış istatistikleri', run: () => { if ($('#drw')) drawerClose(); S.statQ = p.name; if (route() === 'istatistik') render(); else location.hash = '#/istatistik'; } },
+    '-',
+    { icon: icon('copy'), label: 'Barkodu kopyala', off: !bc, hint: bc || 'barkod yok', run: () => copyText(bc, 'Barkod') },
+    { icon: icon('barcode'), label: 'Raf etiketi bas', off: !real, run: () => openShelfLabels([id]) },
+    { icon: icon('expand'), label: 'Görseli büyüt', off: !p.thumbnail, run: () => openLightbox([{ url: p.thumbnail, title: p.name }], 0) },
+    { icon: '🎨', label: 'Renk varyantı ekle', off: !real, run: () => openVariantDialog(id) },
+    { icon: icon('note'), label: 'Yapılacak ekle', run: () => openTodoEdit(null, { link_kind: 'p', link_id: String(id), link_label: p.name, cat: 'dukkan' }) },
   ] };
+}
+// Kendi menüsü olmayan satırlar (liste görünümü, istatistik, kâr, terminler, buybox, kuyruk…): satırda tek ürün varsa o ürünün menüsü
+const CTX_ROW = '[data-cp], tr, li, article, .tm-row, .bb-row, .dzp, .pd-head, .kt-name, a.pd-link';
+function ctxRowProd(t) {
+  const row = t.closest(CTX_ROW); if (!row) return null;
+  const ids = new Set(), take = (x) => { const v = x.dataset.cp || x.dataset.tm || x.dataset.dzp || (/^(edit-product|print-product|hz-go|hz-bas)$/.test(x.dataset.act || '') ? x.dataset.id : '') || (x.getAttribute('href') || '').match(/^#\/urun\?id=(\d+)/)?.[1]; if (v) ids.add(+v); };
+  [row, ...(row.dataset.cp ? [] : row.querySelectorAll('[data-cp], [data-tm], [data-act], a[href^="#/urun?id="]'))].forEach(take);
+  const p = ids.size === 1 && productById([...ids][0]); return p ? { el: row, m: prodCtxItems(p, { el: row }) } : null;
+}
+function ctxHit(t) {
+  const el = t.closest(CTX_TARGETS); if (el) { const m = ctxFor(el); return m ? { el, m } : null; }
+  return ctxRowProd(t);
 }
 function jobCtxItems(j) {
   const live = j.status === 'printing', id = String(j.id);
@@ -9122,7 +9153,7 @@ function ctxFor(el) {
   if (el.matches('.tyo-row')) { const p = S.tyOrders?.packages?.find((x) => String(x.package_id) === el.dataset.pkg); return p && tyCtxItems(p); }
   if (el.matches('.no-it')) { const p = S.tyOrders?.packages?.find((x) => String(x.order_number) === el.dataset.no); return p && tyCtxItems(p); }
   if (el.matches('.ocard')) { const o = S.orders?.find((x) => x.id === +el.dataset.id); return o && coCtxItems(o); }
-  if (el.matches('.pcard[data-pid], .need-card')) { const p = productById(+(el.dataset.pid || el.dataset.npid)); return p && prodCtxItems(p); }
+  if (el.matches('.pcard[data-pid], .need-card')) { const p = productById(+(el.dataset.pid || el.dataset.npid)); return p && prodCtxItems(p, { el }); }
   if (el.matches('article.job, .jobrow')) { const j = S.jobs?.find((x) => x.id === +el.dataset.job); return j && jobCtxItems(j); }
   if (el.matches('#pbar .pb')) return printerCtxItems(el.dataset.name);
   if (el.matches('.sticky')) { const t = S.todos?.find((x) => x.id === +el.dataset.td); return t && todoCtxItems(t); }
@@ -9137,9 +9168,8 @@ function ctxFor(el) {
 const CTX_EXTRA = [];   // 2. öncelikteki yerler kendi kurallarını buraya ekler
 document.addEventListener('contextmenu', (e) => {
   if (e.shiftKey || e.target.closest('input, textarea, select, [contenteditable], .modal, #modal-root > *, .ctx')) return;
-  const el = e.target.closest(CTX_TARGETS); if (!el) return;
-  const m = ctxFor(el); if (!m) return;
-  e.preventDefault(); ctxMenu(e.clientX, e.clientY, m.items, m.title);
+  const h = ctxHit(e.target); if (!h) return;
+  e.preventDefault(); ctxMenu(e.clientX, e.clientY, h.m.items, h.m.title);
 });
 // ---------- 2. öncelik: makara, hazırla, müşteri, iade, soru, bildirim, plan
 function spoolCtxItems(sp) {
@@ -9158,22 +9188,7 @@ function spoolCtxItems(sp) {
       toast(`#${sp.code} arşivlendi`, { action: 'Geri al', onAction: async () => { await api('POST', `/api/spools/${sp.id}/restore`); await loadSpools(); render(); } }); } catch (e) { fail(e); } } },
   ] };
 }
-function pickCtxItems(it) {
-  const p = productById(it.product_id), id = it.product_id;
-  const stk = async (d) => { try { const r = await api('POST', `/api/products/${id}/stock`, { delta: d, reason: 'adjust', note: 'Hazırla sayfasından' });
-    (S.pick?.items || []).forEach((i) => { if (i.product_id === id) { i.on_shelf = (i.on_shelf ?? 0) + d; i.shortage = Math.max(0, i.quantity - i.on_shelf); } });
-    if (p) p.stock = r.stock; toast(`${p?.name || 'Ürün'}: stok ${r.stock}`); fillPick(id); } catch (e) { fail(e); } };
-  return { title: `<b>${esc(p?.name || it.name || 'Ürün')}</b> · ${it.quantity} adet isteniyor`, items: [
-    hasPlates(p) ? { icon: icon('send'), label: 'Hemen baskı ver', hint: it.shortage > 0 ? `${it.shortage} eksik` : 'Bambu', run: () => openSend(id, it.shortage > 0 ? { qty: it.shortage } : {}) } : null,
-    { icon: icon('print'), label: hasPlates(p) ? 'Elle baskı kaydı' : 'Baskı ver', hint: !hasPlates(p) && it.shortage > 0 ? `${it.shortage} eksik` : '', run: () => openNewPrint(id) },
-    { icon: '➕', label: 'Stoğa 1 ekle', run: () => stk(1) },
-    { input: true, icon: '🔢', label: 'Stoğa ekle', placeholder: 'adet', run: (v) => stk(Math.round(v)) },
-    '-',
-    { icon: icon('cart'), label: 'Bekleyen siparişleri göster', run: () => { S.tyo.q = p?.name || it.name || ''; S.tyo.tab = 'new'; location.hash = '#/siparisler?ty'; } },
-    p ? platesCtx(p) : null,
-    { icon: icon('edit'), label: 'Ürünü aç', run: () => openProductEditor(id) },
-  ] };
-}
+const pickCtxItems = (it, el) => prodCtxItems(productById(it.product_id) || { id: it.product_id, name: it.name || 'Ürün', stock: it.on_shelf ?? 0, thumbnail: it.thumbnail, barcodes: it.barcode }, { short: it.shortage, el });
 function custCtxItems(c) {
   const save = async (b, msg) => { try { const r = await api('PUT', `/api/customers/${encodeURIComponent(c.key)}`, b); Object.assign(c, r); toast(msg); render(); } catch (e) { fail(e); } };
   const tg = [...new Set(['VIP', 'Toptan', 'Hediye sever', 'Dikkat', 'Kurumsal', ...(S.custs || []).flatMap((x) => x.tags || [])])].slice(0, 10);
@@ -9225,22 +9240,22 @@ function planCtxItems(it) {
 }
 CTX_EXTRA.push((el) => {
   if (el.matches('.spool-card')) { const sp = (S.spools || []).find((x) => x.id === +el.dataset.id); return sp && spoolCtxItems(sp); }
-  if (el.matches('.pick-item')) { const it = (S.pick?.items || []).find((i) => String(i.product_id) === el.dataset.k); return it && pickCtxItems(it); }
+  if (el.matches('.pick-item')) { const it = (S.pick?.items || []).find((i) => String(i.product_id) === el.dataset.k); return it && pickCtxItems(it, el); }
   if (el.matches('.cu-row')) { const c = (S.custs || []).find((x) => x.key === el.dataset.key); return c && custCtxItems(c); }
   if (el.matches('.cl-row, .cl-card')) { const k = el.dataset.key || el.dataset.cid, c = S.claims?.items.find((x) => String(x.claim_id) === k); return c && claimCtxItems(c); }
   if (el.matches('.q-row, .q-card')) { const k = el.dataset.key || el.dataset.qid, q = S.qs?.items.find((x) => String(x.id) === k); return q && qCtxItems(q); }
   if (el.matches('.nf')) { const n = S.notif?.items.find((x) => x.id === +el.dataset.nf); return n && nfCtxItems(n, el); }
-  if (el.matches('.plan-it')) { const it = S.plan?.items.find((x) => x.key === el.dataset.key); return it && planCtxItems(it); }
+  if (el.matches('.plan-it')) { const it = S.plan?.items.find((x) => x.key === el.dataset.key); const p = it && !it.order_id && productById(it.product_id); return it && (p ? prodCtxItems(p, { short: it.qty, el }) : planCtxItems(it)); }
   return null;
 });
 // telefonda basılı tutma
 (() => {
   let t = null, sx = 0, sy = 0;
   document.addEventListener('touchstart', (e) => {
-    const el = e.target.closest(CTX_TARGETS);
-    if (!el || e.target.closest('input, textarea, select, .modal')) return;
+    const el = e.target;
+    if (!el.closest?.(`${CTX_TARGETS}, ${CTX_ROW}`) || el.closest('input, textarea, select, .modal, .ctx')) return;
     const p = e.touches[0]; sx = p.clientX; sy = p.clientY;
-    t = setTimeout(() => { t = null; const m = ctxFor(el); if (!m) return; navigator.vibrate?.(12); ctxMenu(sx, sy, m.items, m.title);
+    t = setTimeout(() => { t = null; const m = ctxHit(el)?.m; if (!m) return; navigator.vibrate?.(12); ctxMenu(sx, sy, m.items, m.title);
       const stop = (ev) => { ev.preventDefault(); ev.stopPropagation(); document.removeEventListener('click', stop, true); }; document.addEventListener('click', stop, true); setTimeout(() => document.removeEventListener('click', stop, true), 600); }, 520);
   }, { passive: true });
   document.addEventListener('touchmove', (e) => { if (t && Math.hypot(e.touches[0].clientX - sx, e.touches[0].clientY - sy) > 10) { clearTimeout(t); t = null; } }, { passive: true });
@@ -12505,7 +12520,7 @@ function pqMapHTML(pr, c) {
 }
 function pqCurHTML(pr, c) {
   const live = ['RUNNING', 'PREPARE', 'PAUSE', 'SLICING'].includes(pr.state);
-  const head = `<div class="pq-prod">${miniThumb(c.thumbnail || c.plate_thumb)}<div class="grow"><b>${esc(c.product_name)}</b><span>${c.qty} adet</span></div>${filDots(c.filaments, 'lg')}<span class="al-slot" data-alarm-slot="${esc(pr.name)}">${alarmBtnHTML(pr.name)}</span><button class="icon-btn pq-dup" data-act="pq-dup" data-id="${c.id}" title="Bu tablanın bir kopyasını sıranın sonuna ekle" aria-label="Çoğalt">${icon('copy')}</button></div>${pqMapHTML(pr, c)}`;
+  const head = `<div class="pq-prod" data-cp="${c.product_id || ''}">${miniThumb(c.thumbnail || c.plate_thumb)}<div class="grow"><b>${esc(c.product_name)}</b><span>${c.qty} adet</span></div>${filDots(c.filaments, 'lg')}<span class="al-slot" data-alarm-slot="${esc(pr.name)}">${alarmBtnHTML(pr.name)}</span><button class="icon-btn pq-dup" data-act="pq-dup" data-id="${c.id}" title="Bu tablanın bir kopyasını sıranın sonuna ekle" aria-label="Çoğalt">${icon('copy')}</button></div>${pqMapHTML(pr, c)}`;
   if (c.status === 'sending') return `<div class="pq-cur st-send">${head}<div class="pq-state"><span class="spin-sm"></span> Gönderiliyor…</div></div>`;
   const al = pr.state === 'PAUSE' || pr.state === 'FAILED' ? (S.bambu?.printers || []).find((x) => x.name === pr.name)?.alert : null;
   if (c.status === 'printing' && al) {
@@ -12536,7 +12551,7 @@ function pqCardHTML(pr) {
       : `<div class="pq-cur st-idle"><span class="muted">${pr.online ? (live ? `Yazıcıda Panel dışından bir baskı var${pr.file ? `: ${esc(pr.file)}` : ''}` : 'Boşta') : 'Bağlantı yok'}</span>${live ? `<span class="al-slot" data-alarm-slot="${esc(pr.name)}">${alarmBtnHTML(pr.name)}</span>` : ''}</div>`}
     ${pr.pending.map((x) => `<div class="pq-pend">${icon('check')}<span class="grow">${esc(x.product_name)} · ${x.qty} adet bitti</span><button class="btn btn-sm btn-ok" data-act="job-result" data-id="${x.job_id}">Stoğa ekle</button></div>`).join('')}
     ${startBtn}
-    ${w.length ? `<div class="pq-wl"><div class="pq-lbl"><span>Sırada · ${w.length} tabla · ${fmtDur(w.reduce((a, x) => a + (x.minutes || 0), 0))}</span>${w.length > 1 ? `<button type="button" class="linkish pq-clr" data-act="pq-clear" data-n="${esc(pr.name)}">Temizle</button>` : ''}</div><ol>${w.map((x, k) => `<li>
+    ${w.length ? `<div class="pq-wl"><div class="pq-lbl"><span>Sırada · ${w.length} tabla · ${fmtDur(w.reduce((a, x) => a + (x.minutes || 0), 0))}</span>${w.length > 1 ? `<button type="button" class="linkish pq-clr" data-act="pq-clear" data-n="${esc(pr.name)}">Temizle</button>` : ''}</div><ol>${w.map((x, k) => `<li data-cp="${x.product_id || ''}">
         <span class="n">${k + 1}</span><span class="grow"><b>${esc(x.product_name)}</b><small>${x.qty} adet · ${minTxt(x.minutes)}</small></span>${filDots(x.filaments)}
         <span class="pq-ord"><button class="icon-btn pq-dup" data-act="pq-dup" data-id="${x.id}" title="Kopyasını sıranın sonuna ekle" aria-label="Çoğalt">${icon('copy')}</button><button class="icon-btn" data-act="pq-mv" data-id="${x.id}" data-d="-1" ${k ? '' : 'disabled'} aria-label="Yukarı">${icon('chevron-down')}</button><button class="icon-btn" data-act="pq-mv" data-id="${x.id}" data-d="1" ${k < w.length - 1 ? '' : 'disabled'} aria-label="Aşağı">${icon('chevron-down')}</button><button class="icon-btn" data-act="pq-cancel" data-id="${x.id}" aria-label="İptal">${icon('x')}</button></span></li>`).join('')}</ol></div>` : ''}
   </article>`;
@@ -12548,7 +12563,7 @@ function pqHTML() {
   const RS = { done: ['Tamamlandı', 'ok'], failed: ['Başarısız', 'bad'], cancelled: ['İptal', 'mute'] };
   const nw = d.printers.reduce((a, p) => a + p.waiting.length, 0);
   return `${nw ? `<div class="pq-top"><span class="muted">Sırada <b>${nw}</b> tabla var</span><button type="button" class="btn btn-sm" data-act="pq-clear">${icon('trash')} Kuyruğu temizle</button></div>` : ''}<div class="pq-grid">${d.printers.map(pqCardHTML).join('')}</div>
-    ${d.history.length ? `<section class="panel pq-hist"><div class="panel-h"><h2>Kayıt</h2><span class="muted" style="font-size:13px">son ${d.history.length} tabla</span></div><div class="panel-b"><ul class="lst">${d.history.map((h) => `<li>${miniThumb(h.thumbnail || h.plate_thumb)}<div class="grow"><div class="t">${esc(h.product_name)} · ${h.qty} adet${h.status === 'done' && h.good != null && h.good !== h.qty ? ` → ${h.good} sağlam` : ''}</div>
+    ${d.history.length ? `<section class="panel pq-hist"><div class="panel-h"><h2>Kayıt</h2><span class="muted" style="font-size:13px">son ${d.history.length} tabla</span></div><div class="panel-b"><ul class="lst">${d.history.map((h) => `<li data-cp="${h.product_id || ''}">${miniThumb(h.thumbnail || h.plate_thumb)}<div class="grow"><div class="t">${esc(h.product_name)} · ${h.qty} adet${h.status === 'done' && h.good != null && h.good !== h.qty ? ` → ${h.good} sağlam` : ''}</div>
       <div class="s">${esc(h.printer)}${h.sent_at ? ` · ${fmtWhen(h.sent_at)}` : ''}${h.sent_at && h.finished_at && h.finished_at > h.sent_at ? ` → ${fmtClock(h.finished_at)}` : ''}${h.error ? ` · ${esc(h.error)}` : ''}</div></div>
       <span class="tag tag-${RS[h.status]?.[1] || 'mute'}">${RS[h.status]?.[0] || h.status}</span><button class="btn btn-sm btn-ghost pq-dup" data-act="pq-dup" data-id="${h.id}" title="Aynı tablayı ${esc(h.printer)} kuyruğuna ekle">${icon('copy')} Tekrar</button></li>`).join('')}</ul></div></section>` : ''}`;
 }
@@ -12885,7 +12900,7 @@ function bbRow(x) {
   const [stLabel, stCls] = BB_ST[x.status];
   const atBB = x.status === 'cheaper' ? bbProfit(x, x.buybox) : null;
   const price = (v, cls = '') => v != null ? `<b class="${cls}">${fmtTL(v)}</b>` : '<span class="faint">–</span>';
-  return `<article class="bb-row s-${x.status}" data-act="bb-open" data-bc="${esc(x.barcode)}" tabindex="0">
+  return `<article class="bb-row s-${x.status}" data-cp="${x.product_id || ''}" data-act="bb-open" data-bc="${esc(x.barcode)}" tabindex="0">
     <div class="bb-prod">${miniThumb(x.thumbnail)}<div><div class="t">${esc(x.name)}</div><div class="s">${esc(x.barcode)}${x.product_id ? '' : ' · <span class="warn-text">Astera\'da eşleşen ürün yok</span>'}</div></div></div>
     <div class="bb-p"><span>Bizim fiyat</span>${price(x.ours)}${x.order ? `<small>${x.order}. sıradayız</small>` : ''}</div>
     <div class="bb-p"><span>Buybox</span>${price(x.buybox, x.status === 'cheaper' ? 'bad-text' : '')}${x.status === 'cheaper' ? `<small class="bad-text">${fmtTL(x.diff)} ucuz</small>` : x.status === 'win' ? '<small class="ok-text">bizde</small>' : ''}</div>
@@ -14113,7 +14128,6 @@ document.addEventListener('pointerout', (e) => {
 });
 ['scroll', 'pointerdown', 'contextmenu'].forEach((ev) => document.addEventListener(ev, (e) => { if (!e.target.closest?.('.tj-pop')) tjHide(true); }, true));
 
-// Sipariş penceresinde ürüne sağ tık: stok değiştirme, baskı ver, ürünü aç
 function drwRefresh() {   // çekmeceyi yerinde yeniden çiz (kaydırma yeri korunur)
   const root = $('#drw'); if (!root || !DRW.kind) return;
   const sc = [...root.querySelectorAll('*')].filter((x) => x.scrollTop > 0).map((x, i) => [x.className, x.scrollTop]);
@@ -14129,34 +14143,7 @@ function goPlates(id) {
   let n = 0; const t = setInterval(() => { if (go() || ++n > 40) clearInterval(t); }, 100);
 }
 const platesCtx = (p) => ({ icon: icon('upload'), label: p.plates?.length ? 'Baskı dosyaları' : 'Baskı dosyası ekle', hint: p.plates?.length ? `${p.plates.length} dosya` : 'gcode / 3MF', run: () => goPlates(p.id) });
-function ocItemCtx(el) {
-  const id = +el.dataset.ocp, p = productById(id); if (!p) return null;
-  const stk = async (d, note) => {
-    if (!d) return;
-    try {
-      const r = await api('POST', `/api/products/${id}/stock`, { delta: d, reason: 'adjust', note: note || 'Sipariş penceresinden' });
-      p.stock = r.stock;
-      (S.pick?.items || []).forEach((i) => { if (i.product_id === id) { i.on_shelf = (i.on_shelf ?? 0) + d; i.shortage = Math.max(0, i.quantity - i.on_shelf); } });
-      island('ok', `<b>${esc(p.name)}</b> · stok ${r.stock}`, { ms: 1600 });
-      drwRefresh(); if (!$('#drw')?.contains(el)) render();
-    } catch (e) { fail(e); }
-  };
-  const url = el.dataset.url, bc = el.dataset.bc;
-  return { title: `<b>${esc(p.name)}</b> · rafta <b>${p.stock}</b>`, items: [
-    { icon: '➕', label: 'Stoğa 1 ekle', run: () => stk(1) },
-    { icon: '➖', label: 'Stoktan 1 çıkar', off: p.stock <= 0, run: () => stk(-1) },
-    { input: true, signed: true, icon: '🔢', label: 'Ekle / çıkar', placeholder: '+3 / -2', btn: 'Uygula', run: (v) => stk(Math.round(v)) },
-    { input: true, zero: true, icon: '🎯', label: 'Rafta şu kadar var', placeholder: String(p.stock), btn: 'Ayarla', run: (v) => stk(Math.round(v) - p.stock, 'Sayım (sipariş penceresi)') },
-    '-',
-    hasPlates(p) ? { icon: icon('send'), label: 'Hemen baskı ver', run: () => openSend(id) } : null,
-    { icon: icon('print'), label: 'Baskı ver', run: () => openNewPrint(id) },
-    platesCtx(p),
-    { icon: icon('edit'), label: 'Ürünü düzenle', run: () => openProductEditor(id) },
-    { icon: icon('chart'), label: 'Satış istatistikleri', run: () => { S.statQ = p.name; location.hash = '#/istatistik'; } },
-    bc ? { icon: icon('copy'), label: 'Barkodu kopyala', hint: bc, run: () => copyText(bc, 'Barkod') } : null,
-    url ? { icon: icon('external'), label: "Trendyol'da aç", run: () => window.open(url, '_blank', 'noopener') } : null,
-  ].filter(Boolean) };
-}
+const ocItemCtx = (el) => { const p = productById(+el.dataset.ocp); return p && prodCtxItems(p, { url: el.dataset.url, bc: el.dataset.bc, el }); };
 CTX_EXTRA.push((el) => el.matches('.oc-item[data-ocp]') ? ocItemCtx(el) : null);
 
 // Trendyol'da (panelden ya da kendiliğinden) onaylanan iadeler: stoğa eklensin mi?
@@ -14357,7 +14344,7 @@ function tmExtHTML(d) {
   const L = (d.ext || []).slice().sort((a, b) => b.t - a.t);
   if (!L.length) return '';
   return `<div class="tm-ext"><div class="tm-ext-h"><span class="tm-ext-i">${icon('alert')}</span>
-      <div><b>Trendyol'da panel dışında değişen terminler</b><small>Biri Trendyol panelinden elle değiştirmiş. Profillerin bunu bilmiyor; bir profil uygularsan eski değerine döner.</small></div>
+      <div><b>Trendyol'da panel dışında değişen terminler</b><small>Bunları Astera göndermedi: Trendyol kendisi değiştirmiş ya da Trendyol panelinden elle yapılmış. Kendiliğinden oluyorsa Trendyol'da Sipariş & Kargo → Termin & Hızlı Kargolama'daki otomatik termin seçeneğine bak. Bir profil uygularsan eski değerine döner.</small></div>
       <button class="btn btn-sm" data-act="tm-ext-clear">Gördüm</button></div>
     <div class="tm-ext-l">${L.slice(0, 12).map((x) => `<div class="tm-ext-r"><span class="nm">${esc(x.name || '')}</span>
       <span class="ch"><s>${x.old} gün</s> → <b>${x.new} gün</b></span><small class="muted">${esc(fmtWhen(x.t))}</small></div>`).join('')}

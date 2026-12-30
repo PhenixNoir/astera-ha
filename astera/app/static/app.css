@@ -7132,3 +7132,8 @@ tbody tr:nth-child(n+14) .kt-bar, .kt-tbl tbody tr:nth-child(n+14) { animation: 
 @media (max-width: 1080px) { .modal-b.kk { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); } .kk > .kk-c3 { grid-column: 1 / -1; border-left: 0 !important; border-top: 1px solid var(--line-2); } }
 @media (max-width: 760px) { .modal-b.kk { grid-template-columns: minmax(0, 1fr); } .kk > section { padding: 14px 16px; } .kk > section + section { border-left: 0; border-top: 1px solid var(--line-2); } .kk-h { flex-wrap: wrap; } .kk-last { order: 5; width: 100%; } .kk-dial { width: 206px; } .kk-n { font-size: 66px; } .kk-prs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; } .kk-pr { grid-template-columns: minmax(0, 1fr); gap: 6px; } .modal-f.kk-f { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 14px; padding: 10px 14px; } .kk-f .sd-empty { font-size: 14px; } .kk-b .kk-od, .kk-b { font-size: 22px; } .kk-b small { font-size: 12.5px; } .kk-go { grid-column: 1 / -1; } .kk-go #sd-go { flex: 1; } }
 @media (prefers-reduced-motion: reduce) { .kk-modal *, .kk-modal *::before { animation: none !important; transition: none !important; } } [data-motion="off"] :is(.kk-modal *, .kk-modal *::before) { animation: none !important; transition: none !important; }
+
+/* sağ tık menüsü: kısa ekranda kendi içinde kayar */
+.ctx { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.ctx-i[disabled] { opacity: .45; cursor: default; }
+@media (max-height: 800px) { .ctx-i { padding-block: 5px; } .ctx hr { margin-block: 2px; } }

@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.17.37
+
+- **Ürün sağ tık menüsü her yerde aynı:** hangi sekmede olursan ol aynı maddeler aynı sırada çıkar, "Trendyol'da aç" da içinde. O ürün için geçerli olmayan madde kaybolmaz, soluk durur.
+- Menü artık ürün listesi, ürün sayfası, Terminler, Kuyruk, Buybox ve İstatistik satırlarında da açılır.
+- Terminler: panel dışında değişen terminlerin açıklaması düzeltildi (Trendyol kendisi de değiştirmiş olabilir).
+
 ## 1.17.36
 
 - **Yeni "Bas" penceresi:** adet tekerlekten seçilir (sürükle, çevir ya da yaz), plan ve bitiş saati anında görünür.
