@@ -25,6 +25,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 
 import bambu
+import isi
 import renk
 
 _db = _lock = _get = _set = _now = None
@@ -101,6 +102,8 @@ def init(db, lock, get_setting, set_setting, now, data_dir, upload_dir):
     if "fil_seq" not in pcols:   # G-code'daki renk sırası [[z, filament no]]; yalnız duraklatmalı dosyalarda okunur
         c.execute("ALTER TABLE product_plates ADD COLUMN fil_seq TEXT")
         c.execute("ALTER TABLE product_plates ADD COLUMN pause_pick TEXT")   # dosyadan okunamayan duraklatmada kullanıcının seçtiği makara
+    if "bed_t" not in pcols:     # dosyadaki tabla ısısı {a: ilk katman, b: sonrası} (isi.py)
+        c.execute("ALTER TABLE product_plates ADD COLUMN bed_t TEXT")
     if "opts" not in cols:      # baskı seçenekleri: tabla seviyeleme, akış / titreşim kalibrasyonu, timelapse, ilk katman denetimi
         c.execute("ALTER TABLE print_queue ADD COLUMN opts TEXT")
     c.commit()
@@ -191,7 +194,15 @@ def parse(data):
         info["thumb"] = z.read(th)
     info["pauses"] = _pauses(z, names, plate, ps)
     info["fil_seq"] = _seq(z, names, plate) if info["pauses"] else None
+    info["bed_t"] = _bed_t(z, names, plate)
     return info
+
+
+def _bed_t(z, names, plate):
+    try:
+        return isi.scan(z, names[f"metadata/plate_{plate}.gcode"])
+    except (KeyError, ValueError, OSError, zipfile.BadZipFile):
+        return {}
 
 
 def _seq(z, names, plate):
@@ -300,6 +311,78 @@ def pauses_backfill():
             _db().commit()
 
 
+def bed_backfill():
+    """Tabla ısısı okunmamış eski dosyalar (açılışta bir kez, arka planda)."""
+    with _lock:
+        rows = _db().execute("SELECT id, path, plate FROM product_plates WHERE bed_t IS NULL").fetchall()
+    for r in rows:
+        try:
+            with open(os.path.join(PLATE_DIR, os.path.basename(r["path"])), "rb") as f:
+                z = zipfile.ZipFile(f)
+                t = _bed_t(z, {n.lower(): n for n in z.namelist()}, r["plate"] or 1)
+        except (OSError, zipfile.BadZipFile):
+            t = {}
+        with _lock:
+            _db().execute("UPDATE product_plates SET bed_t=? WHERE id=?", (json.dumps(t), r["id"]))
+            _db().commit()
+
+
+def _js(v):
+    try:
+        return json.loads(v or "{}") or {}
+    except (ValueError, TypeError):
+        return {}
+
+
+BED_PRESETS = {"textured_plate": 60, "hot_plate": 60, "supertack_plate": 45, "cool_plate": None, "eng_plate": None}
+
+
+def bed_temps():
+    """Tabla türü → basılacak ısı (Ayarlar → Tabla ısıları). None: dosyadaki ısı kalır."""
+    s = _js(_get("bed_temps", "{}"))
+    return {k: s.get(k, d) for k, d in BED_PRESETS.items()}
+
+
+def set_bed_temps(m):
+    """Yalnız gönderilen türler değişir; boş değer = dosyadaki ısı."""
+    out = bed_temps()
+    for k, v in (m or {}).items():
+        if k not in BED_PRESETS:
+            continue
+        if v in (None, ""):
+            out[k] = None
+            continue
+        try:
+            v = int(v)
+        except (TypeError, ValueError):
+            raise ValueError("Tabla ısısı sayı olmalı")
+        if not isi.LOW <= v <= isi.HIGH_DEF:
+            raise ValueError(f"Tabla ısısı {isi.LOW}–{isi.HIGH_DEF} °C arasında olmalı")
+        out[k] = v
+    _set("bed_temps", json.dumps(out))
+    return out
+
+
+def _is_pla(fil):
+    """Tabladaki bütün filamentler PLA mı (PLA-CF vb. dahil). Türü yazmayan dosyada hazır ısı uygulanmaz."""
+    return bool(fil) and all(str(f.get("type") or "").upper().startswith("PLA") for f in fil)
+
+
+def bed_target(pl, opts):
+    """Seçilen tablaya göre yazılacak ısı ya da None (tabla "Dosyadaki", hazır ısı boş, PLA değil, dosya ısısı okunamadı)."""
+    t = bed_temps().get((opts or {}).get("bed_type") or "auto")
+    old = _js(pl.get("bed_t"))
+    try:
+        fil = json.loads(pl.get("filaments") or "[]")
+    except ValueError:
+        fil = []
+    if t is None or not old.get("a") or not _is_pla(fil):
+        return None
+    t = min(t, isi.limits(pl.get("model"))[1])
+    new = {"a": t, "b": None if old.get("b") is None else t}
+    return None if new == old else new
+
+
 def set_pause_pick(plate_id, z, spool_id=None, part=False):
     """Dosyadan rengi okunamayan duraklatma: takılacak makara (ya da "parça yerleştirilecek"). Dosya başına hatırlanır."""
     r = _db().execute("SELECT * FROM product_plates WHERE id=?", (plate_id,)).fetchone()
@@ -342,12 +425,16 @@ def _clean_plate(r):
         d["pauses"] = renk.pause_view(d)
     except (ValueError, KeyError, TypeError):
         d["pauses"] = []
+    t = _js(d.pop("bed_t", None))
+    d["heat"] = {**t, "max": isi.limits(d.get("model"))[1]} if t.get("a") else None
     d.pop("fil_seq", None)
     d.pop("pause_pick", None)
     try:
         d["filaments"] = json.loads(d.get("filaments") or "[]")
     except ValueError:
         d["filaments"] = []
+    if d["heat"]:
+        d["heat"]["pla"] = _is_pla(d["filaments"])
     d.pop("path", None)
     return d
 
@@ -400,12 +487,12 @@ def save_plate(product_id, model, qty, data, orig_name):
             _db().execute("DELETE FROM product_plates WHERE id=?", (old["id"],))
             _rm(old)
         cur = _db().execute(
-            """INSERT INTO product_plates(product_id,model,qty,path,orig_name,plate,minutes,grams,filaments,n_filaments,objects,thumb,size,md5,created_at,bed_type,pauses,fil_seq,pause_pick)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO product_plates(product_id,model,qty,path,orig_name,plate,minutes,grams,filaments,n_filaments,objects,thumb,size,md5,created_at,bed_type,pauses,fil_seq,pause_pick,bed_t)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (product_id, model, qty, name, (orig_name or "")[:160], info["plate"], info["minutes"], info["grams"],
              json.dumps(info["filaments"]), info["n_filaments"], info["objects"], thumb, len(data), hashlib.md5(data).hexdigest(), _now(),
              (info.get("bed") or {}).get("raw"), json.dumps(info.get("pauses") or []),
-             json.dumps(info["fil_seq"]) if info.get("fil_seq") is not None else None, old["pause_pick"] if old else None))
+             json.dumps(info["fil_seq"]) if info.get("fil_seq") is not None else None, old["pause_pick"] if old else None, json.dumps(info.get("bed_t") or {})))
         _db().commit()
         row = _db().execute("SELECT * FROM product_plates WHERE id=?", (cur.lastrowid,)).fetchone()
     d = _clean_plate(row)
@@ -928,6 +1015,9 @@ def _do_send(qid, jid, cfg, pl, pname, amap=None, opts=None):
     try:
         with open(os.path.join(PLATE_DIR, pl["path"]), "rb") as fh:
             data = fh.read()
+        heat = bed_target(pl, opts)
+        if heat:   # seçilen tablanın hazır ısısı: yalnız giden kopyada; adı değiştiği için yazıcıdaki eski kopya kullanılmaz
+            data = isi.patch(data, pl["plate"] or 1, _js(pl.get("bed_t")), heat)
         # aynı dosyanın adı hep aynı: yazıcıda varsa yeniden yüklenmez (SD kart dolmaz, gönderim hızlanır)
         name = f"astera_p{pl['id']}_{_ascii(pname)[:32]}_{pl['qty']}x_{hashlib.md5(data).hexdigest()[:6]}.gcode.3mf"
         newfw = _new_fw(cfg)

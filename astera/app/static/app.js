@@ -2418,6 +2418,7 @@ async function saveProduct() {
 let NP = null;
 // openNewPrint(productId)  veya  openNewPrint({ orderId })
 async function openNewPrint(arg) {
+  bedPick('auto');
   if (!(arg && typeof arg === 'object' && arg.queue)) S.npQueue = null;
   const orderId = arg && typeof arg === 'object' ? arg.orderId : null;
   const compId = arg && typeof arg === 'object' ? arg.componentId : null;
@@ -10551,7 +10552,10 @@ PAGES.ayarlar = {
         <div style="margin-top:16px"><label class="switch"><input type="checkbox" id="bambu-auto" ${S.settings?.bambu_auto_names !== false ? 'checked' : ''}> Bambu baskısını dosyadaki nesnelerden tanıyınca kendiliğinden başlat</label>
         <p class="side-note" style="margin:4px 0 0">Açıkken tabladaki nesnelerin hepsi ürünlerle eşleşirse baskı adetleriyle başlar, sağda "doğru mu?" bildirimi çıkar. Kapalıyken her baskıda ürün sorulur; nesne adları yine pencerede görünür.</p></div>
         <div style="margin-top:16px"><label class="switch"><input type="checkbox" id="bp-skip" ${S.settings?.bp_marker_skip !== false ? 'checked' : ''}> Tabla işareti uyarısını geç (0500-8062)</label>
-        <p class="side-note" style="margin:4px 0 0">Açıkken yazıcı plakadaki konum işaretini bulamayınca Panel uyarıyı geçer, baskı kendiliğinden devam eder; P2S / H2'de işaret algılama baskı gönderilirken kapatılır. Plakanın takılı olduğundan emin olun.</p></div></div></section>
+        <p class="side-note" style="margin:4px 0 0">Açıkken yazıcı plakadaki konum işaretini bulamayınca Panel uyarıyı geçer, baskı kendiliğinden devam eder; P2S / H2'de işaret algılama baskı gönderilirken kapatılır. Plakanın takılı olduğundan emin olun.</p></div>
+        <div style="margin-top:20px" id="bed-temps"><h3 style="margin:0 0 4px;font-size:16px">Tabla ısıları</h3>
+        <p class="muted" style="margin:0 0 10px">Baskı verirken Baskı seçenekleri'nde plakayı seçince bu ısı kullanılır. Her baskı "Dosyadaki" seçili açılır; plaka seçmezsen ya da plakanın ısısı boşsa dosyanın kendi ısısı kalır. Yalnız PLA baskılarda geçerlidir.</p>
+        <div class="bt-g">${SD_BEDS.slice(1).map(([k, l]) => `<label class="field"><span>${l}</span><div class="input-group"><input class="input" type="number" inputmode="numeric" min="25" max="100" data-bt="${k}" value="${S.settings?.bed_temps?.[k] ?? ''}" placeholder="dosyadaki"><span class="suffix">°C</span></div></label>`).join('')}</div></div></div></section>
 
       ${waSetHTML()}
       ${remoteSetHTML()}
@@ -10601,6 +10605,11 @@ PAGES.ayarlar = {
     $('#bp-skip')?.addEventListener('change', async (e) => {
       try { S.settings = await api('PUT', '/api/settings', { bp_marker_skip: e.target.checked }); toast(e.target.checked ? 'Tabla işareti uyarısı geçilecek' : 'Tabla işareti uyarısında yazıcı bekleyecek'); }
       catch (err) { e.target.checked = !e.target.checked; fail(err); }
+    });
+    $('#bed-temps')?.addEventListener('change', async (e) => {
+      const i = e.target, k = i.dataset.bt; if (!k) return; const old = S.settings?.bed_temps?.[k] ?? '', l = SD_BEDS.find(([v]) => v === k)[1];
+      try { S.settings = await api('PUT', '/api/settings', { bed_temps: { [k]: i.value.trim() } }); toast(i.value.trim() ? `${l}: ${i.value.trim()}°C` : `${l}: dosyadaki ısı kullanılacak`); }
+      catch (err) { i.value = old; fail(err); }
     });
     $('#bambu-auto')?.addEventListener('change', async (e) => {
       try { S.settings = await api('PUT', '/api/settings', { bambu_auto_names: e.target.checked }); toast(e.target.checked ? 'Tanınan Bambu baskıları kendiliğinden başlayacak' : 'Bambu baskılarında ürün sorulacak'); }
@@ -12042,6 +12051,19 @@ function pzPick(el) {
 }
 const pzTxt = (pz) => (pz || []).map((x) => `${x.layer ? `${x.layer}. katman` : ''} (${String(x.z).replace('.', ',')} mm)`).join(', ');
 const pzChip = (pz) => (pz?.length ? `<em class="pl-pz" title="Dosyada duraklatma: ${esc(pzTxt(pz))}">⏸ ${pz.length > 1 ? pz.length + ' duraklatma' : `${pz[0].layer ? pz[0].layer + '. katman' : 'duraklatma'}`}</em>` : '');
+// Tabla ısısı: Baskı seçenekleri'nde seçilen plakanın hazır ısısı (Ayarlar → Tabla ısıları); yazıcıya giden kopyaya yazılır
+const bedTxt = (h) => (h.b != null && h.b !== h.a ? `${h.a}→${h.b}°` : `${h.a}°`);
+function bedHeat(x) {   // {txt, set, why}: bu dosya hangi ısıyla basılacak
+  const h = x?.heat, k = sdOpts().bed_type, t = S.settings?.bed_temps?.[k]; if (!h) return k === 'auto' || t == null ? null : { txt: 'ısı dosyadaki gibi', why: 'Dosyadaki tabla ısısı okunamadı, değiştirilmez' };
+  if (k === 'auto') return { txt: bedTxt(h), why: 'Dosyadaki tabla ısısı' };
+  if (t == null) return { txt: bedTxt(h), why: 'Bu plaka için hazır ısı girilmemiş, dosyadaki kalır' };
+  if (!h.pla) return { txt: `${bedTxt(h)} (dosyadaki)`, why: 'Hazır ısı yalnız PLA için uygulanır' };
+  const v = Math.min(t, h.max), same = h.a === v && (h.b == null || h.b === v); return { txt: `${v}°${same ? '' : ` (dosyada ${bedTxt(h)})`}`, set: !same, why: 'Seçilen plakanın hazır ısısı' };
+}
+function bedChips(xs) {   // xs: dosyalar; aynı olanlar bir kez yazılır
+  const k = sdOpts().bed_type, pick = k !== 'auto' && SD_BEDS.find(([v]) => v === k), beds = [...new Map(xs.map((x) => x?.bed).filter((x) => x?.label).map((x) => [x.label, x])).values()], hs = [...new Map(xs.map(bedHeat).filter(Boolean).map((x) => [x.txt, x])).values()];
+  return (pick ? `<em class="pl-bed ${/cool|supertack/.test(k) ? 'cold' : 'hot'}">${pick[1]}</em>` : beds.map((x) => `<em class="pl-bed ${x.temp === 'soğuk' ? 'cold' : 'hot'}">${esc(x.label)}</em>`).join('')) + hs.map((x) => `<em class="pl-ht${x.set ? ' set' : ''}" title="${x.why}">${HEAT_IC.bed}${x.txt}</em>`).join('');
+}
 function cmInit(printer, pid, filaments, pauses) {
   const old = CM[printer];
   CM[printer] = { pid, fil: cmFil(pid, filaments), map: {}, sel: null, pauses: pauses || [] };
@@ -12197,7 +12219,7 @@ async function npSendUI() {
       ${NP.send.on ? `<small class="np-send-f">${esc((x.orig_name || '').replace(/\.gcode\.3mf$/i, ''))}${busy ? ' · <b>yazıcı meşgul: tabla kuyruğa girer, bitince tabla onayı sorulur</b>' : ''}</small>
         ${busy ? '' : `<label class="switch np-send-empty"><input type="checkbox" id="np-send-empty"${NP.send.empty ? ' checked' : ''}><span>Tabla boş <small class="muted">işaretlemezsen kuyruğa girer</small></span></label>`}
         ${pzNeed(x.pauses)}${pzAsk([x])}
-        <div class="np-opts">${sdOptsHTML()}</div>` : ''}`;
+        <div class="np-opts">${sdOptsHTML()}</div><div class="kk-tg" id="np-bh">${bedChips([x])}</div>` : ''}`;
     if (NP.send.on) {
       if (!S.amsSlots) { await cmLoad(); if (!NP?.send) return; }
       if (!CM[NP.printer] || CM[NP.printer].pid !== p.id || CM[NP.printer].plateId !== x.id) { cmInit(NP.printer, p.id, x.filaments, x.pauses); CM[NP.printer].plateId = x.id; }
@@ -12235,6 +12257,7 @@ async function npSendGo() {
 // ---------- "Bas" penceresi
 let SD = null;
 async function openSend(pid, opts = {}) {
+  bedPick('auto');
   const p = productById(pid); if (!p) return;
   try {
     const [pr, pl, last] = await Promise.all([api('GET', '/api/pq/printers'), api('GET', `/api/products/${pid}/plates`), api('GET', `/api/pq/last?product=${pid}`).catch(() => null),
@@ -12253,7 +12276,7 @@ async function openSend(pid, opts = {}) {
       SD.again = opts.again;
       const c = CM[opts.printer], m = opts.again.ams_map || {};
       if (c && Object.keys(m).length) { const slots = new Set(c.fil.map((f) => f.slot)); c.map = {}; Object.entries(m).forEach(([k, v]) => { if (slots.has(+k)) c.map[+k] = +v; }); c.touched = true; }
-      if (opts.again.opts && Object.keys(opts.again.opts).length) { try { localStorage.setItem('sdOpts', JSON.stringify(opts.again.opts)); } catch { /* */ } }
+      if (opts.again.opts && Object.keys(opts.again.opts).length) { try { localStorage.setItem('sdOpts', JSON.stringify(opts.again.opts)); } catch { /* */ } bedPick(opts.again.opts.bed_type); }
     }
   } catch (e) { return fail(e); }
   if (SD.again) SD.last = null;   // zaten son baskıyla açıldı
@@ -12351,7 +12374,7 @@ function kkPlan() {
   pl.printers.forEach((b, bi) => {
     let e = [...box.children].find((x) => x.dataset.pp === b.name); const pr = SD.printers.find((x) => x.name === b.name);
     if (!e) { e = document.createElement('div'); e.className = 'kk-pp'; e.dataset.pp = b.name; e.innerHTML = `<div class="u"><b>${esc(b.name)}</b><span class="kk-y"></span><small></small></div><div class="kk-tb"></div><div class="kk-tg"></div>`; box.insertBefore(e, box.children[bi] || null); }
-    const t = $('.kk-tb', e), beds = [...new Map(b.plates.map((x) => SD.plates.find((y) => y.id === x.plate_id)?.bed).filter((x) => x?.label).map((x) => [x.label, x])).values()], onp = b.plates.filter((x) => (S.onPr?.[b.name] || []).includes(x.plate_id)).length, pz = b.plates.map((x) => SD.plates.find((y) => y.id === x.plate_id)?.pauses).find((x) => x?.length);
+    const t = $('.kk-tb', e), onp = b.plates.filter((x) => (S.onPr?.[b.name] || []).includes(x.plate_id)).length, pz = b.plates.map((x) => SD.plates.find((y) => y.id === x.plate_id)?.pauses).find((x) => x?.length);
     b.plates.forEach((x, k) => {
       const key = `${x.plate_id}`, o = t.children[k]; if (o?.dataset.k === key) return;
       const d = document.createElement('div'); d.className = 'kk-pl'; d.dataset.k = key; d.style.animationDelay = `${(k % 4) * 60}ms`; d.title = `${x.qty} adet · ${minTxt(x.minutes)}${x.grams ? ` · ${fmtGram(x.grams)}` : ''}`;
@@ -12360,7 +12383,7 @@ function kkPlan() {
     while (t.children.length > b.plates.length) t.lastChild.remove();
     const now1 = pr?.free && !b.queued_before; [...t.children].forEach((x, k) => x.classList.toggle('ilk', !k && !!now1));
     $('.kk-y', e).innerHTML = kkY(b.name); $('small', e).textContent = `${b.plates.length} tabla · ${fmtDur(b.minutes)}`;
-    $('.kk-tg', e).innerHTML = `<span class="tag ${now1 ? 'tag-ok' : 'tag-mute'}">${now1 ? 'hemen başlar' : b.queued_before ? `önce ${fmtDur(b.queued_before)} iş var` : 'sırada'}</span>${beds.map((x) => `<em class="pl-bed ${x.temp === 'soğuk' ? 'cold' : 'hot'}">${esc(x.label)}</em>`).join('')}${pzChip(pz)}${onp ? `<span class="tag tag-mute sd-onpr" title="Bu dosya yazıcının hafıza kartında var; yeniden yüklenmez">${icon('check')} dosya yazıcıda</span>` : ''}`;
+    $('.kk-tg', e).innerHTML = `<span class="tag ${now1 ? 'tag-ok' : 'tag-mute'}">${now1 ? 'hemen başlar' : b.queued_before ? `önce ${fmtDur(b.queued_before)} iş var` : 'sırada'}</span>${bedChips(b.plates.map((x) => SD.plates.find((y) => y.id === x.plate_id)))}${pzChip(pz)}${onp ? `<span class="tag tag-mute sd-onpr" title="Bu dosya yazıcının hafıza kartında var; yeniden yüklenmez">${icon('check')} dosya yazıcıda</span>` : ''}`;
   });
   const idle = kkSel().filter((n) => !names.includes(n)); let nn = $('#kk-idle'); if (idle.length) { if (!nn) { nn = document.createElement('p'); nn.id = 'kk-idle'; nn.className = 'kk-note l'; box.after(nn); } nn.textContent = `${idle.join(', ')}: bu adette tabla düşmüyor.`; } else nn?.remove();
 }
@@ -12425,7 +12448,7 @@ function kkLast() {
   const l = SD.last, ok = l.printers.filter((x) => SD.can.has(x.name)); if (!ok.length) return toast('Son baskının yazıcısında bu ürünün dosyası yok');
   SD.sel = new Set(ok.map((x) => x.name)); SD.cur = kkSel()[0];
   ok.forEach((x) => { const c = CM[x.name], m = Object.entries(x.ams_map || {}); if (!c || !m.length) return; const s = new Set(c.fil.map((f) => String(f.slot))); c.map = {}; m.forEach(([k, v]) => { if (s.has(String(k))) c.map[k] = +v; }); c.touched = true; c.sel = null; });
-  if (l.opts && Object.keys(l.opts).length) { try { localStorage.setItem('sdOpts', JSON.stringify(l.opts)); } catch { /* */ } $('.kk-ow > div').innerHTML = sdOptsHTML(); kkOpts(); }
+  if (l.opts && Object.keys(l.opts).length) { try { localStorage.setItem('sdOpts', JSON.stringify(l.opts)); } catch { /* */ } bedPick(l.opts.bed_type); $('.kk-ow > div').innerHTML = sdOptsHTML(); kkOpts(); }
   kkPrs(); kkTabs(); kkRenk(1); sdBtn(); if (SD.qty === l.qty) sdPlan(); else sdSetQty(l.qty);
   toast('Son baskının ayarları yüklendi. Tablayı temizlemeyi unutma.');
 }
@@ -12456,22 +12479,26 @@ function kkBind(root) {
 const SD_OPTS = [['bed_leveling', 'Tabla seviyeleme', true, 'Baskı öncesi otomatik tabla ölçümü'], ['flow_cali', 'Akış kalibrasyonu', false, 'Akış dinamiği (flow dynamics) ölçümü'],
   ['vibration_cali', 'Titreşim kalibrasyonu', false, 'Rezonans ölçümü; birkaç dakika sürer'], ['timelapse', 'Timelapse', false, 'Kamerayla hızlandırılmış video'],
   ['layer_inspect', 'İlk katman denetimi', false, 'Lidar / kamera destekli modellerde']];
-const SD_BEDS = [['auto', 'Dosyadaki'], ['textured_plate', 'Dokulu PEI'], ['hot_plate', 'Pürüzsüz PEI'], ['cool_plate', 'Cool plate'], ['eng_plate', 'Engineering']];
+const SD_BEDS = [['auto', 'Dosyadaki'], ['textured_plate', 'Dokulu PEI'], ['hot_plate', 'Pürüzsüz PEI'], ['supertack_plate', 'Cool Plate SuperTack'], ['cool_plate', 'Cool plate'], ['eng_plate', 'Engineering']];
+// Plaka hatırlanmaz: her baskı penceresi "Dosyadaki" ile açılır (Tekrar bas ve Geçen seferki gibi, o baskının plakasını getirir)
+var BED_PICK = 'auto';
+const bedPick = (v) => { BED_PICK = SD_BEDS.some(([k]) => k === v) ? v : 'auto'; };
 function sdOpts() {
   let o = {}; try { o = JSON.parse(localStorage.getItem('sdOpts') || '{}') || {}; } catch { /* */ }
-  const out = {}; SD_OPTS.forEach(([k, , d]) => { out[k] = o[k] ?? d; }); out.bed_type = SD_BEDS.some(([v]) => v === o.bed_type) ? o.bed_type : 'auto';
+  const out = {}; SD_OPTS.forEach(([k, , d]) => { out[k] = o[k] ?? d; }); out.bed_type = BED_PICK;
   return out;
 }
 function sdOptsHTML() {
   const o = sdOpts();
   return `<div class="sd-opts" id="sd-opts">${SD_OPTS.map(([k, l, , t]) => `<label class="sd-opt${o[k] ? ' on' : ''}" title="${esc(t)}"><input type="checkbox" data-sdo="${k}"${o[k] ? ' checked' : ''}><i>${icon('check')}</i>${l}</label>`).join('')}
-    <label class="sd-bed">Plaka <select data-sdo="bed_type">${SD_BEDS.map(([v, l]) => `<option value="${v}"${o.bed_type === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>`;
+    <label class="sd-bed">Plaka <select data-sdo="bed_type">${SD_BEDS.map(([v, l]) => `<option value="${v}"${o.bed_type === v ? ' selected' : ''}>${l}${S.settings?.bed_temps?.[v] != null ? ` · ${S.settings.bed_temps[v]}°` : ''}</option>`).join('')}</select></label></div>`;
 }
 document.addEventListener('change', (e) => {
   const k = e.target.dataset?.sdo; if (!k) return;
-  const o = sdOpts(); o[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-  try { localStorage.setItem('sdOpts', JSON.stringify(o)); } catch { /* */ }
+  if (k === 'bed_type') bedPick(e.target.value);
+  else { const { bed_type, ...o } = sdOpts(); o[k] = e.target.checked; try { localStorage.setItem('sdOpts', JSON.stringify(o)); } catch { /* */ } }
   e.target.closest('.sd-opt')?.classList.toggle('on', !!e.target.checked);
+  if (k === 'bed_type') { if (SD?.plan) kkPlan(); const n = $('#np-bh'); if (n && NP?.send?.plate) n.innerHTML = bedChips([NP.send.plate]); }
 });
 // Seçilenlerden boşta (ya da tablası dolu bekleyen) yazıcı varsa "Tablalar boş" onayı gerekir; hepsi basıyorsa yalnız kuyruğa eklenir
 function sdBtn() {

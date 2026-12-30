@@ -7137,3 +7137,7 @@ tbody tr:nth-child(n+14) .kt-bar, .kt-tbl tbody tr:nth-child(n+14) { animation: 
 .ctx { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .ctx-i[disabled] { opacity: .45; cursor: default; }
 @media (max-height: 800px) { .ctx-i { padding-block: 5px; } .ctx hr { margin-block: 2px; } }
+
+/* tabla ısısı */
+.pl-ht { display: inline-flex; align-items: center; gap: 4px; font: 700 12.5px/1.3 var(--ui); color: var(--ink-2); } .pl-ht svg { width: 14px; height: 14px; } .pl-ht.set { color: var(--warn); }
+.bt-g { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }

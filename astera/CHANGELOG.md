@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.17.38
+
+- **Plakaya göre tabla ısısı:** baskı verirken plakayı seçince tabla ısısı kendiliğinden ayarlanır (Dokulu ve Pürüzsüz PEI 60°, Cool Plate SuperTack 45°). Değerler Ayarlar → Üretim → Tabla ısıları'ndan değişir; boş bırakılan plakada dosyadaki ısı kalır. Yalnız PLA baskılarda geçerlidir, yüklediğiniz dosyanın aslı değişmez.
+- Plaka listesine Cool Plate SuperTack eklendi.
+- Plaka seçimi artık hatırlanmaz: her baskı "Dosyadaki" ile açılır. "Tekrar bas" ve "Geçen seferki gibi" o baskının plakasını getirir.
+
 ## 1.17.37
 
 - **Ürün sağ tık menüsü her yerde aynı:** hangi sekmede olursan ol aynı maddeler aynı sırada çıkar, "Trendyol'da aç" da içinde. O ürün için geçerli olmayan madde kaybolmaz, soluk durur.

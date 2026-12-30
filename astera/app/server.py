@@ -4819,12 +4819,14 @@ def _po_settings():
 
 @route("GET", "/api/settings")
 def api_settings(req):
-    return {**trendyol.public_settings(), **_po_settings(), "lan_ips": lan_addresses()}
+    return {**trendyol.public_settings(), **_po_settings(), "lan_ips": lan_addresses(), "bed_temps": kuyruk.bed_temps()}
 
 
 @route("PUT", "/api/settings")
 def api_settings_save(req):
     b = req.json()
+    if isinstance(b.get("bed_temps"), dict):
+        _kq(kuyruk.set_bed_temps, b["bed_temps"])
     if "po_prefix" in b:
         pre = str(b["po_prefix"] or "").strip()
         if len(pre) > 8 or not re.fullmatch(r"[\w\-#/.]*", pre):
@@ -4841,7 +4843,7 @@ def api_settings_save(req):
     trendyol.save_settings(b)
     if "printers" in b:
         bambu.reload()
-    return {**trendyol.public_settings(), **_po_settings(), "lan_ips": lan_addresses()}
+    return {**trendyol.public_settings(), **_po_settings(), "lan_ips": lan_addresses(), "bed_temps": kuyruk.bed_temps()}
 
 
 @route("POST", "/api/trendyol/back")
@@ -6865,7 +6867,7 @@ def main():
     renk.init(db, get_setting)
     hata.swap_of = lambda st, model: renk.swap(st, model, next((bool(c.get("ams", True)) for c in bambu.configs() if c["name"] == st.get("name")), True))
     kuyruk.on_failed = _queue_job_failed
-    threading.Thread(target=kuyruk.pauses_backfill, name="pauses", daemon=True).start()
+    threading.Thread(target=lambda: (kuyruk.pauses_backfill(), kuyruk.bed_backfill()), name="pauses", daemon=True).start()
 
     # gün sonu özeti: panel açık olmasa da dakikada bir bakılır, saati gelince WhatsApp'a gider
     def _eod_loop():
