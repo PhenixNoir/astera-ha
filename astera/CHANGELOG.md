@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.17.39
+
+- **Baskı dosyasını ürünün üzerine bırak:** `.gcode.3mf` dosyasını bilgisayardan sürükleyip ürünün üzerine bırakınca onay penceresi açılır, onaylayınca hazır baskı dosyalarına eklenir. Ürün kartlarında, listede, Gerekenler'de ve sağ tık menüsünün açıldığı diğer ürün satırlarında çalışır.
+- Birden fazla dosya bırakılırsa onay pencereleri sırayla açılır; pencerede hangi ürüne ekleneceği yazar.
+- Boşluğa bırakılan dosya artık paneli kapatıp tarayıcıda açılmaz.
+
 ## 1.17.38
 
 - **Plakaya göre tabla ısısı:** baskı verirken plakayı seçince tabla ısısı kendiliğinden ayarlanır (Dokulu ve Pürüzsüz PEI 60°, Cool Plate SuperTack 45°). Değerler Ayarlar → Üretim → Tabla ısıları'ndan değişir; boş bırakılan plakada dosyadaki ısı kalır. Yalnız PLA baskılarda geçerlidir, yüklediğiniz dosyanın aslı değişmez.

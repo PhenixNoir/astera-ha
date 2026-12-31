@@ -9048,7 +9048,7 @@ function prodCtxItems(p, o = {}) {
       if (!$('#drw')?.contains(o.el)) { if (route() === 'hazirla') fillPick(id); else render(); }
     } catch (e) { fail(e); }
   };
-  return { title: `<b>${esc(p.name)}</b> · rafta <b>${st}</b>`, items: [
+  return { pid: real ? id : 0, title: `<b>${esc(p.name)}</b> · rafta <b>${st}</b>`, items: [
     { icon: icon('send'), label: 'Hemen baskı ver', off: !pl, hint: !pl ? 'dosya yok' : o.short > 0 ? `${o.short} adet` : '', run: () => openSend(id, o.short > 0 ? { qty: o.short } : {}) },
     { icon: icon('print'), label: 'Elle baskı kaydı', off: !real, run: () => openNewPrint(id) },
     platesCtx(p),
@@ -11893,14 +11893,19 @@ function platesPanelHTML(p) {
 }
 function fillPlates() { const el = $('#pd-plates'); const p = productById(S.pd?.product?.id); if (el && p) el.outerHTML = platesPanelHTML(p); bindPlateDrop(); }
 // Tek yükleme alanı: dosya okunur, model ve adet önerilir, onaydan sonra ilgili hücreye kaydedilir
-async function plInspect(file) {
-  const pid = S.pd?.product?.id; if (!pid || !file) return;
+// uzun süren dosya işinde bekleme yazısı; boş çağrı kaldırır
+function plBusy(t) { $$('.toast[data-wait]').forEach((x) => x.remove()); if (t) { toast(t, { ms: 600000 }); const e = $('#toasts').lastElementChild; if (e) e.dataset.wait = '1'; } }
+// pid0: ürün sayfası dışından (ürünün üzerine bırakılan dosya). Pencere kapanıp kayıt bitince döner; no: "2 / 3" gibi sıra yazısı
+async function plInspect(file, pid0, no) {
+  const pid = pid0 || S.pd?.product?.id; if (!pid || !file) return;
   if (!/\.3mf$/i.test(file.name)) return toast('Dilimlenmiş .gcode.3mf dosyası seçin', { bad: true });
-  S.plInsp = true; fillPlates();
-  let r;
-  try { r = await api('POST', `/api/products/${pid}/plates/inspect`, undefined, await file.arrayBuffer()); }
-  catch (e) { S.plInsp = false; fillPlates(); return toast(e.message, { bad: true, ms: 8000 }); }
-  S.plInsp = false; fillPlates();
+  S.plInsp = !pid0; fillPlates(); if (pid0) plBusy(`${file.name} okunuyor…`);
+  let r, own = [];
+  try { if (S.pdPlatesFor !== pid) own = (await api('GET', `/api/products/${pid}/plates`)).plates; r = await api('POST', `/api/products/${pid}/plates/inspect`, undefined, await file.arrayBuffer()); }
+  catch (e) { S.plInsp = false; fillPlates(); plBusy(); return toast(pid0 ? `${file.name}: ${e.message}` : e.message, { bad: true, ms: 8000 }); }
+  S.plInsp = false; fillPlates(); plBusy();
+  while ($('#modal-root').children.length) await new Promise((f) => setTimeout(f, 300));   // açık pencere varsa (ör. Baskı bitti) onu bekle
+  let kaydet = false;
   const p = productById(pid), models = [...new Set([...plModels(), ...(r.model ? [r.model] : [])])];
   let model = r.model && models.includes(r.model) ? r.model : models[0], qty = r.qty || 1;
   const set = r.set_size > 1;
@@ -11911,9 +11916,10 @@ async function plInspect(file) {
   if (r.objects && r.qty_raw && r.qty_raw > r.max_qty) warns.push(`Tablada ${r.objects} nesne var; en fazla ${r.max_qty} adetlik hücre var.`);
   if (set && r.objects && r.objects % r.set_size) warns.push(`${r.objects} nesne ${r.set_size}'li sete tam bölünmüyor.`);
   if (r.plates_sliced > 1) warns.push(`Dosyada ${r.plates_sliced} tabla dilimlenmiş; ilki kullanılır.`);
-  const taken = () => (S.pdPlates || []).find((x) => x.model === model && x.qty === qty);
-  openModal(`<div class="modal-h"><h2>${icon('upload')} Dosyayı kontrol et</h2><button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
+  const taken = () => ((S.pdPlatesFor === pid ? S.pdPlates : own) || []).find((x) => x.model === model && x.qty === qty);
+  const kapandi = new Promise((bitti) => openModal(`<div class="modal-h"><h2>${icon('upload')} Dosyayı kontrol et${no ? ` <small class="muted">${no}</small>` : ''}</h2><button class="icon-btn" data-act="close" aria-label="Kapat" style="margin-left:auto">${icon('x')}</button></div>
     <div class="modal-b pli">
+      <div class="pli-u">${miniThumb(p.thumbnail)}<span><small>Eklenecek ürün</small><b>${esc(p.name)}</b></span></div>
       <div class="pli-top">${r.thumb ? `<img src="${r.thumb}" alt="Tabla önizleme">` : ''}<div>
         <small class="muted">${esc(file.name)}</small>
         <h3 class="pli-q">Bu dosya <b id="pli-sum">${sum()}</b> mi içeriyor?</h3>
@@ -11927,7 +11933,7 @@ async function plInspect(file) {
       </div>
       ${warns.length ? `<div class="pli-w">${warns.map((w) => `<p>${icon('alert')} ${w}</p>`).join('')}</div>` : ''}
       <p class="pli-taken" id="pli-taken"></p></div>
-    <div class="modal-f"><div class="right"><button class="btn" data-act="close">Vazgeç</button><button class="btn btn-primary" id="pli-go">${icon('check')} Evet, kaydet</button></div></div>`);
+    <div class="modal-f"><div class="right"><button class="btn" data-act="close">Vazgeç</button><button class="btn btn-primary" id="pli-go">${icon('check')} Evet, kaydet</button></div></div>`, '', bitti));
   const upd = () => {
     $('#pli-sum').textContent = sum();
     const t = taken(); $('#pli-taken').innerHTML = t ? `${icon('alert')} ${esc(model)} · ${qty} adet hücresinde “${esc((t.orig_name || '').replace(/\.gcode\.3mf$/i, ''))}” var; yerine geçer.` : '';
@@ -11936,8 +11942,9 @@ async function plInspect(file) {
   $('#pli-m').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; model = b.dataset.v; $$('#pli-m button').forEach((x) => x.classList.toggle('on', x === b)); upd(); };
   $('.pli').addEventListener('click', (e) => { const b = e.target.closest('[data-pq]'); if (!b) return; qty = Math.max(1, Math.min(r.max_qty, qty + +b.dataset.pq)); $('#pli-q').value = qty; upd(); });
   $('#pli-q').oninput = (e) => { qty = parseInt(e.target.value) || 0; upd(); };
-  $('#pli-go').onclick = () => { closeModal(); plUpload(model, qty, file); };
+  $('#pli-go').onclick = () => { kaydet = true; closeModal(); };
   upd();
+  await kapandi; if (kaydet) await plUpload(model, qty, file, pid0);
 }
 function bindPlateDrop() {
   const dz = $('[data-pldrop]');
@@ -11955,20 +11962,24 @@ function bindPlateDrop() {
     el.addEventListener('drop', (e) => { e.preventDefault(); el.classList.remove('over'); const f = e.dataTransfer.files?.[0]; const [m, q] = el.dataset.dropPl.split('|'); if (f) plUpload(m, +q, f); });
   });
 }
-async function plUpload(model, qty, file) {
-  const pid = S.pd?.product?.id; if (!pid) return;
+async function plUpload(model, qty, file, pid0) {
+  const pid = pid0 || S.pd?.product?.id; if (!pid) return;
   if (!/\.3mf$/i.test(file.name)) return toast('Dilimlenmiş .gcode.3mf dosyası seçin', { bad: true });
-  S.plUp = `${model}|${qty}`; fillPlates();
+  const here = S.pd?.product?.id === pid && !!$('#pd-plates');   // ürünün kendi sayfasındayız
+  if (here || !pid0) { S.plUp = `${model}|${qty}`; fillPlates(); } else plBusy(`${file.name} kaydediliyor…`);
   try {
     const r = await api('POST', `/api/products/${pid}/plates?model=${encodeURIComponent(model)}&qty=${qty}&name=${encodeURIComponent(file.name)}`, undefined, await file.arrayBuffer());
     const p = productById(pid), ss = Math.max(1, p?.set_size || 1);
     const warn = [...(r.warnings || [])];
     if (r.objects && Math.round(r.objects / ss) !== qty) warn.push(`dosyada ${r.objects} nesne var, ${qty} adetlik hücreye yüklendi`);
-    toast(`${model} · ${qty} adet dosyası eklendi${warn.length ? ' — ' + warn.join('; ') : ''}`, warn.length ? { ms: 7000 } : {});
-    await loadPlates(pid);
-    if (p) p.plates = S.pdPlates.map((x) => [x.model, x.qty]);
+    plBusy();
+    toast(`${pid0 ? `${p?.name || 'Ürün'}: ` : ''}${model} · ${qty} adet dosyası eklendi${warn.length ? ' — ' + warn.join('; ') : ''}`, warn.length ? { ms: 7000 } : {});
+    const list = here || !pid0 ? await loadPlates(pid) : (await api('GET', `/api/products/${pid}/plates`)).plates;
+    if (S.pdPlatesFor === pid) S.pdPlates = list;
+    if (p) p.plates = list.map((x) => [x.model, x.qty]);
+    if (pid0 && !here && !$('#modal-root').children.length) { if ($('#drw')) drwRefresh(); if (route() === 'hazirla') fillPick(pid); else render(); }
   } catch (e) { toast(e.message, { bad: true, ms: 8000 }); }
-  finally { S.plUp = null; fillPlates(); }
+  finally { S.plUp = null; plBusy(); fillPlates(); }
 }
 
 // ---------- Renk eşleme: dosyadaki filament → AMS / AMS Lite yuvası (C: çizim üstünde, sürükle-bırak ya da dokun-dokun)
@@ -13258,30 +13269,44 @@ function openShortcutHelp() {
 })();
 $('#cmdk-btn')?.addEventListener('click', () => openCmdk());
 
-// ================================================================== 3MF'yi Ürünler sayfasına bırak
-// Ürün kartının üzerine: o ürün dosyadan güncellenir; boş alana: dosyadan yeni ürün açılır.
+// ================================================================== Dosyayı ürünün üzerine bırak
+// .gcode.3mf: ürün nerede görünürse görünsün (sağ tık menüsünün açıldığı her satır) o ürünün baskı dosyası olur, onay penceresiyle.
+// Ürünler sayfasında normal 3MF / görsel: kartın üzerine → ürün dosyadan güncellenir, boş alana → dosyadan yeni ürün açılır.
 (function () {
-  const active = () => route() === 'urunler' && !$('#modal-root').children.length;
-  const hasFile = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
-  const clear = () => { $$('.pcard.drop-target').forEach((c) => c.classList.remove('drop-target')); document.body.classList.remove('drop-new'); };
+  const KEEP = 'input, textarea, [data-pldrop], [data-drop-pl], #imp-dz, #drop, .modal';   // kendi bırakma alanı olan yerler
+  const GC = /\.gcode[^.]*\.3mf$/i, hasFile = (e) => [...(e.dataTransfer?.types || [])].includes('Files'), modal = () => !!$('#modal-root').children.length;
+  let last = null, hit = null;
+  const target = (t) => { if (t === last && (!hit || hit.el.isConnected)) return hit; last = t; const h = t.closest && !modal() && !t.closest(KEEP) ? ctxHit(t) : null; return (hit = h?.m?.pid ? { el: h.el, pid: h.m.pid } : null); };
+  const clear = () => { last = hit = null; $$('.gc-over').forEach((c) => c.classList.remove('gc-over')); $('#gc-tip')?.remove(); document.body.classList.remove('drop-new'); };
+  const tip = (e, txt) => { let t = $('#gc-tip'); if (!t) { t = document.createElement('div'); t.id = 'gc-tip'; document.body.append(t); } if (t._t !== txt) { t._t = txt; t.innerHTML = txt; } const z = ZF(); t.style.transform = `translate(${Math.min(e.clientX / z + 16, innerWidth / z - t.offsetWidth - 8)}px, ${Math.min(e.clientY / z + 18, innerHeight / z - t.offsetHeight - 8)}px)`; };
   document.addEventListener('dragover', (e) => {
-    if (!active() || !hasFile(e)) return;
-    e.preventDefault();
-    const card = e.target.closest?.('.pcard[data-pid]');
-    $$('.pcard.drop-target').forEach((c) => c !== card && c.classList.remove('drop-target'));
-    card?.classList.add('drop-target');
-    document.body.classList.toggle('drop-new', !card);
-  });
+    if (!hasFile(e)) return;
+    const h = target(e.target), img = [...(e.dataTransfer.items || [])].some((x) => x.type?.startsWith('image/')), shop = route() === 'urunler' && !modal();
+    $$('.gc-over').forEach((c) => c !== h?.el && c.classList.remove('gc-over')); document.body.classList.toggle('drop-new', shop && !h && !e.target.closest?.(KEEP));
+    if (h) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; h.el.classList.add('gc-over'); tip(e, `${icon('upload')}<span><b>${esc(productById(h.pid).name)}</b>${img ? (shop ? 'Ürünü bu görselle güncelle' : 'Yalnız .gcode.3mf eklenir') : 'Baskı dosyası olarak ekle'}</span>`); }
+    else $('#gc-tip')?.remove();
+  }, true);
+  // hiçbir alan üstlenmediyse: tarayıcı dosyayı açıp paneli kapatmasın
+  document.addEventListener('dragover', (e) => { if (!hasFile(e) || e.defaultPrevented || e.target.closest?.('input')) return; e.preventDefault(); e.dataTransfer.dropEffect = route() === 'urunler' && !modal() ? 'copy' : 'none'; });
   document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) clear(); });
   document.addEventListener('drop', async (e) => {
-    if (!active() || !hasFile(e)) return;
-    e.preventDefault();
-    const card = e.target.closest?.('.pcard[data-pid]'); clear();
-    const f = e.dataTransfer.files[0]; if (!f) return;
-    if (!/\.3mf$/i.test(f.name) && !f.type.startsWith('image/')) return toast('3MF ya da görsel dosyası bırakın', { bad: true });
-    await openProductEditor(card ? +card.dataset.pid : undefined);
+    if (!hasFile(e)) return;
+    const h = target(e.target), own = e.target.closest?.(KEEP), shop = route() === 'urunler' && !modal(), fs = [...e.dataTransfer.files]; clear();
+    if (own || (!h && !shop)) return;
+    e.preventDefault(); e.stopPropagation(); if (!fs.length) return;
+    const g = fs.filter((f) => GC.test(f.name));
+    if (h && g.length) {
+      if (g.length < fs.length) toast(`${fs.length - g.length} dosya atlandı: yalnız .gcode.3mf eklenir`, { bad: true, ms: 6000 });
+      for (let i = 0; i < g.length; i++) await plInspect(g[i], h.pid, g.length > 1 ? `${i + 1} / ${g.length}` : '');
+      return;
+    }
+    const f = fs[0];
+    if (!shop) return toast(/\.3mf$/i.test(f.name) ? 'Bu dosya dilimlenmemiş. Bambu Studio\'da dilimleyip “Dilimlenmiş dosyayı dışa aktar” ile .gcode.3mf olarak kaydet' : 'Baskı dosyası olarak yalnız .gcode.3mf eklenir', { bad: true, ms: 7000 });
+    if (!/\.3mf$/i.test(f.name) && !f.type.startsWith('image/')) return toast('.gcode.3mf, 3MF ya da görsel dosyası bırakın', { bad: true });
+    await openProductEditor(h ? h.pid : undefined);
     if ($('#drop')) handleEditorFile(f);
-  });
+  }, true);
+  document.addEventListener('drop', (e) => { if (hasFile(e) && !e.target.closest?.('input')) e.preventDefault(); });
 })();
 
 // ================================================================== akıcı açılır bölümler
